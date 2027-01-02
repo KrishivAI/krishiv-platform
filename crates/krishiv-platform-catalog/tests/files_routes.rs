@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::body::Body;
+use axum::extract::FromRequestParts as _;
 use axum::http::{Request, StatusCode};
 use axum::{Extension, Router};
 use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFuture};
@@ -394,6 +395,84 @@ async fn a_read_right_after_a_commit_names_the_copied_object() -> TestResult {
     let url = body["url"].as_str().unwrap_or_default();
     let at_path = "http://files.example.com/lake/w/v/1/raw/a.csv?";
     assert!(url.starts_with(at_path), "{url}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn another_modules_read_gets_the_recorded_etag_and_a_look_gets_the_writer() -> TestResult {
+    const COPIED: &str = "UPDATE volume_files SET head_object = 'w/v/1/' || path, copied_etag = '\"e1\"' \
+         WHERE volume_id = $1 AND path = 'raw/a.csv'";
+    let v = volume().await?;
+    person(&v).await?;
+    write(&v, "raw/a.csv").await?;
+    soon(&v, COPIED).await?;
+    let files = Files::new(
+        v.db.store.clone(),
+        Arc::new(StaticBackend::new(s3_store()?)),
+        Arc::new(holds::HoldsAll),
+    );
+    let caller = Caller {
+        org_id: v.org,
+        principal_id: v.person,
+    };
+
+    // A look signs nothing and records nothing, and still says who wrote the version.
+    let file = files.current(caller, v.ws, v.volume, "raw/a.csv").await?;
+    assert_eq!(
+        file.modified_by.and_then(|who| who.name).as_deref(),
+        Some("Ana")
+    );
+    assert!(records(&v).await?.is_empty());
+
+    let (mut parts, ()) = Request::builder().extension(caller).body(())?.into_parts();
+    let recorder = Recorder::from_request_parts(&mut parts, &()).await?;
+    // Another file has the path than the one asked for: nothing is recorded.
+    let other = Some(uuid::Uuid::from_u128(1));
+    let refused = files
+        .download(caller, v.ws, v.volume, "raw/a.csv", 60, other, &recorder)
+        .await;
+    assert!(refused.is_err());
+    assert!(records(&v).await?.is_empty());
+    let (_, etag) = files
+        .download(caller, v.ws, v.volume, "raw/a.csv", 60, None, &recorder)
+        .await?;
+    assert_eq!(etag.as_deref(), Some("\"e1\""));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_read_of_a_staged_object_gets_that_objects_etag() -> TestResult {
+    // The path still holds an older object, with an `ETag` of its own.
+    const OLDER: &str = "UPDATE volume_files SET copied_etag = 'e0' \
+         WHERE volume_id = $1 AND path = 'raw/a.csv'";
+    let v = volume().await?;
+    person(&v).await?;
+    write(&v, "raw/a.csv").await?;
+    soon(&v, OLDER).await?;
+    let files = Files::new(
+        v.db.store.clone(),
+        Arc::new(StaticBackend::new(s3_store()?)),
+        Arc::new(holds::HoldsAll),
+    );
+    let caller = Caller {
+        org_id: v.org,
+        principal_id: v.person,
+    };
+    let (mut parts, ()) = Request::builder().extension(caller).body(())?.into_parts();
+    let recorder = Recorder::from_request_parts(&mut parts, &()).await?;
+    let (read, etag) = files
+        .download(caller, v.ws, v.volume, "raw/a.csv", 60, None, &recorder)
+        .await?;
+    assert!(read.url.contains("/.staging/"), "{}", read.url);
+    assert_eq!(etag.as_deref(), Some("e1"));
+
+    // The handle goes while its copy is still to be made: the older object's `ETag` does not stand in.
+    soon(&v, "DELETE FROM file_write_handles WHERE file_id IN (SELECT id FROM volume_files WHERE volume_id = $1)")
+        .await?;
+    let refused = files
+        .download(caller, v.ws, v.volume, "raw/a.csv", 60, None, &recorder)
+        .await;
+    assert!(refused.is_err(), "a staged object with no ETag was read");
     Ok(())
 }
 

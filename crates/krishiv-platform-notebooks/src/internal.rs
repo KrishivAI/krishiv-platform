@@ -4,19 +4,24 @@
 
 use axum::http::header::CONTENT_TYPE;
 use axum::response::IntoResponse as _;
-use krishiv_platform_api::audited::Recorder;
+use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
 use krishiv_platform_api::internal::{CallerKind, Object, Program};
 use krishiv_platform_api::openapi::{Answer, Doc, schema};
 use krishiv_platform_api::{
     ApiJson, ApiRouter, Audit, Caller, HttpError, Listener, Method, MountError, RouteEntry,
     store_error,
 };
-use krishiv_platform_types::{ApiError, ErrorCode, PlatformId, WorkspaceId};
+use krishiv_platform_ext::storage::checksum::full_sha256_digest;
+use krishiv_platform_store::records::audit::{Object as Audited, RecordTable};
+use krishiv_platform_types::{ApiError, ErrorCode, FileId, PlatformId, VolumeId, WorkspaceId};
+use uuid::Uuid;
 
 use crate::Notebooks;
-use crate::common::file_field;
+use crate::common::{MAX_SAVE_BYTES, file_field};
+use crate::seams::{FileFacts, Presented, Save, Upload};
 use crate::shapes::{
-    AuthorizeNotebookFile, NotebookFileRead, NotebookFileVerb, NotebookTicketKeys,
+    AuthorizeNotebookFile, CommitNotebookFile, NotebookFileAnswer, NotebookFileCommitted,
+    NotebookFileRead, NotebookFileVerb, NotebookFileWrite, NotebookTicketKeys,
 };
 
 /// The relay: the data plane's `relay` role over the TLS listener, and, when it runs beside `platformd` as
@@ -69,29 +74,53 @@ pub static FILE_AUTHORIZE: RouteEntry = RouteEntry::internal(
 .phase(2)
 .doc(Doc {
     operation_id: "authorize_notebook_file",
-    summary: "A short-lived URL of one notebook's bytes, for the person whose ticket the relay holds.",
+    summary: "A short-lived URL to read one notebook's bytes, or to upload a save of it, for the person whose ticket \
+              the relay holds.",
     request: Some(schema::<AuthorizeNotebookFile>),
     answers: &[Answer::json(
         200,
-        "Where to read the notebook, for 5 minutes.",
-        schema::<NotebookFileRead>,
+        "Where to read the notebook (`read`), or where to upload it (`write`).",
+        schema::<NotebookFileAnswer>,
     )],
 });
 
-/// How long a URL of a notebook's bytes reads.
+/// `POST /internal/v1/notebook-files:commit`.
+pub static FILE_COMMIT: RouteEntry = RouteEntry::internal(
+    Method::Post,
+    "/internal/v1/notebook-files:commit",
+    Listener::ProgramInternal,
+    CALLERS,
+    Object::CheckedByHandler("the notebook of the ticket, for the ticket's person"),
+    Audit::Action("file.commit"),
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "commit_notebook_file",
+    summary: "Makes an uploaded save the notebook's current version.",
+    request: Some(schema::<CommitNotebookFile>),
+    answers: &[Answer::json(
+        200,
+        "The new version.",
+        schema::<NotebookFileCommitted>,
+    )],
+});
+
+/// How long a URL of a notebook's bytes reads, and a save's handle lives.
 const URL_SECONDS: u32 = 5 * 60;
 
+/// How long the one handle of a person being taken over lives.
+const LAST_SAVE_SECONDS: u32 = 5;
+
 impl Notebooks {
-    /// The person's rights are read again here: a ticket says who asks, and a right lost since it was cut is lost.
-    async fn authorize_read(
+    /// What the ticket proves, for `file`, and the notebook as its person sees it now. The person's rights are read
+    /// again here: a ticket says who asks, and a right lost since it was cut is lost.
+    async fn presented(
         &self,
-        request: &AuthorizeNotebookFile,
-        recorder: Recorder,
-    ) -> Result<NotebookFileRead, ApiError> {
-        // Reading is the only verb; another one stops compiling here until it has its own check.
-        let NotebookFileVerb::Read = request.verb;
-        let file = file_field(&request.file_id)?;
-        let presented = self.mint.verify(&request.ticket, self.clock.now())?;
+        file_id: &str,
+        ticket: &str,
+    ) -> Result<(Presented, Caller, FileFacts), ApiError> {
+        let file = file_field(file_id)?;
+        let presented = self.mint.verify(ticket, self.clock.now())?;
         if presented.file != file {
             return Err(ApiError::new(
                 ErrorCode::PermissionDenied,
@@ -117,24 +146,264 @@ impl Notebooks {
         let mut tx = self.tx(&caller, workspace).await?;
         let facts = self.file(&mut tx, &caller, workspace, file).await?;
         tx.commit().await.map_err(store_error)?;
-        let url = self
+        Ok((presented, caller, facts))
+    }
+
+    async fn authorize(
+        &self,
+        request: &AuthorizeNotebookFile,
+        recorder: Recorder,
+    ) -> Result<NotebookFileAnswer, ApiError> {
+        let (presented, caller, facts) = self.presented(&request.file_id, &request.ticket).await?;
+        match request.verb {
+            NotebookFileVerb::Read => self
+                .authorize_read(caller, presented.workspace, &facts, Some(recorder))
+                .await
+                .map(NotebookFileAnswer::Read),
+            NotebookFileVerb::Check => self
+                .authorize_read(caller, presented.workspace, &facts, None)
+                .await
+                .map(NotebookFileAnswer::Read),
+            NotebookFileVerb::Write => self
+                .authorize_write(request, presented, caller, &facts)
+                .await
+                .map(NotebookFileAnswer::Write),
+        }
+    }
+
+    async fn authorize_read(
+        &self,
+        caller: Caller,
+        workspace: Uuid,
+        facts: &FileFacts,
+        recorder: Option<Recorder>,
+    ) -> Result<NotebookFileRead, ApiError> {
+        // With no recorder this is `check`: no URL, and no download recorded.
+        let read = match recorder {
+            Some(recorder) => {
+                self.contents
+                    .read_url(&caller, workspace, facts, URL_SECONDS, &recorder.by(caller))
+                    .await?
+            }
+            None => self.contents.current(&caller, workspace, facts).await?,
+        };
+        Ok(NotebookFileRead {
+            url: read.url,
+            etag: read.etag,
+            volume: facts.volume_name.clone(),
+            volume_id: VolumeId::from_uuid(facts.volume).to_string(),
+            path: read.path,
+            size: read.size,
+            version: read.version,
+            modified_at: read.modified_at,
+            modified_by: read.modified_by,
+        })
+    }
+
+    /// The handle is cut while the editing row is held, so a take over either comes first and this save is refused,
+    /// or comes after and voids the handle.
+    async fn authorize_write(
+        &self,
+        request: &AuthorizeNotebookFile,
+        presented: Presented,
+        caller: Caller,
+        facts: &FileFacts,
+    ) -> Result<NotebookFileWrite, ApiError> {
+        let generation = may_save(&presented, facts)?;
+        // A token that is not one of ours names no version of this file: the notebook is not at it.
+        let base = request
+            .base_version
+            .as_deref()
+            .ok_or_else(|| missing("base_version"))?
+            .parse::<Uuid>()
+            .map_err(|_| changed())?;
+        let size = request
+            .size
+            .filter(|size| (1..=MAX_SAVE_BYTES).contains(size))
+            .ok_or_else(|| missing("size"))?;
+        let checksum = request
+            .checksum_sha256
+            .as_deref()
+            .filter(|checksum| full_sha256_digest(checksum).is_some())
+            .ok_or_else(|| missing("checksum_sha256"))?;
+        let workspace = presented.workspace;
+        let now = self.clock.now();
+        let mut tx = self.tx(&caller, workspace).await?;
+        let mut held = self
+            .hold_presence(&mut tx, &caller, workspace, facts.id, now)
+            .await?;
+        let holds = held.now.generation == generation
+            && held.now.holder.is_some_and(|h| h.id == caller.principal_id)
+            && held.now.over.is_none_or(|over| over.save.is_none());
+        if !holds {
+            return Err(not_editing());
+        }
+        let seconds = if held.now.over.is_some() {
+            LAST_SAVE_SECONDS
+        } else {
+            URL_SECONDS
+        };
+        let handle = self
             .contents
-            .read_url(
+            .cut_save(
+                &mut tx,
                 &caller,
-                workspace,
-                &facts,
-                URL_SECONDS,
-                &recorder.by(caller),
+                Save {
+                    file: facts,
+                    base,
+                    generation,
+                    seconds,
+                },
             )
             .await?;
-        Ok(NotebookFileRead { url })
+        if let Some(over) = &mut held.now.over {
+            over.save = Some(handle.id);
+        }
+        self.keep_presence(&mut tx, &held).await?;
+        tx.commit().await.map_err(store_error)?;
+        let upload = Upload {
+            size,
+            checksum_sha256: checksum,
+            seconds,
+        };
+        let signed = self
+            .contents
+            .upload_url(&caller, workspace, facts, &handle, upload)
+            .await;
+        let url = match signed {
+            Ok(url) => url,
+            Err(error) => {
+                // No URL went out, so this handle saves nothing: the last save of a take over is still to be had.
+                // Best effort: the answer is why there is no URL.
+                let _ = self
+                    .give_back(&caller, workspace, facts.id, handle.id)
+                    .await;
+                return Err(error);
+            }
+        };
+        Ok(NotebookFileWrite {
+            url: url.url,
+            headers: url.headers,
+            handle_id: handle.id.to_string(),
+        })
     }
+
+    /// The commit checks what the cut checked, but for the editing row: a row that went to somebody else voided
+    /// the handle.
+    async fn commit_file(
+        &self,
+        request: &CommitNotebookFile,
+        recorder: Recorder,
+    ) -> Result<NotebookFileCommitted, ApiError> {
+        let (presented, caller, facts) = self.presented(&request.file_id, &request.ticket).await?;
+        may_save(&presented, &facts)?;
+        let handle = request
+            .handle_id
+            .parse::<Uuid>()
+            .map_err(|_| missing("handle_id"))?;
+        let file = FileId::from_uuid(facts.id).to_string();
+        let volume = VolumeId::from_uuid(facts.volume).to_string();
+        let changed = Changed {
+            table: RecordTable::Workspace,
+            object: Audited {
+                kind: "file",
+                id: Some(&file),
+                name: None,
+            },
+            changes: &[],
+            details: &[("volume", &volume)],
+            compute_id: None,
+        };
+        let recorder = recorder.by(caller);
+        let committed = self
+            .contents
+            .commit_save(&caller, presented.workspace, &facts, handle)
+            .await;
+        let (mut tx, version) = match committed {
+            Ok(committed) => committed,
+            Err(error) => {
+                let tx = self.tx(&caller, presented.workspace).await?;
+                let attempt = Attempt::begin(tx).await.map_err(|e| e.0)?;
+                return Err(attempt
+                    .failed(&recorder, &FILE_COMMIT, &changed, HttpError(error))
+                    .await
+                    .0);
+            }
+        };
+        recorder
+            .record(&mut tx, &FILE_COMMIT, &changed)
+            .await
+            .map_err(|e| e.0)?;
+        tx.commit().await.map_err(store_error)?;
+        Ok(NotebookFileCommitted {
+            version: version.to_string(),
+        })
+    }
+}
+
+impl Notebooks {
+    /// Frees the take over's last save that `handle` took.
+    async fn give_back(
+        &self,
+        caller: &Caller,
+        workspace: Uuid,
+        file: Uuid,
+        handle: Uuid,
+    ) -> Result<(), ApiError> {
+        let now = self.clock.now();
+        let mut tx = self.tx(caller, workspace).await?;
+        let held = self
+            .hold_presence_without(&mut tx, caller, workspace, file, Some(handle), now)
+            .await?;
+        self.keep_presence(&mut tx, &held).await?;
+        tx.commit().await.map_err(store_error)
+    }
+}
+
+/// The generation of an `edit` ticket of a person who may write the file.
+fn may_save(presented: &Presented, facts: &FileFacts) -> Result<i64, ApiError> {
+    let generation = presented.generation.ok_or_else(|| {
+        ApiError::new(
+            ErrorCode::PermissionDenied,
+            "A save needs a ticket to edit.",
+        )
+    })?;
+    if !facts.may_write {
+        return Err(ApiError::new(
+            ErrorCode::PermissionDenied,
+            "You may read this notebook but not save it.",
+        ));
+    }
+    Ok(generation)
+}
+
+fn missing(field: &str) -> ApiError {
+    ApiError::new(
+        ErrorCode::InvalidRequest,
+        format!("`{field}` is missing or not valid."),
+    )
+}
+
+fn changed() -> ApiError {
+    ApiError::new(
+        ErrorCode::Conflict,
+        "The notebook was changed by another save.",
+    )
+    .with_class("KRISHIV_NOTEBOOK_CHANGED", None)
+}
+
+fn not_editing() -> ApiError {
+    ApiError::new(
+        ErrorCode::Conflict,
+        "Somebody else is editing this notebook, so it was not saved.",
+    )
+    .with_class("KRISHIV_NOTEBOOK_BEING_EDITED", None)
 }
 
 /// The entries [`mount`] mounts.
 #[must_use]
 pub fn entries() -> Vec<&'static RouteEntry> {
-    vec![&TICKET_KEYS, &FILE_AUTHORIZE]
+    vec![&TICKET_KEYS, &FILE_AUTHORIZE, &FILE_COMMIT]
 }
 
 /// Mounts [`entries`].
@@ -153,10 +422,20 @@ where
             .map_err(HttpError)
     })?;
     let n = notebooks.clone();
-    router.mount(
+    let router = router.mount(
         &FILE_AUTHORIZE,
         move |recorder: Recorder, ApiJson(body): ApiJson<AuthorizeNotebookFile>| async move {
-            n.authorize_read(&body, recorder)
+            n.authorize(&body, recorder)
+                .await
+                .map(ApiJson)
+                .map_err(HttpError)
+        },
+    )?;
+    let n = notebooks.clone();
+    router.mount(
+        &FILE_COMMIT,
+        move |recorder: Recorder, ApiJson(body): ApiJson<CommitNotebookFile>| async move {
+            n.commit_file(&body, recorder)
                 .await
                 .map(ApiJson)
                 .map_err(HttpError)

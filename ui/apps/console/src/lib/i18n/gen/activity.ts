@@ -32,6 +32,7 @@ export const more = (): string => msg("activity", "more", "Show more");
 export const queriesFailed = (): string => msg("activity", "queriesFailed", "The queries could not be read");
 export const runsFailed = (): string => msg("activity", "runsFailed", "The runs could not be read");
 export const alertsFailed = (): string => msg("activity", "alertsFailed", "The alerts could not be read");
+export const tablesFailed = (): string => msg("activity", "tablesFailed", "What was found on the tables could not be read");
 export const requestsFailed = (): string => msg("activity", "requestsFailed", "The requests could not be read");
 export const proposalsFailed = (): string => msg("activity", "proposalsFailed", "The changes that agents ask for could not be read");
 export const truncated = (): string => msg("activity", "truncated", "There are more requests than can be shown.");

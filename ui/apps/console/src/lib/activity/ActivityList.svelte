@@ -114,6 +114,7 @@
   } as const;
 
   const href = (r: Row): string | undefined => {
+    if (r.href) return r.href;
     if (r.kind === "run" && r.job) return resolve("/(app)/w/[ws]/jobs/[job]/runs/[run]", { ws, job: r.job, run: r.id });
     if (r.kind === "proposal") return resolve("/(app)/w/[ws]/approvals/[proposal]", { ws, proposal: r.id });
     return undefined;

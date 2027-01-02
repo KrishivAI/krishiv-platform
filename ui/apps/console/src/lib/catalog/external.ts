@@ -61,17 +61,14 @@ const ENDED: readonly string[] = ["succeeded", "failed", "cancelled"];
 /** A test has two minutes on the compute; six waits of 25 seconds cover it and the way there. */
 const WAITS = 6;
 
-/**
- * Starts a connection's test (or joins the one running) and waits for its end. Undefined when it has not ended
- * after the time a test has; `signal` stops the waiting, not the test.
- */
-export async function testConnection(
+/** Waits for an operation's end. Undefined when it has not ended in that time; `signal` stops the waiting, not it. */
+export async function untilEnded(
   ws: string,
-  con: string,
+  started: Operation,
   signal: AbortSignal,
   pauseMs = 1000,
 ): Promise<Operation | undefined> {
-  let op = body(await api.POST("/api/v1/w/{ws}/connections/{con}:test", { params: { path: { ws, con } }, signal }));
+  let op = started;
   for (let i = 0; i < WAITS && !ENDED.includes(op.state); i++) {
     // A server that answers before the wait is over is not asked again at once.
     if (i > 0) await new Promise((r) => setTimeout(r, pauseMs));
@@ -84,6 +81,20 @@ export async function testConnection(
     );
   }
   return ENDED.includes(op.state) ? op : undefined;
+}
+
+/**
+ * Starts a connection's test (or joins the one running) and waits for its end. Undefined when it has not ended
+ * after the time a test has; `signal` stops the waiting, not the test.
+ */
+export async function testConnection(
+  ws: string,
+  con: string,
+  signal: AbortSignal,
+  pauseMs = 1000,
+): Promise<Operation | undefined> {
+  const op = body(await api.POST("/api/v1/w/{ws}/connections/{con}:test", { params: { path: { ws, con } }, signal }));
+  return untilEnded(ws, op, signal, pauseMs);
 }
 
 /** A registered database's schemas. The database gives them no id: the name, unique in a catalog, stands in for it. */
