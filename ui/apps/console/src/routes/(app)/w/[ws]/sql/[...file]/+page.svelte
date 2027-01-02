@@ -135,8 +135,6 @@
   import SqlEditor from "#lib/sql/SqlEditor.svelte";
   import SqlError from "#lib/sql/SqlError.svelte";
   import Empty from "#lib/states/Empty.svelte";
-  import { offerOf } from "#lib/requests/offer.ts";
-  import Refused from "#lib/requests/Refused.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -218,7 +216,6 @@
   let opening = $state(false);
   let missing = $state(false);
   let openError = $state<unknown>();
-  const offer = $derived(offerOf(openError));
   // The saved query is another person's, and this one may only read it.
   let locked = $state(false);
   // The values of the parameters the open query declares, and the parameters its text reads now.
@@ -1334,8 +1331,6 @@
               </a>
             {/snippet}
             {@render goneState("query", toNew)}
-          {:else if offer}
-            <Refused {ws} {offer} heading={2} />
           {:else if openError}
             <ErrorState read error={openError} onRetry={() => void open(ws, file, true)} />
           {:else if opening}

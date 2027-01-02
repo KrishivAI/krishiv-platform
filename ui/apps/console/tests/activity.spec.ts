@@ -701,6 +701,41 @@ test("runs: one queued after the last page was read shows, and stays when it end
   await expect(row(page, "just_queued")).toContainText("Failed after", { timeout: 15_000 });
 });
 
+test("runs: one that ends leaves the failure of Show more, and its retry, on the page", async ({ page }) => {
+  const at = { job_name: "ends_soon", queued_at: "2026-11-28T17:40:00Z", started_at: "2026-11-28T17:40:00Z" };
+  const first = fullRun(302, "succeeded", { job_name: "first_page" });
+  let now = fullRun(400, "running", { ...at, ended_at: null });
+  let asked = 0;
+  let broken = true;
+  const overrides: Overrides = {
+    [RUNS]: {
+      json: (params: URLSearchParams) => {
+        const state = params.get("state");
+        if (state === "running") asked++;
+        if (state) return { items: [now].filter((r) => r.state === state) };
+        if (params.get("page_token")) return { items: [fullRun(301, "succeeded", { job_name: "last_page" })] };
+        return { items: [first], next_page_token: "older" };
+      },
+    },
+  };
+  await open(page, "/w/acme/runs", overrides);
+  await expect(region(page, "Running now").locator("li.k-item")).toHaveText(/ends_soon/, { timeout: 15_000 });
+  await page.route(/\/runs\?.*page_token=older/, (route) =>
+    broken ? route.fulfill({ status: 500, json: { error: { code: "internal", message: "down" } } }) : route.fallback(),
+  );
+  await page.getByRole("button", { name: "Show more" }).click();
+  const failed = page.getByText("The runs could not be read");
+  await expect(failed).toBeVisible({ timeout: 15_000 });
+  now = fullRun(400, "failed", { ...at, ended_at: "2026-11-28T17:40:30Z" });
+  const before = asked;
+  await expect.poll(() => asked, { timeout: 15_000 }).toBeGreaterThan(before + 1);
+  await expect(failed).toBeVisible();
+  broken = false;
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(row(page, "last_page")).toBeVisible();
+  await expect(failed).toHaveCount(0);
+});
+
 test("a kind whose next page fails keeps no row of the others back", async ({ page }) => {
   const answer = ACCESS_REQUESTS_PAGE[`GET ${WS}/access-requests`] as { json: { items: object[] } };
   const [waiting] = answer.json.items;

@@ -70,8 +70,9 @@
   });
   // Nobody answered it here, and the whole list does not have it: somebody else did, or this person may not see it any
   // more. Which of the two is not known, so nothing of it is shown, and the list alone says whether it comes back.
+  // The same once a request that stayed open after a refusal is gone.
   $effect(() => {
-    if (own?.read === undefined || listed || !whole) return;
+    if (listed || !whole || (own?.read === undefined && !(refused && stayed))) return;
     answered = undefined;
     // What the refusal said can name the person who asked.
     answer.reset();
@@ -97,6 +98,8 @@
 
   /** Set at once: `isPending` turns true a moment later, and a double click would answer twice. */
   let busy = false;
+  /** The request was still open and in the list as its answer was refused. */
+  let stayed = false;
   /** Whether the request is still open; not known when the list cannot be read, or not to its end. */
   async function openNow(request: string): Promise<boolean | undefined> {
     let read = await requests.refetch();
@@ -139,6 +142,7 @@
       // Somebody else has answered it, or the person who asked cannot be given anything now: the list knows which.
       const open = error instanceof ApiError && error.status === 409 ? await openNow(q.id) : true;
       if (answered !== mine) return;
+      stayed = open === true && listed !== undefined;
       // Known either way: the list alone says whether it is there.
       answered = open === undefined ? { request: q, by, read: before } : undefined;
     },

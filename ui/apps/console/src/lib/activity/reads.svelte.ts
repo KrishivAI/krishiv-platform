@@ -197,11 +197,12 @@ export function activityReads(
     if (before && ended(before, rows)) stale = true;
   });
   // After what is being read, never in its place: that would throw away the page "Show more" asked for, and with runs
-  // that end often a slow read would never be done.
+  // that end often a slow read would never be done. Nor while the page shows that "Show more" failed: it would take the
+  // error and its button away. On a tab without runs it waits until they are listed again.
   $effect(() => {
-    if (!stale || runs.isFetching) return;
+    if (!stale || !has("runs") || runs.isFetching || runs.isFetchNextPageError) return;
     stale = false;
-    if (has("runs")) void runs.refetch({ cancelRefetch: false });
+    void runs.refetch({ cancelRefetch: false });
   });
 
   const lists = $derived([

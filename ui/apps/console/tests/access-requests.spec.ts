@@ -64,16 +64,6 @@ const PLACES: { what: string; path: string; name: string; level: 1 | 2; override
     overrides: { [`GET ${W}/queries/q_nope`]: offered("saved_query/sqry_churn", "churn by region") },
   },
   {
-    what: "query in the SQL editor",
-    path: "/w/acme/sql/query:churn",
-    name: "churn by region",
-    level: 2,
-    overrides: {
-      [`GET ${W}/saved-queries`]: { json: { items: [{ id: "sqry_churn", name: "churn", title: "churn by region" }] } },
-      [`GET ${W}/saved-queries/sqry_churn`]: offered("saved_query/sqry_churn", "churn by region"),
-    },
-  },
-  {
     what: "notebook",
     path: `/w/acme/notebooks/${NB_FILE}`,
     name: "fleet-health",
@@ -491,6 +481,27 @@ servedTest("an answer that fails says so and can be sent again", async ({ page }
   await expect(no).toBeEnabled();
   await no.click();
   await expect.poll(() => posts().length).toBe(2);
+});
+
+servedTest("a refusal goes with its request, once the list does not have it any more", async ({ page }) => {
+  const pages: Overrides = {
+    ...ACCESS_REQUESTS_PAGE,
+    [`POST ${REQUESTS}/arq_1:approve`]: {
+      status: 409,
+      json: { error: { ...ERROR("KRISHIV_CONFLICT").error, message: "Ravi Shah is suspended." } },
+    },
+  };
+  const back = await watched(page, pages);
+  const side = await openRequest(page, ASKS_RUN);
+  await side.getByRole("button", { name: "Give access" }).click();
+  await expect(side.getByRole("alert")).toContainText("Ravi Shah is suspended.");
+  await expect(side.getByRole("button", { name: "Decline" })).toBeEnabled();
+  // This person may not answer for the notebook any more.
+  pages[`GET ${REQUESTS}`] = { json: { items: [] } };
+  await back();
+  await expect(side).toContainText("It is not here any more");
+  await expect(side.getByRole("alert")).toHaveCount(0);
+  await expect(side).not.toContainText("Ravi Shah");
 });
 
 servedTest("rights that are no level are never given as another level unasked", async ({ page }) => {
