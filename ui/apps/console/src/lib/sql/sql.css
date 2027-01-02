@@ -419,7 +419,7 @@
 .sqlx-saved {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-2);
   margin-right: auto;
   color: var(--muted);
   white-space: nowrap;
@@ -451,7 +451,7 @@
   .sqlx-saved--row {
     flex: 1 0 100%;
     order: 1;
-    gap: var(--space-2);
+    padding-bottom: var(--space-2);
   }
 }
 .sqlx-saved .bad {
