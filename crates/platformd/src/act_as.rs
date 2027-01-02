@@ -858,6 +858,21 @@ mod tests {
         assert!(open(member).await?, "a running statement");
         assert!(!open(Uuid::new_v4()).await?, "another member");
         for (begin, end) in [
+            // The statement ends and nobody has read its result yet; then its only page is read.
+            (
+                "UPDATE console_statements SET state = 'succeeded', finished_at = now(), updated_at = now() \
+                 WHERE member_id = $1 AND org_id = $2 AND workspace_id = $3 AND owner_principal = $4",
+                "UPDATE console_statements SET updated_at = finished_at + interval '1 second' WHERE member_id = $1 \
+                 AND org_id = $2 AND workspace_id = $3 AND owner_principal = $4",
+            ),
+            // The same, and nobody reads it for more than five minutes.
+            (
+                "UPDATE console_statements SET finished_at = now(), updated_at = now() \
+                 WHERE member_id = $1 AND org_id = $2 AND workspace_id = $3 AND owner_principal = $4",
+                "UPDATE console_statements SET finished_at = now() - interval '6 minutes', \
+                 updated_at = now() - interval '6 minutes' \
+                 WHERE member_id = $1 AND org_id = $2 AND workspace_id = $3 AND owner_principal = $4",
+            ),
             // The statement ends with pages left to read, then nobody reads them.
             (
                 "UPDATE console_statements SET state = 'succeeded', finished_at = now(), page_cursor = 'p', \

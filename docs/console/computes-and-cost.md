@@ -72,7 +72,8 @@ A query still running after those 5 minutes is ended.
 > compute always waits to start, that can take long. Statements sent meanwhile wait for it; one sent at the very moment
 > it stops can fail, as at a restart. Its idle time starts again. Someone who connected with a driver and ran a query in
 > the last ten minutes counts as running, and so does an open driver session for as long as its program keeps it alive.
-> Pages of a result that nobody has read for five minutes are lost when the compute is replaced; run the statement
+> A result waits five minutes to be read, and so do its further pages; after that they are lost when the compute is
+> replaced. A result of one page that was read can be gone at once: to load or download it again, run the statement
 > again. To have the new catalog at once on a busy compute, choose **Stop**, then **Start**. Do the same for a compute
 > that was started before the platform was upgraded to this version: it does not take up new catalogs by itself. Like
 > any restart, the replacement also applies saved changes that wait for one, such as a new engine version or new limits.
