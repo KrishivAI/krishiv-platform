@@ -5,7 +5,7 @@
   "dropOnly": "Lost more than half of its rows",
   "small": "{rows} new rows, usually {usual}",
   "smallOnly": "Far fewer new rows than usual",
-  "over": "{line}. Now fine",
+  "over": "{line}. No longer open",
   "hidden": "A table you cannot see",
   "unnamed": "A table"
 }

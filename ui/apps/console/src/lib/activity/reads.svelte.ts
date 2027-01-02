@@ -9,6 +9,7 @@ import {
   keepPreviousData,
   useQueryClient,
 } from "@tanstack/svelte-query";
+import { ApiError } from "#lib/api/client.ts";
 import { getLive } from "#lib/api/live.svelte.ts";
 import { alertsQuery } from "#lib/alerts/queries.ts";
 import { objectQuery } from "#lib/catalog/queries.ts";
@@ -46,7 +47,7 @@ import {
   type Source,
 } from "./rows.ts";
 import { goingRunsQuery, runsQuery } from "./runs-query.ts";
-import { eventsQuery, ofTable, tableRow, tablesOf } from "./table-alerts.ts";
+import { eventsQuery, firedFrom, ofTable, tableRow, tablesOf } from "./table-alerts.ts";
 import type { ActivityTab, Asked } from "./tabs.ts";
 
 /** How often the alerts, the findings on tables, and the runs while none goes on are read again. */
@@ -120,8 +121,15 @@ export function activityReads(
     enabled: findsTables,
     refetchInterval: QUIET_POLL_MS,
   }));
-  const found = $derived(findsTables ? (events.data?.pages ?? []).flatMap((p) => p.items).filter(ofTable) : []);
-  const tables = createQueries(() => ({ queries: tablesOf(found).map((id) => objectQuery(o.ws, id)) }));
+  const fired = $derived(findsTables ? (events.data?.pages ?? []).flatMap((p) => p.items) : []);
+  const found = $derived(fired.filter(ofTable));
+  // Read again too: a table can get another name, or go, while the page is open.
+  const tables = createQueries(() => ({
+    queries: tablesOf(found).map((id) => ({ ...objectQuery(o.ws, id), refetchInterval: QUIET_POLL_MS })),
+  }));
+  /** The table as it was last read. One that is gone keeps its old answer beside the error, and is not used. */
+  const tableOf = (id: string | null | undefined) =>
+    tables.find((t) => t.data?.id === id && !(t.error instanceof ApiError && t.error.status === 404))?.data;
   const requests = createInfiniteQuery(() => ({ ...requestsQuery(o.ws), enabled: known && has("requests") }));
   const asksChanges = $derived(has("requests") && (caps.data?.menu.includes("approvals") ?? isNotServed(caps.error)));
   const proposals = createInfiniteQuery(() => ({ ...proposalsQuery(o.ws), enabled: known && asksChanges }));
@@ -166,8 +174,9 @@ export function activityReads(
       more: false,
     },
     tables: {
-      rows: found.map((e) => tableRow(e, tables.find((t) => t.data?.id === e.subject_id)?.data, o.ws, locale())),
-      more: found.length > 0 && events.hasNextPage && !events.isError,
+      rows: found.map((e) => tableRow(e, tableOf(e.subject_id), o.ws, locale())),
+      more: findsTables && events.hasNextPage && !events.isError,
+      to: firedFrom(fired),
     },
     requests: {
       rows: all(has("requests"), requests).map((r) => requestRow(r, me.data?.id)),

@@ -32,6 +32,10 @@ export const eventsQuery = (ws: string) => ({
 /** Only the findings on tables: an alert has a row of its own, which says how it is now. */
 export const ofTable = (e: AlertEvent): boolean => e.subject_kind === "table";
 
+/** How far back the events are read, those of the alerts too: a page without a finding has been read all the same. */
+export const firedFrom = (read: readonly AlertEvent[]): number =>
+  read.length > 0 ? Math.min(...read.map((e) => Date.parse(e.fired_at) || 0)) : 0;
+
 /** The tables whose names the rows need, each once. */
 export const tablesOf = (events: readonly AlertEvent[]): string[] => [
   ...new Set(events.flatMap((e) => (ofTable(e) && e.subject_id ? [e.subject_id] : []))),

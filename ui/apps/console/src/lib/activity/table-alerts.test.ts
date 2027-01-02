@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
 import type { CatalogObject } from "#lib/catalog/queries.ts";
-import { ofTable, tableRow, tablesOf, type AlertEvent } from "./table-alerts.ts";
+import { firedFrom, ofTable, tableRow, tablesOf, type AlertEvent } from "./table-alerts.ts";
 
 /** The schema has the figures as an object without named fields. */
 type Change = Omit<Partial<AlertEvent>, "figures"> & { figures?: Record<string, number> | undefined };
@@ -33,7 +33,7 @@ describe("tableRow", () => {
 
   it("is over once it was resolved, and keeps its place in time", () => {
     const r = tableRow(event({ resolved_at: "2026-12-31T09:00:00Z", figures: HOURLY }), TABLE, "acme", "en");
-    expect(r.line).toBe("No new data, usually every 1 hour. Now fine");
+    expect(r.line).toBe("No new data, usually every 1 hour. No longer open");
     expect(r.bad).toBe(false);
     expect(r.tone).toBeUndefined();
     expect(r.at).toBe(Date.parse("2026-12-31T08:00:00Z"));
@@ -65,6 +65,12 @@ describe("tableRow", () => {
     expect(r.name).toBe("A table you cannot see");
     expect(r.href).toBeUndefined();
   });
+});
+
+it("is read as far back as its oldest event, which may be an alert's", () => {
+  const alert = event({ subject_kind: "alert", subject_id: "alr_1", fired_at: "2026-12-30T08:00:00Z" });
+  expect(firedFrom([event({}), alert])).toBe(Date.parse("2026-12-30T08:00:00Z"));
+  expect(firedFrom([])).toBe(0);
 });
 
 it("asks for each table's name once, and for no other subject", () => {

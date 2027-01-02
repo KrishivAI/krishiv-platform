@@ -262,7 +262,7 @@ they get access from.
 
 Krishiv watches the loads of each managed Iceberg table and records an event when one is late or looks wrong. There is
 nothing to set up. The events are on [Activity](index.md#activity), under **Alerts** and **All**: each row leads to its
-table, and one that closed says "Now fine". Nothing is sent.
+table, and one that closed says "No longer open". Nothing is sent.
 
 | Event | When it opens | When it closes |
 |---|---|---|

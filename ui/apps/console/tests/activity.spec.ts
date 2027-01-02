@@ -10,9 +10,11 @@ import {
   CAPABILITIES,
   fullRun,
   JOB_RUNS,
+  lookedUp,
   MONITORING_OVERRIDES,
   nextPoll,
   NOW,
+  OBJECT_ORDER,
   queryRow,
   runningClock,
   stubApi,
@@ -101,7 +103,11 @@ test("All puts queries, runs, alerts and requests together: what runs now, then 
 
 test("what Krishiv found on the tables stands with the alerts, and leads to the table", async ({ page }) => {
   await wide(page);
-  await open(page, "/w/acme/alerts", { ...alertPages(), ...may("alerts", "catalog") });
+  await open(page, "/w/acme/alerts", {
+    ...alertPages(),
+    ...may("alerts", "catalog"),
+    ...lookedUp("tbl_parcels", "table", "main.sales.parcels"),
+  });
   const today = region(page, "Today");
   await expect(today.locator("li.k-item")).toContainText([
     "Late orders",
@@ -113,7 +119,7 @@ test("what Krishiv found on the tables stands with the alerts, and leads to the 
   const unseen = before.locator("li.k-item").filter({ hasText: "A table you cannot see" });
   await expect(unseen).toContainText("No new data, later than usual");
   await expect(unseen.locator("a, button")).toHaveCount(0);
-  await expect(before).toContainText("12 new rows, usually 2,000. Now fine");
+  await expect(before).toContainText("12 new rows, usually 2,000. No longer open");
   // The alert's own event is no row: the alert has one.
   await expect(row(page, "Late orders")).toHaveCount(1);
   await page.getByLabel("Only problems").check();
@@ -121,6 +127,75 @@ test("what Krishiv found on the tables stands with the alerts, and leads to the 
   await expect(row(page, "Went from")).toHaveCount(1);
   await row(page, "Went from").getByRole("link", { name: "parcels" }).click();
   await expect(page).toHaveURL("/w/acme/catalog/main/sales/parcels");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("parcels");
+});
+
+test("a page of alerts' events holds no row back that was read, and Show more goes on behind it", async ({ page }) => {
+  const [table, alert] = [EVENTS.find((e) => e.id === 4), EVENTS.find((e) => e.subject_kind === "alert")];
+  const fired = (id: number, fired_at: string) => ({ ...alert, id, fired_at });
+  const second = {
+    items: [fired(7, "2026-11-25T09:00:00Z"), fired(6, "2026-11-24T09:00:00Z")],
+    next_page_token: "third",
+  };
+  const first = { items: [table, fired(8, "2026-11-26T09:00:00Z")], next_page_token: "second" };
+  const since = (id: string, title: string, state_since: string) => ({
+    ...ALERTS[0],
+    id,
+    document: { ...ALERTS[0]?.document, title },
+    state_since,
+  });
+  await wide(page);
+  await open(page, "/w/acme/alerts", {
+    ...alertPages(),
+    ...may("alerts", "catalog"),
+    [`GET ${WS}/alerts`]: {
+      json: {
+        items: [
+          since("alr_7", "Between the two events", "2026-11-27T09:00:00Z"),
+          since("alr_8", "On the second page", "2026-11-25T08:00:00Z"),
+          since("alr_9", "Older than both pages", "2026-11-20T09:00:00Z"),
+        ],
+      },
+    },
+    [`GET ${WS}/alert-events`]: {
+      json: (asked: URLSearchParams) =>
+        ({ second, third: { items: [fired(5, "2026-11-19T09:00:00Z")] } })[asked.get("page_token") ?? ""] ?? first,
+    },
+  });
+  await expect(row(page, "Went from")).toBeVisible();
+  await expect(row(page, "Between the two events")).toBeVisible();
+  await expect(row(page, "On the second page")).toHaveCount(0);
+  const more = page.getByRole("button", { name: "Show more" });
+  await more.click();
+  await expect(row(page, "On the second page")).toBeVisible();
+  await expect(row(page, "Older than both pages")).toHaveCount(0);
+  await more.click();
+  await expect(row(page, "Older than both pages")).toBeVisible();
+  await expect(more).toHaveCount(0);
+});
+
+test("a table that gets another name or goes while the page is open shows so", async ({ page }) => {
+  const table = `GET ${WS}/objects/tbl_parcels`;
+  const overrides: Overrides = { ...alertPages(), ...may("alerts", "catalog") };
+  const renamed = { ...OBJECT_ORDER, id: "tbl_parcels", name: "packages", full_name: "main.sales.packages" };
+  await page.clock.install({ time: new Date(NOW) });
+  const stubs = await stubApi(page, overrides);
+  await page.goto("/w/acme/alerts");
+  await stubs.settled();
+  const drop = row(page, "Went from");
+  await expect(drop.getByRole("link", { name: "parcels" })).toBeVisible();
+
+  overrides[table] = { json: renamed };
+  await page.clock.runFor(31_000);
+  await expect(drop.getByRole("link", { name: "packages" })).toHaveAttribute(
+    "href",
+    /\/catalog\/main\/sales\/packages$/,
+  );
+
+  overrides[table] = { status: 404, json: { error: { code: "not_found", message: "No such object." } } };
+  await page.clock.runFor(31_000);
+  await expect(drop.getByRole("link")).toHaveCount(0);
+  await expect(drop).toContainText("A table");
 });
 
 test("an alert and a finding that come or go while the page is open show without a reload", async ({ page }) => {
@@ -133,7 +208,7 @@ test("an alert and a finding that come or go while the page is open show without
   await page.goto("/w/acme/alerts");
   await stubs.settled();
   await expect(row(page, "Went from")).toHaveCount(1);
-  await expect(row(page, "Now fine")).toHaveCount(0);
+  await expect(row(page, "No longer open")).toHaveCount(0);
 
   overrides[alerts] = { json: { items: ALERTS } };
   overrides[events] = {
@@ -142,7 +217,7 @@ test("an alert and a finding that come or go while the page is open show without
   await page.clock.runFor(31_000);
   await expect(row(page, "Late orders")).toBeVisible();
   await expect(row(page, "No new data, usually every 1 hour")).toBeVisible();
-  await expect(row(page, "Went from")).toContainText("Now fine");
+  await expect(row(page, "Went from")).toContainText("No longer open");
 });
 
 test("Only mine leaves out what was found on tables, and a failed read keeps the alerts", async ({ page }) => {

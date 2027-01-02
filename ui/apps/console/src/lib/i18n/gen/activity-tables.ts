@@ -12,6 +12,6 @@ export const drop = (values: { before: string | number; after: string | number }
 export const dropOnly = (): string => msg("activity-tables", "dropOnly", "Lost more than half of its rows");
 export const small = (values: { rows: string | number; usual: string | number }): string => msg("activity-tables", "small", "{rows} new rows, usually {usual}", values);
 export const smallOnly = (): string => msg("activity-tables", "smallOnly", "Far fewer new rows than usual");
-export const over = (values: { line: string | number }): string => msg("activity-tables", "over", "{line}. Now fine", values);
+export const over = (values: { line: string | number }): string => msg("activity-tables", "over", "{line}. No longer open", values);
 export const hidden = (): string => msg("activity-tables", "hidden", "A table you cannot see");
 export const unnamed = (): string => msg("activity-tables", "unnamed", "A table");
