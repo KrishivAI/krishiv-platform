@@ -18,21 +18,32 @@
 //! A copy writes a temporary file in the target's folder (named [`TEMP_PREFIX`]`...`, which `list` never
 //! returns), syncs it, and links it to the target name, which fails when the target exists (the create-only
 //! rule); the temporary name is removed on every path, so a failed copy leaves no short object (finding 10).
-//! A copy over an existing key ([`TargetCondition::Etag`]) exchanges the temporary file with the target
-//! (`renameat2(RENAME_EXCHANGE)`) and hashes what came out: the named object is unlinked, any other is
-//! exchanged back, so an outside write is never lost (a reader may see the copy's bytes for that moment).
-//! A crash between the create and the unlink still leaves one, which `list` hides from orphan removal, so
-//! housekeeping calls [`FolderBackend::sweep_temp`] to remove those older than [`TEMP_MAX_AGE`] (ST-T4 part 1).
+//! A copy over an existing key ([`TargetCondition::Etag`]) holds the folder (see `folder/lock.rs`, with what
+//! holds on a network folder) and hashes the target first: any other object than the named one is left where
+//! it is. It then gives the temporary file a [`KEPT_PREFIX`] name, exchanges it with the target
+//! (`renameat2(RENAME_EXCHANGE)`) and hashes what came out: the named object is unlinked; any other landed in
+//! between and is exchanged back (a reader may see the copy's bytes for that moment). **Nothing that took part
+//! in an exchange has a name the sweep removes**: it is unlinked only when it is known to be the named object or
+//! this copy's own untouched file, and else stays under its kept name, which `list` shows (once it is
+//! [`KEPT_HIDDEN_FOR`] old) and `read` reads. So a wrong guess leaves a file behind and loses nothing. Still
+//! open: a write through a descriptor opened before an exchange or a removal, made after the last look at the file;
+//! and through a shared writable memory map any such write from the exchange or the removal on, because it may
+//! change neither mtime nor ctime, so no look can see it.
+//! A crash between the create and the unlink of a temporary file still leaves one, which `list` hides from orphan
+//! removal, so housekeeping calls [`FolderBackend::sweep_temp`] to remove those older than [`TEMP_MAX_AGE`]
+//! (ST-T4 part 1).
 
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{ErrorKind, Read as _, Seek as _, SeekFrom, Write as _};
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt as _;
+use std::os::unix::fs::MetadataExt as _;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use krishiv_platform_types::log::Cause;
 use rustix::fs::{AtFlags, FileType, Mode, OFlags, RenameFlags};
 use rustix::io::Errno;
 use sha2::{Digest as _, Sha256};
@@ -43,6 +54,7 @@ use super::{
     check_put_new, check_put_new_data, check_staged_events, check_upload, within_write_timeout,
 };
 
+mod lock;
 mod remove;
 pub mod scratch;
 mod upload;
@@ -51,6 +63,13 @@ pub use remove::Removed;
 
 /// The start of a copy's temporary name in the target's folder; `list` skips such names.
 pub const TEMP_PREFIX: &str = ".krishiv-copy-";
+
+/// The names of files that took part in an exchange or a removal and were not removed: the sweep leaves them.
+/// The dot keeps engines that read a folder from taking their rows.
+pub const KEPT_PREFIX: &str = ".krishiv-conflict-";
+
+/// How long `list` hides a [`KEPT_PREFIX`] name, from the time in the name: the copy that made it may still run.
+pub const KEPT_HIDDEN_FOR: Duration = Duration::from_secs(10 * 60);
 
 /// How old a copy's temporary file is before [`FolderBackend::sweep_temp`] removes it. A copy in progress
 /// writes its file, so the file's modification time stays fresh while bytes move; a day is far past the longest
@@ -375,7 +394,7 @@ fn list_blocking(root: &PathBuf, prefix: &Prefix) -> Result<Vec<ObjectEntry>, St
             .collect();
         if let Some(dir) = open_folder(root, &parts, false).map_err(err)? {
             walk(root, dir, prefix.as_str(), None, |_, at, name, st| {
-                if !name.starts_with(TEMP_PREFIX) {
+                if !hidden(name) {
                     out.push(ObjectEntry {
                         key: format!("{at}{name}"),
                         size: u64::try_from(st.st_size).unwrap_or(0),
@@ -388,7 +407,7 @@ fn list_blocking(root: &PathBuf, prefix: &Prefix) -> Result<Vec<ObjectEntry>, St
     } else {
         let (parts, name) = split(prefix);
         // A temporary name is not an object, asked for by its exact key too (nit).
-        if !name.starts_with(TEMP_PREFIX)
+        if !hidden(name)
             && let Some(dir) = open_folder(root, &parts, false).map_err(err)?
             && let Some((FileType::RegularFile, size)) =
                 file_type(&dir, OsStr::new(name)).map_err(errno(prefix.as_str()))?
@@ -401,6 +420,39 @@ fn list_blocking(root: &PathBuf, prefix: &Prefix) -> Result<Vec<ObjectEntry>, St
     }
     out.sort_by(|a, b| a.key.cmp(&b.key));
     Ok(out)
+}
+
+/// Whether `list` leaves `name` out: a temporary file, or a kept name young enough that its copy may still run.
+fn hidden(name: &str) -> bool {
+    if name.starts_with(TEMP_PREFIX) {
+        return true;
+    }
+    let Some(made) = name.strip_prefix(KEPT_PREFIX).and_then(made_at) else {
+        return false;
+    };
+    let age = jiff::Timestamp::now().as_nanosecond().saturating_sub(made);
+    let limit = i128::try_from(KEPT_HIDDEN_FOR.as_nanos()).unwrap_or(i128::MAX);
+    // A time further ahead than that is not one this store's clock gave.
+    age < limit && age > -limit
+}
+
+/// The time in the rest of a name as [`unique`] writes it, `<pid>-<nanoseconds>-<count>`, all digits.
+fn made_at(rest: &str) -> Option<i128> {
+    let parts: Vec<&str> = rest.split('-').collect();
+    let digits = |p: &&str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit());
+    match parts.as_slice() {
+        [_, nanos, _] if parts.iter().all(digits) => nanos.parse().ok(),
+        _ => None,
+    }
+}
+
+/// Says under which name an object that was not removed is now. The name is one [`unique`] made; the key holds the
+/// user's file name, so it is not logged.
+fn warn_kept(kept: &str) {
+    tracing::warn!(
+        cause = %Cause::new("kept as ").plain(kept),
+        "a file that could not be removed or put back safely is kept beside its key"
+    );
 }
 
 fn delete_blocking(root: &PathBuf, key: &Prefix) -> Result<(), StorageError> {
@@ -437,10 +489,10 @@ fn etag_of(dir: &impl std::os::fd::AsFd, name: &str) -> std::io::Result<Option<S
     }
 }
 
-/// Removes `key` only while it is the object whose `ETag` is `etag`: the name is renamed to a temporary one (one
-/// step, so no write lands between the check and the removal), the object there is hashed, and it is unlinked when
-/// it is the named one, else renamed back without replacing anything. When a newer object took the name in
-/// between, the other one stays under the temporary name (the sweep takes it after a day), never removed.
+/// Removes `key` only while it is the object whose `ETag` is `etag`: the name is renamed to a [`KEPT_PREFIX`] one
+/// (one step, so no write lands between the check and the removal), the object there is hashed, and it is unlinked
+/// when it is the named one, else renamed back without replacing anything. When a newer object took the name in
+/// between, the other one stays under the kept name.
 fn delete_match_blocking(root: &PathBuf, key: &Prefix, etag: &str) -> Result<bool, StorageError> {
     let (parts, name) = split(key);
     if name.starts_with(TEMP_PREFIX) {
@@ -449,6 +501,8 @@ fn delete_match_blocking(root: &PathBuf, key: &Prefix, etag: &str) -> Result<boo
     let Some(dir) = open_folder(root, &parts, false).map_err(errno(key.as_str()))? else {
         return Ok(false);
     };
+    // Held while the name is away, so a copy over it does not find it missing.
+    let _held = lock::FolderLock::acquire(&dir, lock::WAIT_HERE.get()).map_err(io(key.as_str()))?;
     // A name that holds another object is left untouched: the key never leaves its place (a create-only write
     // cannot take it) and no old-mtime temporary file exists for the sweep. Only a name that matches is moved
     // aside, which closes the window between this check and the removal.
@@ -457,43 +511,34 @@ fn delete_match_blocking(root: &PathBuf, key: &Prefix, etag: &str) -> Result<boo
         Ok(_) => return Ok(false),
         Err(e) => return Err(io(key.as_str())(e)),
     }
-    let tomb = temp_name();
+    let tomb = kept_name();
     match rustix::fs::renameat_with(&dir, name, &dir, tomb.as_str(), RenameFlags::NOREPLACE) {
         Ok(()) => {}
         Err(Errno::NOENT) => return Ok(false),
         Err(e) => return Err(errno(key.as_str())(e)),
     }
-    let matches = match rustix::fs::openat(
-        &dir,
-        tomb.as_str(),
-        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
-        Mode::empty(),
-    ) {
-        Ok(fd) => {
-            let mut f = File::from(fd);
-            f.metadata().and_then(|m| {
-                if m.is_file() {
-                    hash_into(&mut f, std::io::sink()).map(|h| h.etag() == etag)
-                } else {
-                    Ok(false)
-                }
-            })
-        }
-        Err(Errno::LOOP) => Ok(false),
-        Err(e) => Err(e.into()),
+    stop::at(stop::Point::Aside);
+    let matches = match steady_digest(&dir, &tomb) {
+        Ok(found) => Ok(found.is_some_and(|digest| etag_of_digest(&digest) == etag)),
+        // A link is not the named object.
+        Err(e) if e.raw_os_error() == Some(Errno::LOOP.raw_os_error()) => Ok(false),
+        Err(e) => Err(e),
     };
-    let removed = matches!(matches, Ok(true));
-    if removed {
+    if matches!(matches, Ok(true)) {
         match rustix::fs::unlinkat(&dir, tomb.as_str(), AtFlags::empty()) {
             Ok(()) | Err(Errno::NOENT) => {}
             Err(e) => return Err(errno(key.as_str())(e)),
         }
         rustix::fs::fsync(&dir).map_err(errno(key.as_str()))?;
     } else {
-        // Back under its own name unless another object took it: then it stays under the temporary one.
+        // Back under its own name unless another object took it: then it stays under the kept one.
         match rustix::fs::renameat_with(&dir, tomb.as_str(), &dir, name, RenameFlags::NOREPLACE) {
-            Ok(()) | Err(Errno::EXIST) => {}
-            Err(e) => return Err(errno(key.as_str())(e)),
+            Ok(()) => {}
+            Err(Errno::EXIST) => warn_kept(&tomb),
+            Err(e) => {
+                warn_kept(&tomb);
+                return Err(errno(key.as_str())(e));
+            }
         }
     }
     matches.map_err(io(key.as_str()))
@@ -545,10 +590,19 @@ fn sweep_blocking(
 }
 
 fn temp_name() -> String {
+    unique(TEMP_PREFIX)
+}
+
+fn kept_name() -> String {
+    unique(KEPT_PREFIX)
+}
+
+/// `<prefix><pid>-<nanoseconds since the epoch>-<count>`.
+fn unique(prefix: &str) -> String {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
     let nanos = jiff::Timestamp::now().as_nanosecond();
-    format!("{TEMP_PREFIX}{}-{nanos}-{n}", std::process::id())
+    format!("{prefix}{}-{nanos}-{n}", std::process::id())
 }
 
 /// The file at `key`, opened without following a link; `None` when it is not there. The caller checks that it
@@ -621,43 +675,21 @@ fn write_new(
     let mut to = File::from(to);
     let written = fill(&mut to)
         .and_then(|()| to.sync_all().map_err(io(key)))
-        .map_err(Placed::Refused)
         .and_then(|()| place(&dst_dir, &temp, dst_name, key, condition));
-    let removed = match &written {
-        // An object that is not the named one came back under the temporary name and could not be exchanged
-        // back: it is kept there, never removed (an outside write is not lost; the sweep takes it after a day).
-        Err(Placed::Stranded(_)) => return written.map_err(Placed::into_error),
-        _ => match rustix::fs::unlinkat(&dst_dir, temp.as_str(), AtFlags::empty()) {
-            // Already gone: the write is done all the same.
-            Ok(()) | Err(Errno::NOENT) => Ok(()),
-            Err(e) => Err(e),
-        },
+    // Gone already when `place` gave it a kept name.
+    let removed = match rustix::fs::unlinkat(&dst_dir, temp.as_str(), AtFlags::empty()) {
+        Ok(()) | Err(Errno::NOENT) => Ok(()),
+        Err(e) => Err(e),
     };
-    written.map_err(Placed::into_error)?;
+    written?;
     settled(key, removed.and_then(|()| rustix::fs::fsync(&dst_dir)))
-}
-
-/// Why [`place`] did not put the temporary file at the target's name.
-#[derive(Debug)]
-enum Placed {
-    /// Nothing changed at the target; the temporary name holds the new bytes (or the target's, exchanged back).
-    Refused(StorageError),
-    /// The target's object is under the temporary name and could not be exchanged back: keep that name.
-    Stranded(StorageError),
-}
-
-impl Placed {
-    fn into_error(self) -> StorageError {
-        match self {
-            Self::Refused(e) | Self::Stranded(e) => e,
-        }
-    }
 }
 
 /// Puts the synced temporary file `temp` at `name` in `dir` under `condition`. [`TargetCondition::Absent`]:
 /// a hard link, which fails when the name exists ([`StorageError::AlreadyExists`]). [`TargetCondition::Etag`]:
-/// the two names are exchanged and the object that came out (now at `temp`) is hashed; when its `ETag` is the
-/// named one it is the caller's to unlink, else it is exchanged back and the answer is
+/// with the folder held, the target is hashed, and one that is not the named object is not touched. The temporary
+/// file takes a kept name and is exchanged with the target, and the object that came out is hashed; when it is the
+/// named one and did not change meanwhile it is unlinked, else it is exchanged back ([`back`]) and the answer is
 /// [`StorageError::TargetChanged`], also when the target is not there or is not a regular file.
 fn place(
     dir: &OwnedFd,
@@ -665,57 +697,228 @@ fn place(
     name: &str,
     key: &str,
     condition: &TargetCondition,
-) -> Result<(), Placed> {
+) -> Result<(), StorageError> {
     let TargetCondition::Etag(expected) = condition else {
-        return rustix::fs::linkat(dir, temp, dir, name, AtFlags::empty()).map_err(|e| {
-            Placed::Refused(match e {
-                Errno::EXIST => StorageError::AlreadyExists {
-                    key: key.to_owned(),
-                },
-                e => errno(key)(e),
-            })
+        return rustix::fs::linkat(dir, temp, dir, name, AtFlags::empty()).map_err(|e| match e {
+            Errno::EXIST => StorageError::AlreadyExists {
+                key: key.to_owned(),
+            },
+            e => errno(key)(e),
         });
     };
     let changed = || StorageError::TargetChanged {
         key: key.to_owned(),
     };
-    match rustix::fs::renameat_with(dir, temp, dir, name, RenameFlags::EXCHANGE) {
-        Ok(()) => {}
-        Err(Errno::NOENT) => return Err(Placed::Refused(changed())),
-        Err(e) => return Err(Placed::Refused(errno(key)(e))),
+    let _held = lock::FolderLock::acquire(dir, lock::WAIT_HERE.get()).map_err(io(key))?;
+    if etag_of(dir, name).map_err(io(key))?.as_ref() != Some(expected) {
+        return Err(changed());
     }
-    // What was at the target is now at `temp`, opened without following a link: `Ok(false)` for a link or
-    // another kind of entry, which is not the named object either.
-    let found = match rustix::fs::openat(
-        dir,
-        temp,
-        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
-        Mode::empty(),
-    ) {
-        Ok(fd) => {
-            let mut f = File::from(fd);
-            f.metadata().and_then(|m| {
-                if m.is_file() {
-                    hash_into(&mut f, std::io::sink()).map(|h| h.etag() == *expected)
-                } else {
-                    Ok(false)
-                }
-            })
+    stop::at(stop::Point::Checked);
+    // This call's own copy, to know it again on the way back: taken while only its own name has it.
+    let ours = Seen::of(dir, temp).map_err(io(key))?;
+    let kept = kept_name();
+    rustix::fs::renameat_with(dir, temp, dir, kept.as_str(), RenameFlags::NOREPLACE)
+        .map_err(errno(key))?;
+    let unused = || unlink(dir, OsStr::new(&kept), AtFlags::empty());
+    match rustix::fs::renameat_with(dir, kept.as_str(), dir, name, RenameFlags::EXCHANGE) {
+        Ok(()) => {}
+        Err(e) => {
+            // Nothing was exchanged: the file is only this call's copy.
+            unused().map_err(errno(key))?;
+            return Err(if e == Errno::NOENT {
+                changed()
+            } else {
+                errno(key)(e)
+            });
         }
-        Err(Errno::LOOP) => Ok(false),
-        Err(e) => Err(e.into()),
+    }
+    // What was at the target is now at `kept`: `Ok(false)` for a link or another kind of entry, which is not the
+    // named object either, and for a file that changed while it was read.
+    let found = match steady_digest(dir, &kept) {
+        Ok(found) => Ok(found.is_some_and(|digest| etag_of_digest(&digest) == *expected)),
+        Err(e) if e.raw_os_error() == Some(Errno::LOOP.raw_os_error()) => Ok(false),
+        Err(e) => Err(e),
     };
-    match found {
-        Ok(true) => Ok(()),
-        Ok(false) => back(dir, temp, name, key).and(Err(Placed::Refused(changed()))),
-        Err(e) => back(dir, temp, name, key).and(Err(Placed::Refused(io(key)(e)))),
+    let refusal = match found {
+        Ok(true) => return settled(key, unused()),
+        Ok(false) => changed(),
+        Err(e) => io(key)(e),
+    };
+    stop::at(stop::Point::Exchanged);
+    let back = back(dir, &kept, name, ours)
+        .map_err(io(key))
+        .and_then(|ours_again| {
+            if !ours_again {
+                return Err(changed());
+            }
+            unused().map_err(errno(key))
+        });
+    if back.is_err() {
+        warn_kept(&kept);
+        // Best effort: the names are there either way.
+        let _ = rustix::fs::fsync(dir);
+        return back.and(Err(refusal));
+    }
+    Err(refusal)
+}
+
+/// An object under a name: which file it is, and the SHA-256 of a regular file's bytes.
+#[derive(Clone, Copy)]
+struct Seen {
+    file: (u64, u64),
+    digest: Option<[u8; 32]>,
+}
+
+impl Seen {
+    /// Fails when the name cannot be looked at, or is a regular file that cannot be read.
+    fn of(dir: &OwnedFd, name: &str) -> std::io::Result<Self> {
+        let (file, regular) = Self::identity(dir, name)?;
+        let digest = regular.then(|| digest_of(dir, name)).transpose()?;
+        Ok(Self { file, digest })
+    }
+
+    /// Which file `name` is, and whether it is a regular one; a link is the link.
+    fn identity(dir: &OwnedFd, name: &str) -> std::io::Result<((u64, u64), bool)> {
+        let st = rustix::fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW)?;
+        let regular = FileType::from_raw_mode(st.st_mode) == FileType::RegularFile;
+        Ok(((st.st_dev, st.st_ino), regular))
+    }
+
+    /// Whether `name` still holds what was seen, unchanged; an error when that cannot be told. A file that cannot
+    /// be read is never the same.
+    fn is_at(&self, dir: &OwnedFd, name: &str) -> std::io::Result<bool> {
+        if Self::identity(dir, name)?.0 != self.file {
+            return Ok(false);
+        }
+        match self.digest {
+            Some(digest) => Ok(steady_digest(dir, name)? == Some(digest)),
+            None => Ok(true),
+        }
     }
 }
 
-/// Exchanges `temp` and `name` back after [`place`] found another object than the named one.
-fn back(dir: &OwnedFd, temp: &str, name: &str, key: &str) -> Result<(), Placed> {
-    rustix::fs::renameat_with(dir, temp, dir, name, RenameFlags::EXCHANGE)
-        .map_err(|e| Placed::Stranded(errno(key)(e)))
+fn open_to_read(dir: &OwnedFd, name: &str) -> std::io::Result<File> {
+    let fd = rustix::fs::openat(
+        dir,
+        name,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?;
+    Ok(File::from(fd))
+}
+
+fn digest_of(dir: &OwnedFd, name: &str) -> std::io::Result<[u8; 32]> {
+    hash_into(&mut open_to_read(dir, name)?, std::io::sink()).map(|h| h.digest)
+}
+
+/// How often [`steady_digest`] reads a file that changes while it is read.
+const STEADY_TRIES: usize = 3;
+
+/// The SHA-256 of the regular file `name`, from a read during which the name held one file and that file did not
+/// change; `None` when not so in each of [`STEADY_TRIES`] reads, or when it is not a regular file. The file's number,
+/// size, mtime and ctime (which cannot be set back) are compared before and after a read, the second time through
+/// the name, so another file renamed over it shows at any point of the read. A read starts once the file system's
+/// clock has left the file's ctime, so that a later write shows in it. A `chmod` changes the ctime alone, and the
+/// next read then succeeds. What happens to the name after the last look is not seen.
+fn steady_digest(dir: &OwnedFd, name: &str) -> std::io::Result<Option<[u8; 32]>> {
+    let look = |file: &File| -> std::io::Result<_> {
+        let m = file.metadata()?;
+        Ok((
+            m.is_file(),
+            m.len(),
+            (m.mtime(), m.mtime_nsec()),
+            (m.ctime(), m.ctime_nsec()),
+            (m.dev(), m.ino()),
+        ))
+    };
+    for _ in 0..STEADY_TRIES {
+        // Opened for each read: a retry reads what has the name now, which is what an unlink would remove.
+        let mut file = open_to_read(dir, name)?;
+        stop::at(stop::Point::Opened);
+        let first = look(&file)?;
+        if !first.0 {
+            return Ok(None);
+        }
+        wait_past(first.3);
+        // Looked at again: a write during the wait shows here.
+        let before = look(&file)?;
+        let digest = hash_into(&mut file, std::io::sink())?.digest;
+        stop::at(stop::Point::Hashed);
+        if before == first && look(&open_to_read(dir, name)?)? == before {
+            return Ok(Some(digest));
+        }
+    }
+    Ok(None)
+}
+
+/// Waits until a write would give a file another ctime than `(seconds, nanoseconds)`: one tick of the file
+/// system's clock, which is a second where it keeps no nanoseconds.
+fn wait_past((seconds, nanos): (i64, i64)) {
+    let tick = if nanos == 0 {
+        Duration::from_secs(1)
+    } else {
+        Duration::from_millis(20)
+    };
+    let ctime = i128::from(seconds) * 1_000_000_000 + i128::from(nanos);
+    let past = jiff::Timestamp::now().as_nanosecond() - ctime;
+    // A clock ahead of ours (a file server's) still moves on in one tick.
+    let left = u64::try_from((tick.as_nanos().cast_signed() - past).max(0)).unwrap_or(0);
+    std::thread::sleep(Duration::from_nanos(left).min(tick));
+}
+
+/// Takes `ours` off the target again after [`place`] found another object than the named one, which is at
+/// `kept`. One exchange puts that object back; when what comes off is not this call's untouched copy, it is a
+/// newer write and one more exchange puts it on the target again. When that one takes off something else than the
+/// first object, a still newer write came in, and a last exchange puts it back. `true` only when `kept` holds
+/// `ours`, the one thing to unlink. What cannot be read is not exchanged again and is not taken for `ours`.
+fn back(dir: &OwnedFd, kept: &str, name: &str, ours: Seen) -> std::io::Result<bool> {
+    let exchange = || rustix::fs::renameat_with(dir, kept, dir, name, RenameFlags::EXCHANGE);
+    let (first, _) = Seen::identity(dir, kept)?;
+    exchange()?;
+    stop::at(stop::Point::Returned);
+    if ours.is_at(dir, kept)? {
+        return Ok(true);
+    }
+    exchange()?;
+    if Seen::identity(dir, kept)?.0 != first {
+        exchange()?;
+    }
+    Ok(false)
+}
+
+/// Where a unit test stops a copy over an object, to write the folder at that moment.
+mod stop {
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub(super) enum Point {
+        /// The target was found to be the named object; it is not exchanged yet.
+        Checked,
+        /// Another object came out of the exchange; it is not back yet.
+        Exchanged,
+        /// The first exchange of the way back is made; what came off the target is not looked at yet.
+        Returned,
+        /// A file is opened to be read; it is not looked at yet.
+        Opened,
+        /// A file is read through; it is not looked at a second time yet.
+        Hashed,
+        /// A removal has renamed the object away; it is not read yet.
+        Aside,
+    }
+
+    pub(super) type Hook = Box<dyn FnMut(Point)>;
+
+    thread_local! {
+        /// Empty outside the unit tests, which set it. Of this thread only, so tests that run together do not
+        /// stop each other's copies.
+        pub(super) static HOOK: std::cell::RefCell<Option<Hook>> = const { std::cell::RefCell::new(None) };
+    }
+
+    pub(super) fn at(point: Point) {
+        // Taken out while it runs: a copy made by the hook itself does not stop.
+        if let Some(mut hook) = HOOK.with(|h| h.borrow_mut().take()) {
+            hook(point);
+            HOOK.with(|h| *h.borrow_mut() = Some(hook));
+        }
+    }
 }
 
 /// Copies `source` to `target` under `condition`, hashing the bytes as they are read: when `source_etag` is
@@ -882,9 +1085,13 @@ struct Hashed {
 impl Hashed {
     /// The folder store's `ETag`: the quoted lower-case hex of the SHA-256.
     fn etag(&self) -> String {
-        let hex: String = self.digest.iter().map(|b| format!("{b:02x}")).collect();
-        format!("\"{hex}\"")
+        etag_of_digest(&self.digest)
     }
+}
+
+fn etag_of_digest(digest: &[u8; 32]) -> String {
+    let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    format!("\"{hex}\"")
 }
 
 /// Reads `from` to its end, hashing every byte and writing it to `to`.
@@ -1297,330 +1504,4 @@ impl StorageBackend for FolderBackend {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::storage::{AccessMode, Caller};
-
-    /// `make_folder` makes a workspace's folder and its parents, leaves an existing one, refuses an exact key, and
-    /// never goes through a symbolic link or a file below the root.
-    #[tokio::test]
-    async fn make_folder_makes_the_folder_and_never_follows_a_link() -> Result<(), StorageError> {
-        // A test-only scratch folder, created exclusively (0700, failing on an existing name); no security
-        // decision reads it.
-        // nosemgrep: rust.lang.security.temp-dir.temp-dir
-        let dir = std::env::temp_dir().join(format!("krishiv-mkfolder-{}", temp_name()));
-        std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
-            .create(&dir)
-            .map_err(io("root"))?;
-        let store = FolderBackend::new(dir.join("root"));
-        let ws = Prefix::folder("o/a/w/b/")?;
-        store.make_folder(&ws).await?;
-        assert!(dir.join("root/o/a/w/b").is_dir(), "made, the root too");
-        store.make_folder(&ws).await?;
-        assert!(
-            dir.join("root/o/a/w/b").is_dir(),
-            "an existing folder stays"
-        );
-        assert!(matches!(
-            store.make_folder(&Prefix::key("o/a/w/c")?).await,
-            Err(StorageError::WrongShape { .. })
-        ));
-        let outside = dir.join("outside");
-        std::fs::create_dir_all(&outside).map_err(io("outside"))?;
-        std::os::unix::fs::symlink(&outside, dir.join("root/o/a/w/link")).map_err(io("link"))?;
-        assert!(matches!(
-            store.make_folder(&Prefix::folder("o/a/w/link/x/")?).await,
-            Err(StorageError::Io { .. })
-        ));
-        assert!(!outside.join("x").exists(), "nothing made through the link");
-        std::fs::write(dir.join("root/o/a/w/file"), b"").map_err(io("file"))?;
-        assert!(matches!(
-            store.make_folder(&Prefix::folder("o/a/w/file/")?).await,
-            Err(StorageError::Io { .. })
-        ));
-        std::fs::remove_dir_all(&dir).map_err(io("cleanup"))?;
-        Ok(())
-    }
-
-    /// A failure after the name is made leaves the write unknown, not refused.
-    #[test]
-    fn a_failure_after_the_link_is_unknown() {
-        let got = settled("t/k", Err(Errno::IO));
-        assert!(
-            matches!(&got, Err(e @ StorageError::WriteUnknown { .. }) if e.write_is_unknown()),
-            "{got:?}"
-        );
-        assert!(settled("t/k", Ok(())).is_ok());
-    }
-
-    /// A conditional delete removes the file it names, and leaves a different file where it was.
-    #[tokio::test]
-    async fn delete_match_removes_only_the_file_with_that_etag() -> Result<(), StorageError> {
-        // A test-only scratch folder, created exclusively (0700); no security decision reads it.
-        // nosemgrep: rust.lang.security.temp-dir.temp-dir
-        let dir = std::env::temp_dir().join(format!("krishiv-data-{}", temp_name()));
-        std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
-            .create(&dir)
-            .map_err(io("root"))?;
-        let store = FolderBackend::new(dir.clone());
-        let key = Prefix::key("o/a/w/b/c/c1/t/t1/data/part-1.parquet")?;
-        store.put_new_data(&key, b"one".to_vec()).await?;
-        let one = store.stat(&key).await?.map(|s| s.etag).unwrap_or_default();
-        store.delete(&key).await?;
-        store.put_new_data(&key, b"two".to_vec()).await?;
-        assert!(!store.delete_match(&key, &one).await?);
-        assert_eq!(store.read(&key, 16).await?, b"two");
-        let two = store.stat(&key).await?.map(|s| s.etag).unwrap_or_default();
-        assert!(store.delete_match(&key, &two).await?);
-        assert!(store.stat(&key).await?.is_none());
-        assert!(!store.delete_match(&key, &two).await?);
-        std::fs::remove_dir_all(&dir).map_err(io("root"))?;
-        Ok(())
-    }
-
-    /// The sample install's data write: one create-only file under a catalog table's `data/`, nothing else, and
-    /// never through a symbolic link below the root.
-    #[tokio::test]
-    async fn put_new_data_writes_only_a_tables_data_file_once() -> Result<(), StorageError> {
-        // A test-only scratch folder, created exclusively (0700, failing on an existing name); no security
-        // decision reads it.
-        // nosemgrep: rust.lang.security.temp-dir.temp-dir
-        let dir = std::env::temp_dir().join(format!("krishiv-data-{}", temp_name()));
-        std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
-            .create(&dir)
-            .map_err(io("root"))?;
-        let store = FolderBackend::new(dir.clone());
-        let key = Prefix::key("o/a/w/b/c/c1/t/t1/data/part-0.parquet")?;
-        store.put_new_data(&key, b"PAR1".to_vec()).await?;
-        assert_eq!(store.read(&key, 16).await?, b"PAR1");
-        assert!(matches!(
-            store.put_new_data(&key, b"x".to_vec()).await,
-            Err(StorageError::AlreadyExists { .. })
-        ));
-        assert_eq!(store.read(&key, 16).await?, b"PAR1");
-        for refused in [
-            "o/a/w/b/c/c1/t/t1/metadata/v1.json",
-            "o/a/w/b/c/c1/t/t1/data/x/y.parquet",
-            "o/a/w/b/c/c1/t/t1/data/.tmp",
-            "o/a/w/b/users/p/t/t1/data/a.parquet",
-            "o/a/w/b/v/v1/.staging/h",
-            "x/a/w/b/c/c1/t/t1/data/a.parquet",
-        ] {
-            let k = Prefix::key(refused)?;
-            assert!(
-                matches!(
-                    store.put_new_data(&k, Vec::new()).await,
-                    Err(StorageError::WrongShape { .. })
-                ),
-                "{refused}"
-            );
-        }
-        let folder = Prefix::folder("o/a/w/b/c/c1/t/t1/data/")?;
-        assert!(store.put_new_data(&folder, Vec::new()).await.is_err());
-        let outside = dir.join("outside");
-        std::fs::create_dir_all(&outside).map_err(io("outside"))?;
-        std::os::unix::fs::symlink(&outside, dir.join("o/a/w/link")).map_err(io("link"))?;
-        let through = Prefix::key("o/a/w/link/c/c1/t/t1/data/a.parquet")?;
-        assert!(store.put_new_data(&through, b"x".to_vec()).await.is_err());
-        assert!(
-            std::fs::read_dir(&outside)
-                .map_err(io("outside"))?
-                .next()
-                .is_none()
-        );
-        std::fs::remove_dir_all(&dir).map_err(io("root"))?;
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn put_log_chunk_writes_only_a_task_logs_chunk_once() -> Result<(), StorageError> {
-        // A test-only scratch folder, created exclusively (0700, failing on an existing name); no security
-        // decision reads it.
-        // nosemgrep: rust.lang.security.temp-dir.temp-dir
-        let dir = std::env::temp_dir().join(format!("krishiv-log-{}", temp_name()));
-        std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
-            .create(&dir)
-            .map_err(io("root"))?;
-        let store = FolderBackend::new(dir.clone());
-        let key = Prefix::key("o/a/w/b/v/v1/jobs/r1/load/0-1/0000000000000000")?;
-        store.put_log_chunk(&key, b"{}\n".to_vec()).await?;
-        assert!(matches!(
-            store.put_log_chunk(&key, b"x".to_vec()).await,
-            Err(StorageError::AlreadyExists { .. })
-        ));
-        assert_eq!(store.read(&key, 16).await?, b"{}\n");
-        for refused in [
-            "o/a/w/b/v/v1/jobs/r1/load/0000000000000000",
-            "o/a/w/b/v/v1/jobs/r1/load/0-1/x/0000000000000000",
-            "o/a/w/b/v/v1/files/r1/load/0-1/0000000000000000",
-            "o/a/w/b/c/c1/jobs/r1/load/0-1/0000000000000000",
-            "x/a/w/b/v/v1/jobs/r1/load/0-1/0000000000000000",
-        ] {
-            let k = Prefix::key(refused)?;
-            assert!(
-                matches!(
-                    store.put_log_chunk(&k, Vec::new()).await,
-                    Err(StorageError::WrongShape { .. })
-                ),
-                "{refused}"
-            );
-        }
-        std::fs::remove_dir_all(&dir).map_err(io("root"))?;
-        Ok(())
-    }
-
-    /// A share's pages are written once, read back whole, and removed with their folder; no other share is touched.
-    #[tokio::test]
-    async fn a_share_is_written_once_read_and_removed() -> Result<(), StorageError> {
-        // A test-only scratch folder, created exclusively (0700, failing on an existing name).
-        // nosemgrep: rust.lang.security.temp-dir.temp-dir
-        let dir = std::env::temp_dir().join(format!("krishiv-share-{}", temp_name()));
-        std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
-            .create(&dir)
-            .map_err(io("root"))?;
-        let store = FolderBackend::new(dir.clone());
-        let request = |share: &str, mode| -> Result<KeyRequest, StorageError> {
-            Ok(KeyRequest {
-                org_id: "a".to_owned(),
-                workspace_id: "b".to_owned(),
-                principal_id: "p".to_owned(),
-                object_id: share.to_owned(),
-                prefix: Prefix::folder(&format!("o/a/w/b/v/v1/shares/{share}"))?,
-                mode,
-                caller: Caller::ResultShare,
-                member_id: None,
-                support_id: "s".to_owned(),
-            })
-        };
-        let page = |share: &str| Prefix::key(&format!("o/a/w/b/v/v1/shares/{share}/page-0.json"));
-        for share in ["s1", "s2"] {
-            let write = request(share, AccessMode::ShareWrite)?;
-            store
-                .put_new(&write, &page(share)?, b"[1]".to_vec())
-                .await?;
-            assert!(matches!(
-                store.put_new(&write, &page(share)?, b"[2]".to_vec()).await,
-                Err(StorageError::AlreadyExists { .. })
-            ));
-        }
-        let read = request("s1", AccessMode::ShareRead)?;
-        assert_eq!(store.read_share(&read, &page("s1")?, 9).await?, b"[1]");
-        assert!(matches!(
-            store.read_share(&read, &page("s2")?, 9).await,
-            Err(StorageError::OutsideKey { .. })
-        ));
-        let shares = Prefix::folder("o/a/w/b/v/v1/shares")?;
-        assert!(matches!(
-            store.remove_share(&shares).await,
-            Err(StorageError::WrongShape { .. })
-        ));
-        for _ in 0..2 {
-            store.remove_share(&read.prefix).await?;
-        }
-        assert!(!dir.join("o/a/w/b/v/v1/shares/s1").exists());
-        assert!(dir.join("o/a/w/b/v/v1/shares/s2/page-0.json").exists());
-        std::fs::remove_dir_all(&dir).map_err(io("root"))?;
-        Ok(())
-    }
-
-    /// The removal of a run's logs takes that run's folder whole, follows no link, and takes no other folder.
-    #[tokio::test]
-    async fn remove_run_logs_takes_one_runs_folder_only() -> Result<(), StorageError> {
-        // A test-only scratch folder, created exclusively (0700, failing on an existing name).
-        // nosemgrep: rust.lang.security.temp-dir.temp-dir
-        let dir = std::env::temp_dir().join(format!("krishiv-unlog-{}", temp_name()));
-        std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
-            .create(&dir)
-            .map_err(io("root"))?;
-        let store = FolderBackend::new(dir.clone());
-        let jobs = "o/a/w/b/v/v1/jobs";
-        for chunk in [
-            "r1/load/0-1/0",
-            "r1/load/0-2/0",
-            "r1/send/0-1/0",
-            "r2/load/0-1/0",
-        ] {
-            let key = Prefix::key(&format!("{jobs}/{chunk}"))?;
-            store.put_log_chunk(&key, b"{}\n".to_vec()).await?;
-        }
-        let run = dir.join(jobs).join("r1");
-        std::fs::write(run.join(format!("load/{TEMP_PREFIX}x")), b"half").map_err(io("temp"))?;
-        std::os::unix::fs::symlink(dir.join(jobs).join("r2"), run.join("link"))
-            .map_err(io("link"))?;
-
-        for refused in [
-            "o/a/w/b/v/v1/jobs/",
-            "o/a/w/b/v/v1/",
-            "o/a/w/b/v/v1/files/r1/",
-            "o/a/w/b/c/c1/jobs/r1/",
-            "o/a/w/b/v/v1/jobs/r1/load/",
-        ] {
-            assert!(
-                matches!(
-                    store.remove_run_logs(&Prefix::folder(refused)?).await,
-                    Err(StorageError::WrongShape { .. })
-                ),
-                "{refused}"
-            );
-        }
-        assert!(matches!(
-            store
-                .remove_run_logs(&Prefix::key("o/a/w/b/v/v1/jobs/r1")?)
-                .await,
-            Err(StorageError::WrongShape { .. })
-        ));
-        assert!(run.join("load/0-1/0").exists());
-
-        let folder = Prefix::folder("o/a/w/b/v/v1/jobs/r1/")?;
-        store.remove_run_logs(&folder).await?;
-        assert!(!run.exists());
-        assert!(dir.join(jobs).join("r2/load/0-1/0").exists());
-        store.remove_run_logs(&folder).await?;
-        std::fs::remove_dir_all(&dir).map_err(io("root"))?;
-        Ok(())
-    }
-
-    /// The staging write of product-analytics events: one create-only file in the staging folder, nothing else.
-    #[tokio::test]
-    async fn put_staged_events_writes_only_a_staging_file_once() -> Result<(), StorageError> {
-        // A test-only scratch folder, created exclusively (0700, failing on an existing name).
-        // nosemgrep: rust.lang.security.temp-dir.temp-dir
-        let dir = std::env::temp_dir().join(format!("krishiv-staged-{}", temp_name()));
-        std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
-            .create(&dir)
-            .map_err(io("root"))?;
-        let store = FolderBackend::new(dir.clone());
-        let key = Prefix::key("system/product_events/_staging/a.ndjson")?;
-        store.put_staged_events(&key, b"{}\n".to_vec()).await?;
-        assert_eq!(store.read(&key, 16).await?, b"{}\n");
-        assert!(matches!(
-            store.put_staged_events(&key, b"x".to_vec()).await,
-            Err(StorageError::AlreadyExists { .. })
-        ));
-        for refused in [
-            "system/product_events/a.ndjson",
-            "system/product_events/_staging/d/a.ndjson",
-            "system/product_events/_staging/.tmp",
-            "o/a/system/product_events/_staging/a.ndjson",
-            "o/a/w/b/c/c1/t/t1/data/a.parquet",
-        ] {
-            let k = Prefix::key(refused)?;
-            assert!(
-                matches!(
-                    store.put_staged_events(&k, Vec::new()).await,
-                    Err(StorageError::WrongShape { .. })
-                ),
-                "{refused}"
-            );
-        }
-        std::fs::remove_dir_all(&dir).map_err(io("root"))?;
-        Ok(())
-    }
-
-    #[test]
-    fn temp_names_differ_and_carry_the_prefix() {
-        let (a, b) = (temp_name(), temp_name());
-        assert_ne!(a, b);
-        assert!(a.starts_with(TEMP_PREFIX));
-    }
-}
+mod tests;

@@ -179,6 +179,25 @@ test("on a phone a page's first tab starts under its title, and its menu's icon 
   expect(edges.sideways).toBe(0);
 });
 
+test.describe("the steps back on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, locale: "en-XA" });
+  test("the row stands at its end, with this page's step in full, also when the font comes late", async ({ page }) => {
+    await page.route("**/*.woff2", async (route) => {
+      await new Promise((done) => setTimeout(done, 600));
+      await route.fallback();
+    });
+    await open(page, "/w/acme/projects/sales/targets/prod/drift");
+    await page.evaluate(() => document.fonts.ready);
+    const row = page.locator(".k-crumbs");
+    const hidden = () =>
+      row.evaluate((el) => ({
+        overflows: el.scrollWidth > el.clientWidth,
+        past: Math.round(el.scrollWidth - el.clientWidth - el.scrollLeft),
+      }));
+    await expect.poll(hidden).toEqual({ overflows: true, past: 0 });
+  });
+});
+
 test("a page's tabs stand closer on a phone, and closer still on the narrowest", async ({ page }) => {
   await open(page, "/w/acme/catalog/main/raw/landing", VOLUME_PAGE);
   const tabs = page.locator(".k-page-tabs");

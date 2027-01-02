@@ -17221,7 +17221,7 @@
             }
           }
         },
-        "summary": "What differs in the workspace from what was last deployed to the target: fields edited and objects deleted outside the project. Not listed in openapi.json yet: from `krishiv-platform-projects`."
+        "summary": "What differs in the workspace from what was last deployed to the target: fields edited and objects deleted outside the project."
       }
     },
     "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments": {
@@ -37763,11 +37763,11 @@
         "description": "A field that differs.",
         "properties": {
           "name": {
-            "description": "The field's name.",
+            "description": "Its name. Where the name itself looks like a secret, a fixed text that several fields of an object can have.",
             "type": "string"
           },
           "hidden": {
-            "description": "Whether the values are left out: both are null then. True for every field of a secret, and wherever either value, or the field's name, is one a plan would refuse as a secret.",
+            "description": "Whether the values are left out: both are null then. True for every field of a secret, and wherever either value, the field's name or a name inside a value is one a plan would refuse as a secret.",
             "type": "boolean"
           },
           "deployed": {
