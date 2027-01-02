@@ -109,7 +109,7 @@ pub enum Submitted {
         engine_handle: Option<String>,
     },
     /// The session knows the operation id (`INVALID_HANDLE.OPERATION_ALREADY_EXISTS`): an earlier submit reached
-    /// it. The route reattaches and follows it.
+    /// it; or another attach took this submit's stream over. The route reattaches and follows it.
     Known,
     /// The session ran the operation and released it (`INVALID_HANDLE.OPERATION_ABANDONED`): it may have
     /// committed, so the row ends `KRISHIV_STATEMENT_OUTCOME_UNKNOWN`.

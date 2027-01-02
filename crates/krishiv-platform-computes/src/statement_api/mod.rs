@@ -68,8 +68,8 @@ use axum::extract::rejection::PathRejection;
 use axum::{Extension, extract::Path};
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::{
-    ApiRouter, Audit, Caller, CallerToken, Credential, HttpError, Method, MountError, QueryKind,
-    QueryParam, RouteEntry,
+    ApiRouter, Audit, Caller, CallerSession, CallerToken, Credential, HttpError, Method,
+    MountError, QueryKind, QueryParam, RouteEntry,
     openapi::{Answer, Doc, schema},
     store_cause,
 };
@@ -189,11 +189,13 @@ pub struct RefusedAgain {
 }
 
 /// What a statement or a load was allowed by besides its owner's `RUN`, as its request had it. All of it can end while
-/// the compute starts ([`StatementAccess::still_rests`]). The default names nothing, as for a signed-in person's query.
+/// the compute starts ([`StatementAccess::still_rests`]). The default names nothing, as for an alert's query.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RestsOn {
     /// The API token the request came with.
     pub token: Option<CallerToken>,
+    /// The browser session the request came with.
+    pub session: Option<CallerSession>,
     /// The agent's call that the statement answers.
     pub agent: Option<AgentCall>,
     /// The volume whose file a load reads.
@@ -204,7 +206,10 @@ impl RestsOn {
     /// Whether there is nothing to ask again.
     #[must_use]
     pub const fn is_nothing(&self) -> bool {
-        self.token.is_none() && self.agent.is_none() && self.volume.is_none()
+        self.token.is_none()
+            && self.session.is_none()
+            && self.agent.is_none()
+            && self.volume.is_none()
     }
 }
 
@@ -270,9 +275,10 @@ pub trait StatementAccess: Send + Sync {
         record: RefusalRecord,
     ) -> BoxFuture<'a, Result<Option<RefusedAgain>, ApiError>>;
 
-    /// Records a refusal of an agent's call that [`Self::run_again`] or [`Self::still_rests`] answered with
-    /// [`RefusalRecord::Caller`], when the caller did not come to record it: as it was decided then, with its `reason`
-    /// and `chain`, whatever holds by now. The record names the compute, so it is not for a load's volume.
+    /// Records a refusal that was decided already, with its `reason` and `chain`, whatever holds by now: of an agent's
+    /// call that [`Self::run_again`] or [`Self::still_rests`] answered with [`RefusalRecord::Caller`], when the caller
+    /// did not come to record it, and of an append whose owner may run but not write any more. The record names the
+    /// compute, so it is not for a load's volume.
     fn record_refusal<'a>(
         &'a self,
         owner: &'a Owner,

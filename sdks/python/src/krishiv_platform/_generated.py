@@ -316,6 +316,7 @@ class AuditEntry(TypedDict):
     client: NotRequired[Union[str, None]]
     client_ip: NotRequired[Union[str, None]]
     compute_id: NotRequired[Union[str, None]]
+    compute_name: NotRequired[Union[str, None]]
     details: Required[Any]
     id: Required[str]
     object: NotRequired[Union["AuditObject", None]]

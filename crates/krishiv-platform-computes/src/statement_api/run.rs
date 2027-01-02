@@ -182,6 +182,7 @@ pub(super) async fn allowed(
         may_write,
         rests: RestsOn {
             token: recorder.token(),
+            session: recorder.signed_in(),
             ..RestsOn::default()
         },
     })
@@ -531,7 +532,7 @@ struct Task {
     may_write: bool,
     /// What the request rests on besides the owner's `RUN`.
     rests: RestsOn,
-    /// Held until the row names its member; `None` until the task has it.
+    /// Held until the submit was answered and the row says so; `None` until the task has it.
     turn: Option<Turn>,
     text: String,
     catalog: Option<String>,
@@ -547,6 +548,57 @@ impl Task {
         let _ = statements::not_run(&self.api.store, &self.owner, self.row.id, why, at).await;
     }
 
+    /// Ends the row as refused, which [`renew`] tried once: again after a store error, until `edge`. The turn is held
+    /// meanwhile: a repeat that found the row `pending` would take the refused statement on under its own rights. Past
+    /// `edge` nobody submits it.
+    async fn refused(&self, edge: Timestamp) {
+        let (api, id) = (&self.api, self.row.id);
+        loop {
+            let now = api.clock.now();
+            let ended =
+                statements::not_run(&api.store, &self.owner, id, NotRun::NotAllowed, now).await;
+            if ended.is_ok() || now >= edge {
+                return;
+            }
+            tokio::time::sleep(api.start_poll).await;
+        }
+    }
+
+    /// The turn, once the tasks before have given it up. A submit has no time limit, so meanwhile a row that names its
+    /// member is followed there: an answer that got lost does not leave it `pending`. That sends and decides nothing.
+    /// `None`: the row is not `pending` any more.
+    async fn wait_for_turn(&self) -> Option<Turn> {
+        let api = &self.api;
+        let mut turn = std::pin::pin!(api.turns.wait(self.row.id));
+        loop {
+            if let Ok(turn) = tokio::time::timeout(api.start_poll, &mut turn).await {
+                return Some(turn);
+            }
+            match statements::get(&api.store, &self.owner, self.row.id).await {
+                Ok(Some(row)) if row.state == StatementState::Pending => {
+                    if let Some(member) = row.member_id {
+                        reattach(api, &self.owner, &row, member, Sent::Maybe).await;
+                    }
+                }
+                Ok(_) => return None,
+                Err(_) => {}
+            }
+        }
+    }
+
+    /// The row as the task before this one left it, asked until the store answers or `edge` passes. `None`: nothing is
+    /// left to submit.
+    async fn left(&self, edge: Timestamp) -> Option<Statement> {
+        let api = &self.api;
+        loop {
+            match statements::get(&api.store, &self.owner, self.row.id).await {
+                Ok(row) => return row.filter(|r| r.state == StatementState::Pending),
+                Err(_) if api.clock.now() >= edge => return None,
+                Err(_) => tokio::time::sleep(api.start_poll).await,
+            }
+        }
+    }
+
     /// Waits for a serving member and submits to it; past the edge, or when the start is off, the row ends
     /// with the [`NotRun`] class of why (only while it names no member: a member recorded elsewhere is that caller's).
     async fn drive(mut self) {
@@ -554,13 +606,22 @@ impl Task {
             return;
         };
         if self.turn.is_none() {
-            self.turn = Some(self.api.turns.wait(self.row.id).await);
-            // The task before this one may have ended the row, or submitted it.
-            match statements::get(&self.api.store, &self.owner, self.row.id).await {
-                Ok(Some(row)) if row.state == StatementState::Pending => self.row = row,
-                Ok(_) => return,
-                // The steps below find what the row is.
-                Err(_) => {}
+            let Some(turn) = self.wait_for_turn().await else {
+                return;
+            };
+            self.turn = Some(turn);
+            let Some(row) = self.left(edge).await else {
+                return;
+            };
+            self.row = row;
+            if let Some(member) = self.row.member_id {
+                // It was submitted, and the answer did not come: what the engine has of it was allowed then. Only one
+                // that it does not know may go again, and that rests on this request.
+                reattach(&self.api, &self.owner, &self.row, member, Sent::Maybe).await;
+                let Some(row) = self.left(edge).await else {
+                    return;
+                };
+                self.row = row;
             }
         }
         loop {
@@ -616,7 +677,10 @@ impl Task {
                                 return;
                             }
                         }
-                        Err(NotRenewed::Refused(_)) => return,
+                        Err(NotRenewed::Refused(_)) => {
+                            self.refused(edge).await;
+                            return;
+                        }
                         Err(NotRenewed::Unanswered(_)) => {}
                     }
                     // Nothing was recorded or sent: ask again, the member may be replaced meanwhile.
@@ -698,8 +762,9 @@ impl Task {
         })
     }
 
-    /// Records the member with the session's mode, then submits under the row's ids.
-    async fn submit(mut self, mut target: Target) {
+    /// Records the member with the session's mode, then submits under the row's ids. The turn is held until the row says
+    /// what came of it.
+    async fn submit(self, mut target: Target) {
         let api = &self.api;
         let owner = &self.owner;
         let id = self.row.id;
@@ -708,8 +773,6 @@ impl Task {
         let (session, mode) = (target.session_id, target.mode);
         let found =
             statements::submitting(&api.store, owner, id, member_id, session, mode, now).await;
-        // The row says now where the statement went, which a repeat follows.
-        drop(self.turn.take());
         let (at, mode) = match found {
             Ok(Submitting::Recorded) => (None, mode),
             Ok(Submitting::Same(mode)) => (Some(member_id), mode),

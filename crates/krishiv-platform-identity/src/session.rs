@@ -256,7 +256,7 @@ pub async fn find(conn: &mut PgConnection, text: &str) -> Result<Option<Live>, C
 ///
 /// # Errors
 /// The database.
-pub(crate) async fn held(
+pub async fn held(
     conn: &mut PgConnection,
     org_id: Uuid,
     principal_id: Uuid,

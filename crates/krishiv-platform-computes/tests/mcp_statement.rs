@@ -1278,6 +1278,55 @@ async fn a_statement_that_is_over_when_its_rights_are_read_did_not_run() -> Test
     Ok(())
 }
 
+/// The same while the member is recorded: that write can wait for the row past the statement's time.
+#[tokio::test]
+async fn a_statement_that_is_over_when_its_member_is_recorded_did_not_run() -> TestResult {
+    for (label, time, hangs_up) in [
+        ("mcp41", Duration::from_secs(5), false),
+        ("mcp42", AMPLE, true),
+    ] {
+        let w = World::serving(label, Vec::new()).await?;
+        *held(&w.access.slow) = Duration::from_secs(2);
+        let locked = async {
+            while held(&w.access.asked).is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            let mut admin = w.db.connect_admin().await?;
+            sqlx::raw_sql("BEGIN; SELECT 1 FROM console_statements FOR UPDATE")
+                .execute(&mut admin)
+                .await?;
+            // The renewal has answered by then, and the time of the first case is up.
+            let held_for = if hangs_up { 3_000 } else { 5_500 };
+            tokio::time::sleep(Duration::from_millis(held_for)).await;
+            Ok::<_, Box<dyn Error>>(admin)
+        };
+        let commit = async |mut admin: sqlx::PgConnection| {
+            sqlx::raw_sql("COMMIT").execute(&mut admin).await?;
+            Ok::<_, Box<dyn Error>>(())
+        };
+        let running = w.run(w.statement(10, 1_000, time));
+        if hangs_up {
+            let admin = tokio::select! {
+                answered = running => {
+                    return Err(format!("{label} answered: {answered:?}").into());
+                }
+                admin = locked => admin?,
+            };
+            commit(admin).await?;
+        } else {
+            let (refused, released) = tokio::join!(running, async { commit(locked.await?).await });
+            released?;
+            assert!(matches!(refused, Err(McpRefused::Starting)), "{refused:?}");
+        }
+        let (state, _, member) = w.closed().await?;
+        assert_eq!(state, "not_started", "{label}");
+        assert!(member.is_some(), "{label}: the write was reached");
+        let script = w.engine.script();
+        assert!(script.submitted.is_empty() && script.queried.is_empty());
+    }
+    Ok(())
+}
+
 /// A right that changed during the wait gives the session another mark than the row was written with.
 #[tokio::test]
 async fn a_statement_that_waited_is_submitted_with_the_rights_of_that_time() -> TestResult {

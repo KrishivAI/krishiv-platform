@@ -2,9 +2,17 @@
 // Copyright 2026 Krishiv AI
 // The reads of Activity: one for each kind of row, each only where the open tab lists that kind. What goes on now is
 // read again every few seconds; requests and proposals when one changes.
-import { createInfiniteQuery, createQuery, keepPreviousData, useQueryClient } from "@tanstack/svelte-query";
+import {
+  createInfiniteQuery,
+  createQueries,
+  createQuery,
+  keepPreviousData,
+  useQueryClient,
+} from "@tanstack/svelte-query";
+import { ApiError } from "#lib/api/client.ts";
 import { getLive } from "#lib/api/live.svelte.ts";
 import { alertsQuery } from "#lib/alerts/queries.ts";
+import { objectQuery } from "#lib/catalog/queries.ts";
 import { PROPOSAL_EVENTS, proposalsQuery } from "#lib/approvals/queries.ts";
 import { computesQuery } from "#lib/computes/queries.ts";
 import { isNotServed } from "#lib/frame/absence.ts";
@@ -39,9 +47,10 @@ import {
   type Source,
 } from "./rows.ts";
 import { goingRunsQuery, runsQuery } from "./runs-query.ts";
+import { eventsQuery, firedFrom, ofTable, tableRow, tablesOf } from "./table-alerts.ts";
 import type { ActivityTab, Asked } from "./tabs.ts";
 
-/** How often the runs are read again while none goes on, so that a new one shows. */
+/** How often the alerts, the findings on tables, and the runs while none goes on are read again. */
 const QUIET_POLL_MS = 30_000;
 /** More runs in progress than this take several answers to read, so they are read less often. */
 const MANY_RUNS = 1000;
@@ -100,7 +109,27 @@ export function activityReads(
     refetchInterval: (q: { state: { data?: Run[] } }) =>
       (q.state.data?.length ?? 0) > MANY_RUNS ? QUIET_POLL_MS : LIVE_POLL_MS,
   }));
-  const alerts = createInfiniteQuery(() => ({ ...alertsQuery(o.ws, o.asked.mine), enabled: has("alerts") }));
+  const alerts = createInfiniteQuery(() => ({
+    ...alertsQuery(o.ws, o.asked.mine),
+    enabled: has("alerts"),
+    refetchInterval: QUIET_POLL_MS,
+  }));
+  // Krishiv's own findings on tables are nobody's: "Only mine" leaves them out.
+  const findsTables = $derived(has("alerts") && !o.asked.mine);
+  const events = createInfiniteQuery(() => ({
+    ...eventsQuery(o.ws),
+    enabled: findsTables,
+    refetchInterval: QUIET_POLL_MS,
+  }));
+  const fired = $derived(findsTables ? (events.data?.pages ?? []).flatMap((p) => p.items) : []);
+  const found = $derived(fired.filter(ofTable));
+  // Read again too: a table can get another name, or go, while the page is open.
+  const tables = createQueries(() => ({
+    queries: tablesOf(found).map((id) => ({ ...objectQuery(o.ws, id), refetchInterval: QUIET_POLL_MS })),
+  }));
+  /** The table as it was last read. One that is gone keeps its old answer beside the error, and is not used. */
+  const tableOf = (id: string | null | undefined) =>
+    tables.find((t) => t.data?.id === id && !(t.error instanceof ApiError && t.error.status === 404))?.data;
   const requests = createInfiniteQuery(() => ({ ...requestsQuery(o.ws), enabled: known && has("requests") }));
   const asksChanges = $derived(has("requests") && (caps.data?.menu.includes("approvals") ?? isNotServed(caps.error)));
   const proposals = createInfiniteQuery(() => ({ ...proposalsQuery(o.ws), enabled: known && asksChanges }));
@@ -144,6 +173,11 @@ export function activityReads(
         .filter((r) => o.tab === "alerts" || !r.quiet),
       more: false,
     },
+    tables: {
+      rows: found.map((e) => tableRow(e, tableOf(e.subject_id), o.ws, locale())),
+      more: findsTables && events.hasNextPage && !events.isError,
+      to: firedFrom(fired),
+    },
     requests: {
       rows: all(has("requests"), requests).map((r) => requestRow(r, me.data?.id)),
       more: has("requests") && requests.hasNextPage && !requests.isError,
@@ -171,6 +205,7 @@ export function activityReads(
   };
   $effect(() => readOn(ready, finished, endedQueries.length === 0));
   $effect(() => readOn(has("alerts"), alerts, true));
+  $effect(() => readOn(findsTables, events, found.length === 0));
   $effect(() => readOn(asksChanges, proposals, sources.proposals?.rows.length === 0));
 
   // A query that ends on its own leaves the live answer; read the ended ones again so it shows there.
@@ -208,6 +243,7 @@ export function activityReads(
     { id: "queries", on: ready && showsFinished(filters), list: finished, title: m.queriesFailed },
     { id: "runs", on: has("runs"), list: runs, title: m.runsFailed },
     { id: "alerts", on: has("alerts"), list: alerts, title: m.alertsFailed },
+    { id: "tables", on: findsTables, list: events, title: m.tablesFailed },
     { id: "requests", on: known && has("requests"), list: requests, title: m.requestsFailed },
     { id: "proposals", on: known && asksChanges, list: proposals, title: m.proposalsFailed },
   ]);

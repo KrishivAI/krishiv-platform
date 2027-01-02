@@ -1553,6 +1553,13 @@
               "null"
             ]
           },
+          "compute_name": {
+            "description": "That compute's name now, a deleted one's too; null when there is none or the reader is not an admin.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "details": {
             "description": "Other facts, by name."
           },
@@ -1692,7 +1699,7 @@
             "type": "string"
           },
           "name": {
-            "description": "Its name at the time, when the record holds it.",
+            "description": "Its name at the time, when the record holds it; else, for an admin, the compute's name now, even if deleted.",
             "type": [
               "string",
               "null"
@@ -1708,7 +1715,7 @@
         "description": "Who acted, or for whom.",
         "properties": {
           "id": {
-            "description": "Its id (`usr_` or `sp_`).",
+            "description": "Its id (`usr_`, `sp_`, or `mcpc_` for a connected program).",
             "type": "string"
           },
           "kind": {
@@ -64696,7 +64703,7 @@
             }
           }
         },
-        "summary": "Adds a webhook. The signing secret is in this answer only. `503` while the server has no secrets store.",
+        "summary": "Adds a webhook. The signing secret is in this answer only. `503` while the install has no root key.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "manage"

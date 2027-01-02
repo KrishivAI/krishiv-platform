@@ -12,34 +12,40 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use jiff::Timestamp;
 use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_access::decision::{Kind as NodeKind, Node, Outcome, Verb as AccessVerb};
 use krishiv_platform_access::read::{Read, read_workspace_in};
-use krishiv_platform_api::Caller;
 use krishiv_platform_api::access::AccessCheck as _;
 use krishiv_platform_api::audited::Recorder;
+use krishiv_platform_api::{Caller, new_support_id};
 use krishiv_platform_catalog::names::name_key;
 use krishiv_platform_catalog::volumes::api::FileEntry;
-use krishiv_platform_catalog::volumes::handles::void_older_generations;
+use krishiv_platform_catalog::volumes::commit_read::{CommitError, Target, commit_open};
+use krishiv_platform_catalog::volumes::handles::{self, Cut, HandleError, void_older_generations};
+use krishiv_platform_catalog::volumes::path::FilePath;
 use krishiv_platform_catalog::volumes::route::Files as VolumeFiles;
 use krishiv_platform_computes::compute_api;
 use krishiv_platform_computes::home::DEFAULT_COMPUTE;
-use krishiv_platform_ext::storage::StorageBackend;
+use krishiv_platform_ext::storage::{
+    AccessMode, Caller as KeyCaller, KeyRequest, Prefix, StorageBackend, StorageError,
+};
 use krishiv_platform_identity::compute_token::SignerSlot;
 use krishiv_platform_identity::signer::{NotebookTicket, Signer};
-use krishiv_platform_kernel_relay::{KeyList, Subject, TicketKeys};
-use krishiv_platform_notebooks::Notebooks;
+use krishiv_platform_kernel_relay::{KeyList, Right, Subject, TicketKeys};
 use krishiv_platform_notebooks::seams::{
-    ComputeFacts, ComputePick, Computes, Contents, ContentsRead, FileFacts, Files, Presented,
-    SeamFuture, TicketClaims, TicketMint, TicketSubject,
+    ComputeFacts, ComputePick, Computes, Contents, ContentsRead, FileFacts, Files, Presented, Save,
+    SaveHandle, SeamFuture, TicketClaims, TicketMint, TicketSubject, Upload, UploadUrl,
 };
 use krishiv_platform_notebooks::shapes::NotebookWriter;
+use krishiv_platform_notebooks::{MAX_SAVE_BYTES, Notebooks};
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::clock::SystemClock;
-use krishiv_platform_types::{ApiError, ErrorCode, PlatformId as _, WorkspaceId};
+use krishiv_platform_types::{
+    ApiError, ErrorCode, PersonId, PlatformId as _, ServicePrincipalId, VolumeId, WorkspaceId,
+};
 use uuid::Uuid;
 
 use crate::git_mount::OwnCopies;
@@ -92,6 +98,7 @@ fn contents(
 /// A notebook's bytes out of the volumes' store, as a download of the file.
 struct VolumeContents<B> {
     store: Store,
+    backend: Arc<B>,
     files: VolumeFiles<B>,
 }
 
@@ -102,6 +109,7 @@ pub(crate) fn notebook_contents<B: StorageBackend + 'static>(
 ) -> Arc<dyn Contents> {
     Arc::new(VolumeContents {
         store: store.clone(),
+        backend: Arc::clone(backend),
         files: VolumeFiles::new(
             store.clone(),
             Arc::clone(backend),
@@ -140,6 +148,100 @@ impl<B: StorageBackend + 'static> VolumeContents<B> {
 }
 
 impl<B: StorageBackend + 'static> Contents for VolumeContents<B> {
+    fn cut_save<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        caller: &'a Caller,
+        save: Save<'a>,
+    ) -> SeamFuture<'a, SaveHandle> {
+        Box::pin(cut_save(tx, caller, save))
+    }
+
+    fn upload_url<'a>(
+        &'a self,
+        caller: &'a Caller,
+        workspace: Uuid,
+        file: &'a FileFacts,
+        handle: &'a SaveHandle,
+        upload: Upload<'a>,
+    ) -> SeamFuture<'a, UploadUrl> {
+        Box::pin(async move {
+            let kind: String = sqlx::query_scalar("SELECT kind FROM principals WHERE id = $1")
+                .bind(caller.principal_id)
+                .fetch_one(&mut *self.tx(caller, workspace).await?)
+                .await
+                .map_err(database)?;
+            let principal_id = if kind == "person" {
+                PersonId::from_uuid(caller.principal_id).to_string()
+            } else {
+                ServicePrincipalId::from_uuid(caller.principal_id).to_string()
+            };
+            let key = Prefix::key(&handle.staging_key).map_err(|e| no_url(&e))?;
+            let request = KeyRequest {
+                org_id: caller.org_id.to_string(),
+                workspace_id: workspace.to_string(),
+                principal_id,
+                object_id: VolumeId::from_uuid(file.volume).to_string(),
+                prefix: key.clone(),
+                mode: AccessMode::Write,
+                caller: KeyCaller::Client,
+                member_id: None,
+                support_id: new_support_id().to_string(),
+            };
+            let url = self
+                .backend
+                .put_url(
+                    &request,
+                    &key,
+                    upload.size,
+                    upload.checksum_sha256,
+                    upload.seconds,
+                )
+                .await
+                .map_err(|e| no_url(&e))?;
+            Ok(UploadUrl {
+                url: url.url,
+                headers: url.headers,
+            })
+        })
+    }
+
+    fn commit_save<'a>(
+        &'a self,
+        caller: &'a Caller,
+        workspace: Uuid,
+        file: &'a FileFacts,
+        handle: Uuid,
+    ) -> SeamFuture<'a, (TenantTx, Uuid)> {
+        Box::pin(async move {
+            // Only a notebook save of this person: an upload, a Git write and another person's handle are not.
+            let ours: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM file_write_handles WHERE id = $1 AND file_id = $2 \
+                 AND principal_id = $3 AND presence_generation IS NOT NULL AND upload_id IS NULL)",
+            )
+            .bind(handle)
+            .bind(file.id)
+            .bind(caller.principal_id)
+            .fetch_one(&mut *self.tx(caller, workspace).await?)
+            .await
+            .map_err(database)?;
+            if !ours {
+                return Err(ApiError::not_found());
+            }
+            let at = Target {
+                org_id: caller.org_id,
+                workspace_id: workspace,
+                file_id: file.id,
+                handle_id: handle,
+            };
+            let (tx, committed) =
+                commit_open(&self.store, &*self.backend, &at, Some(MAX_SAVE_BYTES))
+                    .await
+                    .map_err(not_saved)?;
+            Ok((tx, committed.version_token))
+        })
+    }
+
     fn read_url<'a>(
         &'a self,
         caller: &'a Caller,
@@ -152,7 +254,15 @@ impl<B: StorageBackend + 'static> Contents for VolumeContents<B> {
             let path = self.path_in_volume(caller, workspace, file).await?;
             let (read, etag) = self
                 .files
-                .download(*caller, workspace, file.volume, &path, seconds, recorder)
+                .download(
+                    *caller,
+                    workspace,
+                    file.volume,
+                    &path,
+                    seconds,
+                    Some(file.id),
+                    recorder,
+                )
                 .await?;
             contents(file, read.file, Some(read.url), etag)
         })
@@ -173,6 +283,110 @@ impl<B: StorageBackend + 'static> Contents for VolumeContents<B> {
             contents(file, found, None, None)
         })
     }
+}
+
+impl<B> VolumeContents<B> {
+    async fn tx(&self, caller: &Caller, workspace: Uuid) -> Result<TenantTx, ApiError> {
+        self.store
+            .workspace(caller.org_id, workspace)
+            .await
+            .map_err(|e| failure(&e))
+    }
+}
+
+/// A handle for one save, in `tx`.
+async fn cut_save(
+    tx: &mut TenantTx,
+    caller: &Caller,
+    save: Save<'_>,
+) -> Result<SaveHandle, ApiError> {
+    // Every save keeps its version but those within a minute of one this person kept.
+    let replace_head: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM file_write_handles WHERE file_id = $1 AND principal_id = $2 \
+         AND state = 'committed' AND NOT replace_head AND ended_at > clock_timestamp() - interval '60 seconds')",
+    )
+    .bind(save.file.id)
+    .bind(caller.principal_id)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(database)?;
+    let path: Option<String> = sqlx::query_scalar(
+        "SELECT path FROM volume_files WHERE id = $1 AND volume_id = $2 AND deleted_at IS NULL",
+    )
+    .bind(save.file.id)
+    .bind(save.file.volume)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(database)?;
+    let path =
+        FilePath::new(&path.ok_or_else(ApiError::not_found)?).map_err(|_| ApiError::not_found())?;
+    let handle = handles::cut(
+        tx,
+        &Cut {
+            volume_id: save.file.volume,
+            path: &path,
+            principal_id: caller.principal_id,
+            if_version: Some(save.base),
+            replace_head,
+            lifetime: Duration::from_secs(save.seconds.into()),
+        },
+    )
+    .await
+    .map_err(|e| not_saved(e.into()))?;
+    sqlx::query("UPDATE file_write_handles SET presence_generation = $2 WHERE id = $1")
+        .bind(handle.id)
+        .bind(save.generation)
+        .execute(&mut **tx)
+        .await
+        .map_err(database)?;
+    Ok(SaveHandle {
+        id: handle.id,
+        staging_key: handle.staging_key,
+    })
+}
+
+/// A refused cut or commit of a save.
+fn not_saved(error: CommitError) -> ApiError {
+    let conflict = |message: &str, class: &'static str| {
+        ApiError::new(ErrorCode::Conflict, message).with_class(class, None)
+    };
+    match error {
+        CommitError::Handle(HandleError::Changed) => conflict(
+            "The notebook was changed by another save.",
+            "KRISHIV_NOTEBOOK_CHANGED",
+        ),
+        CommitError::Handle(HandleError::Ended) => conflict(
+            "This save took too long or was replaced. Save again.",
+            "KRISHIV_FILE_HANDLE_ENDED",
+        ),
+        CommitError::HandleEmpty => ApiError::new(
+            ErrorCode::NotReady,
+            "The notebook's bytes are not in the store yet.",
+        )
+        .with_class("KRISHIV_FILE_HANDLE_EMPTY", None),
+        CommitError::Handle(HandleError::Absent) => ApiError::not_found(),
+        CommitError::Handle(HandleError::OverQuota(e)) => {
+            ApiError::new(ErrorCode::QuotaExceeded, e.to_string())
+        }
+        CommitError::TooLarge { .. } => {
+            ApiError::new(ErrorCode::InvalidRequest, "The notebook is too large.")
+        }
+        CommitError::Store(e) => failure(&e),
+        CommitError::Handle(HandleError::Store(e)) => database(e),
+        other => ApiError::new(
+            ErrorCode::Internal,
+            "This did not finish. Try again. If it keeps happening, send the support id to your admin.",
+        )
+        .with_cause(other.class().unwrap_or("a save was not stored")),
+    }
+}
+
+fn no_url(_: &StorageError) -> ApiError {
+    ApiError::new(
+        ErrorCode::NotReady,
+        "This install's file storage cannot take this save.",
+    )
+    .with_cause("the storage gave no upload URL")
 }
 
 fn failure(e: &StoreError) -> ApiError {
@@ -314,19 +528,12 @@ impl Files for GrantedFiles {
         })
     }
 
-    fn save_open<'a>(
-        &'a self,
-        tx: &'a mut TenantTx,
-        handle: Uuid,
-        now: Timestamp,
-    ) -> SeamFuture<'a, bool> {
+    fn save_open<'a>(&'a self, tx: &'a mut TenantTx, handle: Uuid) -> SeamFuture<'a, bool> {
         Box::pin(async move {
             sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM file_write_handles WHERE id = $1 AND state = 'open' \
-                 AND expires_at > to_timestamp($2::double precision / 1000000))",
+                "SELECT EXISTS (SELECT 1 FROM file_write_handles WHERE id = $1 AND state = 'open')",
             )
             .bind(handle)
-            .bind(now.as_microsecond())
             .fetch_one(&mut **tx)
             .await
             .map_err(database)
@@ -483,6 +690,7 @@ impl TicketMint for SignerMint {
             workspace: ticket.workspace,
             file,
             person: ticket.person,
+            generation: ticket.generation.filter(|_| ticket.right == Right::Edit),
         })
     }
 }
@@ -490,7 +698,9 @@ impl TicketMint for SignerMint {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use krishiv_platform_ext::storage::folder::FolderBackend;
     use krishiv_platform_notebooks::shapes::TicketRight;
+    use krishiv_platform_testkit::TestDb;
     use krishiv_platform_types::log::Cause;
     use std::os::unix::fs::PermissionsExt as _;
 
@@ -531,6 +741,7 @@ mod tests {
                 workspace: claims.workspace,
                 file,
                 person: claims.person,
+                generation: None,
             }
         );
         let refused = |result: Result<Presented, ApiError>| {
@@ -560,5 +771,182 @@ mod tests {
             error.cause().map(Cause::as_str),
             Some("database: no row where one was expected")
         );
+    }
+
+    /// A volume with one file, `a.ipynb`, and a member who saves it.
+    async fn saved_file(
+        store: &Store,
+    ) -> Result<(Caller, Uuid, FileFacts, Uuid), Box<dyn std::error::Error>> {
+        let [org, ws, person, catalog, schema, volume, file, base] =
+            std::array::from_fn(|_| Uuid::new_v4());
+        let label = format!("l{}", org.simple());
+        let mut tx = store.organization(org).await?;
+        sqlx::query("INSERT INTO organizations (id, name, name_key) VALUES ($1, 'o', 'o')")
+            .bind(org)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("INSERT INTO endpoint_labels (region, label) VALUES ('local', $1)")
+            .bind(&label)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region) \
+             VALUES ($1, $2, 'a', 'a', $3, 'local')",
+        )
+        .bind(org)
+        .bind(ws)
+        .bind(&label)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
+             VALUES ($1, $2, 'person', 'ann', 'ann', 'ann@example.com', 'ann@example.com')",
+        )
+        .bind(org)
+        .bind(person)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let mut tx = store.workspace(org, ws).await?;
+        for (sql, id, parent) in [
+            (
+                "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
+                 SELECT $1, $2, $3, 'nb', 'nb', 'managed', $5, $5 WHERE $4::uuid IS NOT NULL",
+                catalog,
+                ws,
+            ),
+            (
+                "INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, created_by) \
+                 VALUES ($1, $2, $3, $4, 's', 's', $5, $5)",
+                schema,
+                catalog,
+            ),
+            (
+                "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, \
+                 created_by) VALUES ($1, $2, $3, $4, 'volume', 'volume', 'notes', 'notes', $5, $5)",
+                volume,
+                schema,
+            ),
+            (
+                "INSERT INTO volumes (org_id, workspace_id, object_id, kind, location, versions, created_by) \
+                 SELECT $1, $2, $3, 'managed', 'o/' || $1::text || '/w/' || $2::text || '/v/' || $3::text || '/', \
+                 true, $5 WHERE $4::uuid IS NOT NULL",
+                volume,
+                schema,
+            ),
+        ] {
+            sqlx::query(sql)
+                .bind(org)
+                .bind(ws)
+                .bind(id)
+                .bind(parent)
+                .bind(person)
+                .execute(&mut *tx)
+                .await?;
+        }
+        sqlx::query(
+            "INSERT INTO volume_files (org_id, workspace_id, id, volume_id, path, version_token, version_seq, \
+             head_object, size, created_by) VALUES ($1, $2, $3, $4, 'a.ipynb', $5, 1, 'w/v/1/a', 2, $6)",
+        )
+        .bind(org)
+        .bind(ws)
+        .bind(file)
+        .bind(volume)
+        .bind(base)
+        .bind(person)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let caller = Caller {
+            org_id: org,
+            principal_id: person,
+        };
+        let facts = FileFacts {
+            id: file,
+            volume,
+            path: "/Volumes/nb/s/notes/a.ipynb".to_owned(),
+            volume_name: "nb.s.notes".to_owned(),
+            may_write: true,
+        };
+        Ok((caller, ws, facts, base))
+    }
+
+    #[tokio::test]
+    async fn a_save_replaces_its_base_and_no_other() -> Result<(), Box<dyn std::error::Error>> {
+        let db = TestDb::new().await?;
+        let dir = tempfile::tempdir()?;
+        let backend = Arc::new(FolderBackend::new(dir.path()));
+        let contents = notebook_contents(&db.store, &backend);
+        let (caller, ws, file, base) = saved_file(&db.store).await?;
+        let cut = |base: Uuid| {
+            let (contents, caller, file, store) = (&contents, &caller, &file, &db.store);
+            async move {
+                let mut tx = store.workspace(caller.org_id, ws).await?;
+                let save = Save {
+                    file,
+                    base,
+                    generation: 1,
+                    seconds: 300,
+                };
+                let handle = contents.cut_save(&mut tx, caller, save).await?;
+                tx.commit().await?;
+                Ok::<_, Box<dyn std::error::Error>>(handle)
+            }
+        };
+        // What the client's `PUT` to the upload URL writes: a folder store gives no such URL.
+        let put = |handle: SaveHandle| {
+            let (backend, caller) = (&backend, &caller);
+            async move {
+                let key = Prefix::key(&handle.staging_key)?;
+                let request = KeyRequest {
+                    org_id: caller.org_id.to_string(),
+                    workspace_id: ws.to_string(),
+                    principal_id: PersonId::from_uuid(caller.principal_id).to_string(),
+                    object_id: VolumeId::from_uuid(file.volume).to_string(),
+                    prefix: key.clone(),
+                    mode: AccessMode::Write,
+                    caller: KeyCaller::Client,
+                    member_id: None,
+                    support_id: new_support_id().to_string(),
+                };
+                let upload = backend.start_upload(&request, &key).await?;
+                let part = backend
+                    .put_part(&request, &key, &upload, 1, b"{}".to_vec())
+                    .await?;
+                backend
+                    .complete_upload(&request, &key, &upload, &[part])
+                    .await?;
+                Ok::<_, Box<dyn std::error::Error>>(handle.id)
+            }
+        };
+
+        let first = put(cut(base).await?).await?;
+        let stranger = Caller {
+            org_id: caller.org_id,
+            principal_id: Uuid::new_v4(),
+        };
+        let other = contents.commit_save(&stranger, ws, &file, first).await;
+        assert_eq!(other.err().map(|e| e.code()), Some(ErrorCode::NotFound));
+        let (tx, second) = contents.commit_save(&caller, ws, &file, first).await?;
+        tx.commit().await?;
+        assert_ne!(second, base);
+
+        // The first version is the head no more: no handle is cut over it.
+        let stale = cut(base).await.err().map(|e| e.downcast::<ApiError>());
+        assert!(
+            matches!(&stale, Some(Ok(e)) if e.code() == ErrorCode::Conflict),
+            "{stale:?}"
+        );
+
+        // A second save within the minute replaces the head the first one kept.
+        let handle = put(cut(second).await?).await?;
+        let (mut tx, _) = contents.commit_save(&caller, ws, &file, handle).await?;
+        let replaced: bool =
+            sqlx::query_scalar("SELECT replace_head FROM file_write_handles WHERE id = $1")
+                .bind(handle)
+                .fetch_one(&mut *tx)
+                .await?;
+        assert!(replaced);
+        Ok(())
     }
 }
