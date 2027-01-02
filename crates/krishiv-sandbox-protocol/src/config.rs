@@ -61,6 +61,17 @@ pub struct AgentConfig {
     /// or not at all. Its folder exists, and the user code must not be able to open it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end_file: Option<PathBuf>,
+    /// The agent's first note on its standard error is [`start_note`] of this, before it starts anything. A launcher
+    /// that reads the output from a log that drops its oldest part knows by it that nothing is missing in front. Nothing
+    /// that runs in the sandbox may learn it beforehand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_mark: Option<String>,
+}
+
+/// The line, without its end, that an agent with [`AgentConfig::start_mark`] `mark` begins with.
+#[must_use]
+pub fn start_note(mark: &str) -> String {
+    format!("krishiv-sandboxd: started {mark}")
 }
 
 /// Where an agent listens.
@@ -249,6 +260,14 @@ impl AgentConfig {
         absolute("helper", [&self.helper])?;
         absolute("cgroup", &self.cgroup)?;
         absolute("end_file", &self.end_file)?;
+        if let Some(mark) = &self.start_mark {
+            if mark.is_empty() {
+                return Err(ConfigError::Empty("start_mark"));
+            }
+            if !mark.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+                return Err(ConfigError::Character("start_mark"));
+            }
+        }
         if self.end_on_stdin && self.end_file.is_some() {
             return Err(ConfigError::Both("end_on_stdin", "end_file"));
         }
@@ -364,6 +383,7 @@ mod tests {
             cgroup: None,
             end_on_stdin: false,
             end_file: None,
+            start_mark: Some("secretmark".into()),
         }
     }
 
@@ -511,6 +531,14 @@ mod tests {
                 c.end_file = Some("/run/end".into());
             }),
             ConfigError::Both("end_on_stdin", "end_file")
+        );
+        assert_eq!(
+            check(|c| c.start_mark = Some(String::new())),
+            ConfigError::Empty("start_mark")
+        );
+        assert_eq!(
+            check(|c| c.start_mark = Some("a\nb".into())),
+            ConfigError::Character("start_mark")
         );
         assert_eq!(
             check(|c| drop(c.env.insert("A=B".into(), String::new()))),

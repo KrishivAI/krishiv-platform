@@ -270,6 +270,7 @@ impl Sandbox {
             cgroup: None,
             end_on_stdin: false,
             end_file: None,
+            start_mark: None,
         };
         change(&mut config);
         std::fs::write(at("agent.json"), serde_json::to_vec(&config).unwrap()).unwrap();

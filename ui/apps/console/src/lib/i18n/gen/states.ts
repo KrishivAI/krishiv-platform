@@ -28,3 +28,4 @@ export const laterTitle = (): string => msg("states", "laterTitle", "Not availab
 export const laterBody = (): string => msg("states", "laterBody", "This part of the console is not available yet.");
 export const notFoundTitle = (): string => msg("states", "notFoundTitle", "Not found");
 export const notFoundBody = (): string => msg("states", "notFoundBody", "This page does not exist, or you cannot see it.");
+export const back = (): string => msg("states", "back", "Back");
