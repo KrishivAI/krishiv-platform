@@ -16,4 +16,4 @@ spec for `storage`.
 - `src/root_key.rs`: `RootKey` (`Send` futures, no `dyn`), `RootKeyRef` (`<provider>:<id>`), `Key32` (zeroized, no
   `Debug`/`Clone`), `Wrapped` (opaque bytes of any length), `RootKeyError` (`Unavailable`, `Refused`, `NotOpened`),
   `MAP_AAD_KEY` + `map_aad_value` (the one map entry a map-AAD key service gets).
-- `src/storage/`: the `StorageBackend` trait, its types, the session-policy templates and the open `folder` backend (`folder/lock.rs`: one writer at a time in a folder).
+- `src/storage/`: the `StorageBackend` trait, its types, the session-policy templates and the open `folder` backend (`folder/lock.rs`: one writer at a time in a folder; what took part in an exchange or a removal is unlinked only when known, else kept under `KEPT_PREFIX`, which the sweep leaves).
