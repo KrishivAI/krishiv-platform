@@ -276,7 +276,7 @@ async fn scheduled_jobs_succeed_fail_after_a_retry_and_are_cancelled() -> TestRe
     let computes = ComputeApi::new(lab.db.store.clone(), access, rules);
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let metrics = Arc::new(Metrics::new());
-    let pipelines = crate::pipelines_mount::pipelines(&lab.db.store, None, None);
+    let pipelines = crate::pipelines_mount::pipelines(&lab.db.store, None, None, &clock);
     let scheduler = loops(
         &lab.db.store,
         &computes,

@@ -8,9 +8,11 @@
 //! - [`EngineRuns`] asks the compute's engine, over its admin service, to run, to stop and how far it is.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use krishiv_platform_api::{Caller, store_error};
 use krishiv_platform_computes::compute_api::{AdminMember, MemberAdmin};
+use krishiv_platform_computes::statement_api::RunDecision;
 use krishiv_platform_engine_client::admin::NO_PIPELINE;
 use krishiv_platform_engine_client::proto::{
     PipelineMemberRun, PipelineRun, RunPipelineRequest, Timestamp,
@@ -27,16 +29,30 @@ use krishiv_platform_pipelines::seams::{
     Answer, AttemptLease, DatasetRun, EngineRun, Found, Generation, Guard, JobEnd, Place, Queue,
     RunAsk, Runs, SeamFuture, SentAsk, Subject,
 };
-use krishiv_platform_pipelines::{NOT_DEPLOYED, Pipelines, Progress, RUN_FAILED, RUN_UNAVAILABLE};
+use krishiv_platform_pipelines::{
+    NOT_DEPLOYED, OWNER_DIFFERS, OWNER_MAY_NOT_USE_COMPUTE, Pipelines, Progress, RUN_FAILED,
+    RUN_UNAVAILABLE,
+};
 use krishiv_platform_store::restore::pipelines::MEMBER_MAY_RUN;
 use krishiv_platform_store::{Store, TenantTx};
+use krishiv_platform_types::clock::Clock;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ErrorCode};
 use sqlx::Row as _;
 use uuid::Uuid;
 
+use crate::statement_access::DecisionStatements;
+
 /// How many of a pipeline's newest runs are searched for one whose start was not answered.
 const NEWEST: i32 = 10;
+
+/// How long an engine may take to say that it can take a run. This and the next two together stay below what the
+/// pipelines module gives a whole start.
+const READY: Duration = Duration::from_secs(15);
+/// How long it may take to start the run and name it.
+const BEGIN: Duration = Duration::from_secs(15);
+/// How long it may take to say what it knows of the run it has just named, which the start can do without.
+const FIRST_READ: Duration = Duration::from_secs(5);
 
 /// How the engine names a run that the platform started for the pipeline's owner.
 const BY_PLATFORM: &str = "admin";
@@ -220,6 +236,7 @@ impl Queue for JobQueue {
 pub(crate) struct EngineRuns {
     store: Store,
     members: Arc<dyn MemberAdmin>,
+    access: DecisionStatements,
 }
 
 /// A live member of a compute, and which generation it is.
@@ -232,8 +249,12 @@ struct Live {
 
 impl EngineRuns {
     /// Over the engines `members` reaches.
-    pub(crate) fn new(store: Store, members: Arc<dyn MemberAdmin>) -> Self {
-        Self { store, members }
+    pub(crate) fn new(store: Store, members: Arc<dyn MemberAdmin>, clock: Arc<dyn Clock>) -> Self {
+        Self {
+            access: DecisionStatements::new(store.clone(), clock),
+            store,
+            members,
+        }
     }
 
     /// The transaction of `subject`'s workspace.
@@ -417,6 +438,7 @@ impl EngineRuns {
         subject: &Subject,
         ask: &RunAsk,
     ) -> Result<(AdminClient, String), ApiError> {
+        may_use(&self.access, subject, ask.generation.compute_id).await?;
         let id = self.engine_id(subject).await?;
         let mut live = self.live(subject, ask.generation.compute_id).await?;
         // The ask is stored as one of this generation. A run in another could not be proven stopped by it.
@@ -443,6 +465,7 @@ impl EngineRuns {
             .await
             .map_err(call_error)?
             .ok_or_else(not_deployed)?;
+        same_owner(&live.owner, subject.owner)?;
         if live.awaiting_owner {
             return Err(ApiError::new(
                 ErrorCode::Conflict,
@@ -461,48 +484,64 @@ impl EngineRuns {
         }
         // A cancelled run leaves the pipeline stopped, and a stopped one takes no run.
         if matches!(live.state.as_str(), "paused" | "stopped") {
+            may_use(&self.access, subject, ask.generation.compute_id).await?;
             client
                 .resume_pipeline(&id, &ask.request_id.to_string())
                 .await
                 .map_err(call_error)?;
         }
+        // Asked again: the right may be gone since the first time, and the engine took its time to answer.
+        may_use(&self.access, subject, ask.generation.compute_id).await?;
         Ok((client, id))
     }
 
     /// Asks the engine once to start what `ask` says. An error is no answer: the run may be under way.
     async fn begin(&self, subject: &Subject, ask: &RunAsk) -> Result<Answer, ApiError> {
-        let (client, id) = match self.ready(subject, ask).await {
-            Ok(ready) => ready,
-            Err(error) => return Ok(not_started(error)),
+        // An engine that says nothing here was not asked to start, which the caller could not tell once it gives up.
+        let (client, id) = match tokio::time::timeout(READY, self.ready(subject, ask)).await {
+            Ok(Ok(ready)) => ready,
+            Ok(Err(error)) => return Ok(not_started(error)),
+            Err(_) => return Ok(not_started(no_engine())),
         };
-        let started = client
-            .run_pipeline(RunPipelineRequest {
-                pipeline_id: id.clone(),
-                refresh: ask.datasets.clone(),
-                full_refresh: ask.full_refresh.clone(),
-                full_refresh_all: false,
-                request_id: ask.request_id.to_string(),
-            })
-            .await;
+        let start = client.run_pipeline(RunPipelineRequest {
+            pipeline_id: id.clone(),
+            refresh: ask.datasets.clone(),
+            full_refresh: ask.full_refresh.clone(),
+            full_refresh_all: false,
+            request_id: ask.request_id.to_string(),
+        });
+        let started = tokio::time::timeout(BEGIN, start)
+            .await
+            .map_err(|_| no_engine())?;
         let run_id = match started {
             Ok(run_id) => run_id,
             Err(error) if refused_unlogged(&error) => return Ok(not_started(call_error(error))),
             Err(error) => return Err(call_error(error)),
         };
-        // The run is under way whatever this read says: its id must reach the caller.
-        let run = match client.pipeline_run(&id, &run_id).await {
-            Ok(Some(run)) => engine_run(run, Some(ask.generation), now_us()),
-            Ok(None) | Err(_) => EngineRun {
-                run_id,
-                status: "queued".to_owned(),
-                run_as: None,
-                generation: Some(ask.generation),
-                error_class: None,
-                error_message: None,
-                datasets: Vec::new(),
-            },
-        };
+        let read = client.pipeline_run(&id, &run_id);
+        let run = first_read(read, run_id.clone(), ask.generation).await;
         Ok(Answer::Run(Box::new(run)))
+    }
+}
+
+/// The run `run_id` that the engine has just named, as `read` shows it. It is under way whatever that says or whether it
+/// answers at all: its id must reach the caller.
+async fn first_read(
+    read: impl Future<Output = Result<Option<PipelineRun>, CallError>>,
+    run_id: String,
+    generation: Generation,
+) -> EngineRun {
+    match tokio::time::timeout(FIRST_READ, read).await {
+        Ok(Ok(Some(run))) => engine_run(run, Some(generation), now_us()),
+        Ok(Ok(None) | Err(_)) | Err(_) => EngineRun {
+            run_id,
+            status: "queued".to_owned(),
+            run_as: None,
+            generation: Some(generation),
+            error_class: None,
+            error_message: None,
+            datasets: Vec::new(),
+        },
     }
 }
 
@@ -550,6 +589,10 @@ struct Reached {
 impl Runs for EngineRuns {
     fn place<'a>(&'a self, subject: &'a Subject, update: Uuid) -> SeamFuture<'a, Place> {
         Box::pin(self.placed(subject, update))
+    }
+
+    fn may_use<'a>(&'a self, subject: &'a Subject, compute: Uuid) -> SeamFuture<'a, ()> {
+        Box::pin(may_use(&self.access, subject, compute))
     }
 
     fn start<'a>(&'a self, subject: &'a Subject, ask: &'a RunAsk) -> SeamFuture<'a, Answer> {
@@ -700,6 +743,44 @@ pub(crate) fn unavailable() -> ApiError {
     .with_hint("Use a compute with engine 0.4.0 or later.")
 }
 
+/// The engine runs a pipeline as the owner that it knows, by the id the platform calls it with. A run is refused while
+/// that is not the pipeline's own: it would use the rights of somebody who gave the pipeline away.
+fn same_owner(engine: &str, owner: Uuid) -> Result<(), ApiError> {
+    if engine == owner.to_string() {
+        return Ok(());
+    }
+    Err(ApiError::new(
+        ErrorCode::Conflict,
+        "The engine does not have this pipeline's owner, so its runs would use the rights of another.",
+    )
+    .with_class(OWNER_DIFFERS, None)
+    .with_hint(
+        "Give the pipeline back to its former owner to run it. If that person is no longer active, it cannot run \
+         until the engine has its new owner.",
+    ))
+}
+
+/// Refuses a run on a compute that the pipeline's owner may not use now, whoever asked for the run and whatever the
+/// owner had when the pipeline got the compute. The refusal is in the audit log.
+async fn may_use(
+    access: &DecisionStatements,
+    subject: &Subject,
+    compute: Uuid,
+) -> Result<(), ApiError> {
+    let decision = access
+        .decide_for_pipeline(subject.org_id, subject.owner, subject.workspace_id, compute)
+        .await?;
+    if matches!(decision, RunDecision::Allowed { .. }) {
+        return Ok(());
+    }
+    Err(ApiError::new(
+        ErrorCode::Conflict,
+        "The pipeline's owner may not use the compute of this run.",
+    )
+    .with_class(OWNER_MAY_NOT_USE_COMPUTE, None)
+    .with_hint("Give the owner RUN on the compute, or choose another compute for the pipeline."))
+}
+
 /// The engine does not know the pipeline.
 fn not_deployed() -> ApiError {
     ApiError::new(ErrorCode::Conflict, "This pipeline is not deployed.")
@@ -725,6 +806,15 @@ mod tests {
     }
 
     #[test]
+    fn a_run_is_refused_while_the_engine_has_another_owner_or_none() {
+        let owner = Uuid::new_v4();
+        assert!(same_owner(&owner.to_string(), owner).is_ok());
+        for engine in [Uuid::new_v4().to_string(), String::new()] {
+            assert!(same_owner(&engine, owner).is_err(), "{engine:?}");
+        }
+    }
+
+    #[test]
     fn only_a_dataset_that_succeeded_is_committed_and_at_the_end_of_an_ended_run() {
         let run = |ended| PipelineRun {
             run_id: "r".to_owned(),
@@ -746,6 +836,18 @@ mod tests {
             nanos: 5_000,
         };
         assert_eq!(times(run(Some(ended))), [Some(2_000_005), None, None]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_run_that_the_engine_named_keeps_its_id_when_its_first_read_gets_no_answer() {
+        let generation = Generation {
+            compute_id: Uuid::from_u128(7),
+            number: 1,
+        };
+        let run = first_read(std::future::pending(), "r-1".to_owned(), generation).await;
+        assert_eq!(run.run_id, "r-1");
+        assert_eq!(run.generation, Some(generation));
+        assert!(RunEnd::of_engine(&run.status).is_none(), "{}", run.status);
     }
 
     #[test]

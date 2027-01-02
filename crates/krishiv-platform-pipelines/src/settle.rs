@@ -38,12 +38,14 @@ pub(crate) struct Version {
     pub(crate) plan: Option<Value>,
     pub(crate) decisions: BTreeMap<String, Decision>,
     pub(crate) deployed_by: Option<Uuid>,
+    /// The pipeline's owner when its deploy began. None where the server did not write it.
+    pub(crate) owner: Option<Uuid>,
     pub(crate) step_error: Option<Value>,
 }
 
 /// The columns [`Version::of`] reads.
 pub(crate) const STANDING_COLUMNS: &str = "id, number, state, deploy_step, deploy_id, parent_engine_version, \
-     engine_version, graph_fingerprint, plan, decisions, deployed_by, step_error";
+     engine_version, graph_fingerprint, plan, decisions, deployed_by, owner_principal, step_error";
 
 impl Version {
     pub(crate) fn of(row: &PgRow) -> Result<Self, ApiError> {
@@ -72,6 +74,7 @@ impl Version {
                 .map_err(|_| internal("stored decisions are not decisions"))?
                 .unwrap_or_default(),
             deployed_by: row.try_get("deployed_by").map_err(sql_error)?,
+            owner: row.try_get("owner_principal").map_err(sql_error)?,
             step_error: row.try_get("step_error").map_err(sql_error)?,
         })
     }
@@ -350,6 +353,7 @@ mod tests {
             plan: None,
             decisions: BTreeMap::new(),
             deployed_by: None,
+            owner: None,
             step_error: None,
         }
     }

@@ -20,7 +20,7 @@ use krishiv_platform_api::audited::Attempt;
 use krishiv_platform_api::idempotency::{self, StoredAnswer};
 use krishiv_platform_api::{Caller, HttpError, store_error};
 use krishiv_platform_store::{SessionLock, TenantTx};
-use krishiv_platform_types::{ApiError, ErrorCode};
+use krishiv_platform_types::{ApiError, ErrorCode, PipelineId, PlatformId as _};
 use serde_json::{Value, json};
 use sqlx::Row as _;
 use uuid::Uuid;
@@ -28,6 +28,8 @@ use uuid::Uuid;
 use crate::api::DeployPipeline;
 use crate::checks::{bad_field, internal, not_found, sql_error};
 use crate::datasets::{bind_table, retire, write_datasets};
+use crate::owner::{deploys_for, owner_inactive};
+use crate::pause::{AWAITING_OWNER, awaiting_owner};
 use crate::pipelines::{
     Pipelines, Row, Target, VERSION_SELECT, Which, denied, next_number, not_by_project, version_of,
 };
@@ -200,7 +202,7 @@ impl Pipelines {
                 Ok((subject, version)) => {
                     let tx = attempt.tx();
                     async {
-                        go_live(tx, &subject, &version).await?;
+                        go_live(tx, &subject, &version, Some(by.caller.principal_id)).await?;
                         let details = Details::of(&subject, &version, reason)?;
                         by.pipeline(
                             tx,
@@ -237,6 +239,10 @@ impl Pipelines {
             return Err(denied("Deploying this pipeline needs MANAGE on it."));
         }
         not_by_project(&row)?;
+        // Its tables are made in the owner's name, who has not said yes to that.
+        if row.waits_for_owner() && row.owner != caller.principal_id {
+            return Err(awaiting_owner());
+        }
         Ok(row)
     }
 
@@ -261,6 +267,19 @@ impl Pipelines {
             return Err(bad_field("fingerprint", "is needed with decisions"));
         }
         let lock = held.insert(self.free_of_deploys(row.id).await?);
+        // Asked again under the lock: a transfer holds it until it is committed, and may have come first.
+        let mut tx = self
+            .store
+            .workspace(caller.org_id, ws)
+            .await
+            .map_err(store_error)?;
+        let id = PipelineId::from_uuid(row.id).to_string();
+        let row = &self.deployable(&mut tx, caller, ws, &id).await?;
+        tx.rollback().await.map_err(store_error)?;
+        // Before the engine is asked anything in the owner's name.
+        if !row.owner_acts {
+            return Err(owner_inactive());
+        }
         let subject = subject_of(caller.org_id, ws, row);
         let (standing, live) = self.settle(deploys, &subject).await?;
         let version = match (ask, standing) {
@@ -271,6 +290,7 @@ impl Pipelines {
                     .clone()
                     .ok_or_else(|| internal("a deployed version has no plan"))?;
                 owners_code(caller, row, &Planned::of(plan)?.run)?;
+                self.taken_over(caller, &subject, &version).await?;
                 *version
             }
             (None, Standing::Clear) => {
@@ -287,9 +307,48 @@ impl Pipelines {
                     .await?
             }
         };
-        self.bind(deploys, lock, &subject, &version).await?;
+        self.bind(deploys, lock, &subject, &version, Some(caller.principal_id))
+            .await?;
         lock.check().await.map_err(store_error)?;
         Ok((subject, version))
+    }
+
+    /// Lets `caller` finish the open `version`. One that began for another owner was planned with that owner's rights, so
+    /// only the owner of now may say yes to it. It is theirs from then on.
+    async fn taken_over(
+        &self,
+        caller: &Caller,
+        subject: &Subject,
+        version: &Version,
+    ) -> Result<(), ApiError> {
+        if version.owner == Some(subject.owner) {
+            return Ok(());
+        }
+        if caller.principal_id != subject.owner {
+            return Err(ApiError::new(
+                ErrorCode::Conflict,
+                "This deploy began for another owner of the pipeline.",
+            )
+            .with_class(AWAITING_OWNER, None)
+            .with_hint(
+                "The pipeline's owner finishes it, or somebody deploys the pipeline again.",
+            ));
+        }
+        let mut tx = self
+            .store
+            .workspace(subject.org_id, subject.workspace_id)
+            .await
+            .map_err(store_error)?;
+        deploys_for(&mut tx, subject, Some(caller.principal_id)).await?;
+        sqlx::query(
+            "UPDATE pipeline_versions SET owner_principal = $2 WHERE id = $1 AND state = 'pending'",
+        )
+        .bind(version.id)
+        .bind(subject.owner)
+        .execute(&mut *tx)
+        .await
+        .map_err(sql_error)?;
+        tx.commit().await.map_err(store_error)
     }
 
     /// Steps 1 to 3: answers the pending version once the engine has it.
@@ -324,12 +383,20 @@ impl Pipelines {
             }
         };
         // From here on the engine may have been asked, whatever becomes of this process.
-        self.may_be_sent(subject, version, &planned, ask).await?;
+        self.may_be_sent(caller, subject, version, &planned, ask)
+            .await?;
         lock.check().await.map_err(store_error)?;
         let now = deploys.engine.live(subject).await?;
-        if now.map(|now| now.version) != parent {
-            let error = stale();
-            self.close(subject, version, &error, None).await?;
+        // A change of owner waits for no deploy, and the engine is to get nothing in the name of the one before.
+        let goes_on = if now.map(|now| now.version) == parent {
+            self.still_for(caller, subject).await
+        } else {
+            Err(stale())
+        };
+        if let Err(error) = goes_on {
+            if refused(&error) {
+                self.close(subject, version, &error, None).await?;
+            }
             return Err(error);
         }
         let order = DeployAsk {
@@ -363,6 +430,17 @@ impl Pipelines {
         if same { Ok(version) } else { Err(diverged()) }
     }
 
+    /// Refuses a step that `caller` may not take in the name of `subject`'s owner any more: see [`deploys_for`].
+    async fn still_for(&self, caller: &Caller, subject: &Subject) -> Result<(), ApiError> {
+        let mut tx = self
+            .store
+            .workspace(subject.org_id, subject.workspace_id)
+            .await
+            .map_err(store_error)?;
+        deploys_for(&mut tx, subject, Some(caller.principal_id)).await?;
+        tx.rollback().await.map_err(store_error)
+    }
+
     /// Step 1: the newest version becomes `pending`, or a copy of it where it was deployed before. An open deploy ends
     /// as superseded: the engine has it, and this one replaces it there. It opens again where this one never gets there.
     async fn open(
@@ -377,6 +455,7 @@ impl Pipelines {
             .workspace(subject.org_id, subject.workspace_id)
             .await
             .map_err(store_error)?;
+        deploys_for(&mut tx, subject, Some(caller.principal_id)).await?;
         let found = sqlx::query(
             "SELECT v.id, v.state FROM pipelines p \
              JOIN pipeline_versions v ON v.id = p.current_version_id AND v.pipeline_id = p.id \
@@ -428,13 +507,14 @@ impl Pipelines {
         };
         sqlx::query(
             "UPDATE pipeline_versions SET state = 'pending', deploy_id = $2, deploy_step = 1, deployed_by = $3, \
-             parent_engine_version = $4, deploy_started_at = now(), deploy_ended_at = NULL, step_error = NULL \
-             WHERE id = $1",
+             parent_engine_version = $4, deploy_started_at = now(), deploy_ended_at = NULL, step_error = NULL, \
+             owner_principal = $5 WHERE id = $1",
         )
         .bind(id)
         .bind(deploy_id)
         .bind(caller.principal_id)
         .bind(parent.map(|parent| parent.to_string()))
+        .bind(subject.owner)
         .execute(&mut *tx)
         .await
         .map_err(sql_error)?;
@@ -480,8 +560,10 @@ impl Pipelines {
         }
     }
 
+    /// Writes the plan down before the engine is asked, or ends the version where it may not be.
     async fn may_be_sent(
         &self,
+        caller: &Caller,
         subject: &Subject,
         version: Uuid,
         planned: &Planned,
@@ -494,6 +576,13 @@ impl Pipelines {
             .workspace(subject.org_id, subject.workspace_id)
             .await
             .map_err(store_error)?;
+        if let Err(error) = deploys_for(&mut tx, subject, Some(caller.principal_id)).await {
+            tx.rollback().await.map_err(store_error)?;
+            if refused(&error) {
+                self.close(subject, version, &error, Some(planned)).await?;
+            }
+            return Err(error);
+        }
         let done = sqlx::query(
             "UPDATE pipeline_versions SET deploy_step = 2, plan = $2, graph_fingerprint = $3, decisions = $4 \
              WHERE id = $1 AND state = 'pending' AND deploy_step = 1",
@@ -552,15 +641,17 @@ impl Pipelines {
     }
 
     /// Step 4: writes down the sources of `version` and makes its missing tables. It can be repeated. A refusal is kept
-    /// with the version, which waits for a person; any other error leaves it to the sweeper.
+    /// with the version, which waits for a person; any other error leaves it to the sweeper. Nothing is made or kept in
+    /// the name of an owner for whom the deploy may not go on: see [`deploys_for`], also for `by`.
     pub(crate) async fn bind(
         &self,
         deploys: &Deploys,
         lock: &mut SessionLock,
         subject: &Subject,
         version: &Version,
+        by: Option<Uuid>,
     ) -> Result<(), ApiError> {
-        let made = self.bind_once(deploys, lock, subject, version).await;
+        let made = self.bind_once(deploys, lock, subject, version, by).await;
         let why = match &made {
             Ok(()) => None,
             Err(e) if refused(e) => Some(kept(e)),
@@ -571,6 +662,11 @@ impl Pipelines {
             .workspace(subject.org_id, subject.workspace_id)
             .await
             .map_err(store_error)?;
+        // A refusal that comes from a change of owner says nothing of the version: the next owner goes on with it,
+        // once they say so.
+        if let Err(e) = deploys_for(&mut tx, subject, by).await {
+            return made.and(Err(e));
+        }
         sqlx::query(
             "UPDATE pipeline_versions SET step_error = $2, deploy_step = CASE WHEN $2::jsonb IS NULL THEN 4 ELSE 3 END \
              WHERE id = $1 AND state = 'pending'",
@@ -590,6 +686,7 @@ impl Pipelines {
         lock: &mut SessionLock,
         subject: &Subject,
         version: &Version,
+        by: Option<Uuid>,
     ) -> Result<(), ApiError> {
         let planned = version
             .plan
@@ -597,12 +694,16 @@ impl Pipelines {
             .map(Planned::of)
             .transpose()?
             .ok_or_else(|| internal("a deployed version has no plan"))?;
+        // A plan that was stored before may hold what may not run any more.
+        deploys.engine.may_run(&planned.run)?;
         lock.check().await.map_err(store_error)?;
         let mut tx = self
             .store
             .workspace(subject.org_id, subject.workspace_id)
             .await
             .map_err(store_error)?;
+        // A deactivation waits for no deploy. Its tables are not made in the name of somebody who lost the pipeline.
+        deploys_for(&mut tx, subject, by).await?;
         deploys
             .sources
             .hold(&mut tx, subject, &planned.sources)
@@ -620,12 +721,21 @@ impl Pipelines {
             engine_id.ok_or_else(|| internal("a deployed pipeline has no id in the engine"))?;
         for member in planned.run.members.iter().filter(|m| m.has_table()) {
             lock.check().await.map_err(store_error)?;
+            // Asked before each table, and again with the lock that its row is written under.
+            let mut tx = self
+                .store
+                .workspace(subject.org_id, subject.workspace_id)
+                .await
+                .map_err(store_error)?;
+            deploys_for(&mut tx, subject, by).await?;
+            tx.rollback().await.map_err(store_error)?;
             let table = deploys.tables.make(subject, engine_id, member).await?;
             let mut tx = self
                 .store
                 .workspace(subject.org_id, subject.workspace_id)
                 .await
                 .map_err(store_error)?;
+            deploys_for(&mut tx, subject, by).await?;
             sqlx::query(
                 "UPDATE dataset_sources SET target_table_id = $3 \
                  WHERE pipeline_id = $1 AND dataset_name = $2 AND retired_at IS NULL",
@@ -758,22 +868,16 @@ pub(crate) async fn write_sources(
     Ok(())
 }
 
-/// Step 5: `version` is the live one. Refused where it is not this deploy's any more.
+/// Step 5: `version` is the live one. Refused where it is not this deploy's any more, and as [`deploys_for`] says, since
+/// its tables were bound in the name of `subject`'s owner. An owner agrees to a pipeline that was never deployed by
+/// deploying it.
 pub(crate) async fn go_live(
     tx: &mut TenantTx,
     subject: &Subject,
     version: &Version,
+    by: Option<Uuid>,
 ) -> Result<(), ApiError> {
-    let there: Option<bool> = sqlx::query_scalar(
-        "SELECT true FROM pipelines WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
-    )
-    .bind(subject.pipeline_id)
-    .fetch_optional(&mut **tx)
-    .await
-    .map_err(sql_error)?;
-    if there.is_none() {
-        return Err(not_found(&subject.name));
-    }
+    deploys_for(tx, subject, by).await?;
     let ours: Option<bool> = sqlx::query_scalar(
         "SELECT true FROM pipeline_versions \
          WHERE id = $1 AND deploy_id = $2 AND state = 'pending' AND deploy_step = 4 FOR UPDATE",
@@ -804,7 +908,8 @@ pub(crate) async fn go_live(
     .map_err(sql_error)?;
     // A paused or stopped pipeline stays so: a deploy starts nothing.
     sqlx::query(
-        "UPDATE pipelines SET engine_state = COALESCE(engine_state, 'active'), updated_at = now() WHERE id = $1",
+        "UPDATE pipelines SET engine_state = COALESCE(engine_state, 'active'), owner_unasked = false, \
+         updated_at = now() WHERE id = $1",
     )
     .bind(subject.pipeline_id)
     .execute(&mut **tx)

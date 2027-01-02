@@ -31,6 +31,7 @@ use crate::asks::unclosed;
 use crate::checks::sql_error;
 use crate::lease;
 use crate::measure::Limits;
+use crate::owner::{owner_acts, starts_by_itself};
 use crate::pipelines::Pipelines;
 use crate::runs::event;
 use crate::seams::PipelineLease;
@@ -178,14 +179,14 @@ impl Pipelines {
             return Ok(Vec::new());
         }
         let found = sqlx::query_as(
-            "SELECT p.org_id, p.workspace_id, p.id FROM pipelines p LEFT JOIN pipeline_leases l \
+            concat!("SELECT p.org_id, p.workspace_id, p.id FROM pipelines p LEFT JOIN pipeline_leases l \
              ON l.org_id = p.org_id AND l.workspace_id = p.workspace_id AND l.pipeline_id = p.id \
              WHERE (l.lease_expires_at IS NULL OR l.lease_expires_at <= clock_timestamp()) \
-             AND ((p.mode = 'continuous' AND p.engine_state = 'active' AND p.deleted_at IS NULL \
+             AND ((p.mode = 'continuous' AND ", starts_by_itself!("p"), " AND p.deleted_at IS NULL \
              AND l.failed_class IS NULL) OR EXISTS (SELECT 1 FROM updates u WHERE u.org_id = p.org_id \
              AND u.workspace_id = p.workspace_id AND u.pipeline_id = p.id AND u.job_run_id IS NULL \
              AND (u.ended_at IS NULL OR (u.checks_state = 'pending' AND u.ended_at > now() - interval '1 day')))) \
-             ORDER BY p.org_id, p.workspace_id, p.id",
+             ORDER BY p.org_id, p.workspace_id, p.id"),
         )
         .fetch_all(&mut *tx)
         .await
@@ -195,12 +196,16 @@ impl Pipelines {
     }
 }
 
-/// Holds the pipeline and its lease, and reads both. `None` when the lease is no longer in force.
+/// Holds the pipeline and its lease, and reads both. One whose owner may not act in the workspace is not to run, which
+/// only this connection of the workspace can tell. `None` when the lease is no longer in force.
 async fn standing(tx: &mut TenantTx, lease: &PipelineLease) -> Result<Option<Standing>, ApiError> {
-    let pipeline = sqlx::query(
-        "SELECT owner_principal, mode = 'continuous' AND deleted_at IS NULL \
-         AND coalesce(engine_state = 'active', false) AS wanted FROM pipelines WHERE id = $1 FOR UPDATE",
-    )
+    let pipeline = sqlx::query(concat!(
+        "SELECT p.owner_principal, p.mode = 'continuous' AND p.deleted_at IS NULL AND ",
+        starts_by_itself!("p"),
+        " AND ",
+        owner_acts!("p"),
+        " AS wanted FROM pipelines p WHERE p.id = $1 FOR UPDATE"
+    ))
     .bind(lease.pipeline)
     .fetch_optional(&mut **tx)
     .await
@@ -352,8 +357,9 @@ async fn begin_run(
     let cause = if after_failure { "restart" } else { "manual" };
     sqlx::query(
         "INSERT INTO updates (org_id, workspace_id, id, pipeline_id, job_run_id, trigger_kind, requested_by, \
-         requested_datasets, include_downstream, full_refresh, reason, request_id, every_dataset, cause) \
-         VALUES ($1, $2, $3, $4, NULL, 'continuous', $5, '{}', false, '{}', NULL, $6, true, $7)",
+         requested_datasets, include_downstream, full_refresh, reason, request_id, every_dataset, cause, \
+         owner_principal) \
+         VALUES ($1, $2, $3, $4, NULL, 'continuous', $5, '{}', false, '{}', NULL, $6, true, $7, $5)",
     )
     .bind(lease.org.as_uuid())
     .bind(lease.ws.as_uuid())

@@ -14,7 +14,7 @@ use krishiv_platform_types::{OrgId, PlatformId as _, WorkspaceId};
 use super::*;
 
 /// A deployed pipeline that runs without an end. Nobody carries it on yet.
-async fn continuous() -> Fallible<Running> {
+pub(super) async fn continuous() -> Fallible<Running> {
     let it = Running::new().await?;
     it.sql("UPDATE pipelines SET mode = 'continuous'").await?;
     Ok(it)
@@ -31,12 +31,12 @@ async fn try_claim(it: &Running) -> Fallible<Option<PipelineLease>> {
     claimed.map_err(|e| e.message().to_owned().into())
 }
 
-async fn claim(it: &Running) -> Fallible<PipelineLease> {
+pub(super) async fn claim(it: &Running) -> Fallible<PipelineLease> {
     Ok(try_claim(it).await?.ok_or("another supervisor holds it")?)
 }
 
 /// One step, after which at most one run may commit and the token has not fallen.
-async fn step(it: &Running, lease: &PipelineLease) -> Fallible<Carried> {
+pub(super) async fn step(it: &Running, lease: &PipelineLease) -> Fallible<Carried> {
     let before = it.token().await?;
     let carried = it
         .pipelines
@@ -61,7 +61,7 @@ async fn is_replaced(it: &Running, lease: &PipelineLease) -> bool {
 }
 
 /// Begins a run and steps until the engine has it.
-async fn at_work(it: &Running, lease: &PipelineLease) -> Fallible {
+pub(super) async fn at_work(it: &Running, lease: &PipelineLease) -> Fallible {
     for _ in 0..3 {
         assert_eq!(step(it, lease).await?, Carried::Working);
     }
@@ -91,7 +91,7 @@ async fn waited(it: &Running) -> Fallible {
     .await
 }
 
-async fn runs(it: &Running) -> Fallible<Vec<String>> {
+pub(super) async fn runs(it: &Running) -> Fallible<Vec<String>> {
     it.texts("SELECT concat_ws(' ', cause, state) FROM updates ORDER BY queued_at, id")
         .await
 }
@@ -519,7 +519,7 @@ async fn until(it: &Running, asked: &str) -> Fallible {
 }
 
 /// A continuous pipeline whose `orders` has two checks, after a run that committed it and ended.
-async fn ended_with_checks(reader: &Reader) -> Fallible<(Running, PipelineLease)> {
+pub(super) async fn ended_with_checks(reader: &Reader) -> Fallible<(Running, PipelineLease)> {
     let it = checked(reader).await?;
     it.sql("UPDATE pipelines SET mode = 'continuous'").await?;
     let lease = claim(&it).await?;
@@ -531,7 +531,7 @@ async fn ended_with_checks(reader: &Reader) -> Fallible<(Running, PipelineLease)
 }
 
 /// How far the checks of the first run are, and then what is stored of each.
-async fn measured(it: &Running) -> Fallible<Vec<String>> {
+pub(super) async fn measured(it: &Running) -> Fallible<Vec<String>> {
     let mut all = it
         .texts("SELECT checks_state FROM updates WHERE checks_state IS NOT NULL ORDER BY queued_at LIMIT 1")
         .await?;

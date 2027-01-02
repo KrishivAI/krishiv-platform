@@ -40,6 +40,7 @@ use crate::checks::{
     principal, principal_uuid, sql_error,
 };
 use crate::deploy::Deploys;
+use crate::owner::owner_acts;
 use crate::project::{
     Files, LIMIT_EXCEEDED, checked_files, checked_project, starter, with_storage, wrong,
 };
@@ -63,15 +64,19 @@ pub const MAX_PIPELINES: i64 = 500;
 pub const MAX_STORED_BYTES: i64 = 512 * 1024 * 1024;
 const MAX_DESCRIPTION: usize = 1_024;
 
-const ROW_SELECT: &str = "SELECT p.id, p.name, p.description, p.managed_by, p.mode, p.storage_uri, p.owner_principal, \
+const ROW_SELECT: &str = concat!(
+    "SELECT p.id, p.name, p.description, p.managed_by, p.mode, p.storage_uri, p.owner_principal, \
      o.kind AS owner_kind, o.name AS owner_name, p.current_version_id, v.number, p.version, \
-     p.engine_state, \
+     p.engine_state, p.owner_unasked, ",
+    owner_acts!("p"),
+    " AS owner_acts, \
      (extract(epoch FROM p.created_at) * 1000000)::bigint AS created_us, \
      (extract(epoch FROM p.updated_at) * 1000000)::bigint AS updated_us, \
      (extract(epoch FROM p.deleted_at) * 1000000)::bigint AS deleted_us \
      FROM pipelines p \
      JOIN pipeline_versions v ON v.org_id = p.org_id AND v.workspace_id = p.workspace_id AND v.id = p.current_version_id \
-     LEFT JOIN principals o ON o.org_id = p.org_id AND o.id = p.owner_principal";
+     LEFT JOIN principals o ON o.org_id = p.org_id AND o.id = p.owner_principal"
+);
 
 pub(crate) const VERSION_SELECT: &str = "SELECT v.id, v.number, v.state, v.source, v.files, v.created_by, c.kind, c.name, \
      (extract(epoch FROM v.created_at) * 1000000)::bigint AS created_us \
@@ -126,6 +131,10 @@ pub(crate) struct Row {
     pub(crate) version: i64,
     /// `active`, `paused`, `stopped` or `awaiting_owner`; none before the first deploy.
     pub(crate) engine_state: Option<String>,
+    /// It got another owner, who has not agreed to it yet.
+    pub(crate) owner_unasked: bool,
+    /// Its owner may act in the workspace: they are active, and a person is a member.
+    pub(crate) owner_acts: bool,
     pub(crate) created_us: i64,
     pub(crate) updated_us: i64,
     pub(crate) deleted_us: Option<i64>,
@@ -147,6 +156,8 @@ impl Row {
             number: row.try_get("number")?,
             version: row.try_get("version")?,
             engine_state: row.try_get("engine_state")?,
+            owner_unasked: row.try_get("owner_unasked")?,
+            owner_acts: row.try_get("owner_acts")?,
             created_us: row.try_get("created_us")?,
             updated_us: row.try_get("updated_us")?,
             deleted_us: row.try_get("deleted_us")?,
@@ -154,6 +165,12 @@ impl Row {
     }
 
     pub(crate) fn answer(self) -> Result<Pipeline, ApiError> {
+        // A deployed one that waits for its owner says so, whichever server made it wait.
+        let state = if self.engine_state.is_some() && self.waits_for_owner() {
+            Some("awaiting_owner".to_owned())
+        } else {
+            self.engine_state
+        };
         let owner = principal(self.owner, self.owner_kind.as_deref(), self.owner_name);
         Ok(Pipeline {
             id: PipelineId::from_uuid(self.id).to_string(),
@@ -163,7 +180,7 @@ impl Row {
             managed_by: self.managed_by,
             mode: self.mode,
             current_version: number_of(self.number)?,
-            state: self.engine_state,
+            state,
             run_as: owner.clone(),
             owner,
             created_at: time_text(self.created_us)?,
@@ -278,6 +295,15 @@ impl Pipelines {
     ) -> Result<bool, ApiError> {
         let params = [("ws".to_owned(), WorkspaceId::from_uuid(ws).to_string())];
         self.holds.holds(caller, verb, "pipeline", &params).await
+    }
+
+    /// Whether `caller` manages the workspace itself. An administrator of the organization does, and has by that no
+    /// right to its pipelines.
+    pub(crate) async fn manages(&self, caller: &Caller, ws: Uuid) -> Result<bool, ApiError> {
+        let params = [("ws".to_owned(), WorkspaceId::from_uuid(ws).to_string())];
+        self.holds
+            .holds(caller, "manage", "workspace", &params)
+            .await
     }
 
     /// Whether `caller` may `verb` a pipeline of `owner`: its owner may, anyone else as [`Self::holds`].

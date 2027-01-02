@@ -28,6 +28,7 @@ use crate::{
     api::{PipelineTrigger, PipelineTriggerState, PipelineTriggers, SetPipelineTriggers},
     checks::{bad_field, internal, object_body, principal, sql_error},
     feed::{Watched, answered, due_condition, hear},
+    owner::starts_by_itself,
     pause::may_start,
     pipelines::{Pipelines, Row, Target, Which, denied, find, not_by_project},
     record::By,
@@ -367,11 +368,12 @@ impl Pipelines {
             return Ok(fired);
         }
         let events = due_condition();
+        let active = starts_by_itself!("p");
         let found: Vec<(Uuid, Uuid, Uuid, Uuid)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT t.org_id, t.workspace_id, t.pipeline_id, t.id FROM pipeline_triggers t \
              JOIN pipelines p ON p.org_id = t.org_id AND p.workspace_id = t.workspace_id AND p.id = t.pipeline_id \
              WHERE p.deleted_at IS NULL AND (t.next_fire_at <= now() \
-             OR (t.kind = 'target_lag' AND p.engine_state = 'active') OR ({events})) \
+             OR (t.kind = 'target_lag' AND {active}) OR ({events})) \
              ORDER BY t.next_fire_at NULLS LAST, t.org_id, t.workspace_id, t.id"
         )))
         .fetch_all(&mut *tx)
@@ -379,11 +381,24 @@ impl Pipelines {
         .map_err(sql_error)?;
         tx.commit().await.map_err(store_error)?;
         for (org, ws, pipeline, id) in found {
-            let done = match self.fire(org, ws, pipeline, id, None).await {
+            let (reader, reads) = match self.reader(org, ws, id).await {
+                Ok(asked) => asked,
+                Err(e) => {
+                    // Nobody was asked about, so nothing is noted and it stays due.
+                    fired.skipped.push((pipeline, e.message().to_owned()));
+                    continue;
+                }
+            };
+            let of = (org, ws, pipeline, id);
+            let tried = match reads {
+                Ok(()) => self.fire(of, reader, None).await,
+                Err(e) => Err(e),
+            };
+            let done = match tried {
                 Err(e) => {
                     let why = e.message().to_owned();
                     // Its transaction is gone, and with it the move to the next time.
-                    self.fire(org, ws, pipeline, id, Some(&why))
+                    self.fire(of, reader, Some(&why))
                         .await
                         .map_err(|e| format!("{why} (which could not be noted: {})", e.message()))
                 }
@@ -400,18 +415,13 @@ impl Pipelines {
     }
 
     /// Starts the run of one trigger if it is still due. With `failed`, why that could not be done, it starts nothing
-    /// and notes it.
+    /// and notes it. `reader` is the owner whose right to read was asked about, whatever the answer was.
     async fn fire(
         &self,
-        org: Uuid,
-        ws: Uuid,
-        pipeline: Uuid,
-        id: Uuid,
+        (org, ws, pipeline, id): (Uuid, Uuid, Uuid, Uuid),
+        reader: Option<Uuid>,
         failed: Option<&str>,
     ) -> Result<Done, ApiError> {
-        if failed.is_none() {
-            self.owner_still_reads(org, ws, id).await?;
-        }
         let mut tx = self.store.workspace(org, ws).await.map_err(store_error)?;
         // The pipeline first, as every request does.
         let text = PipelineId::from_uuid(pipeline).to_string();
@@ -479,6 +489,11 @@ impl Pipelines {
             PipelineTrigger::JobFinished { .. }
             | PipelineTrigger::TableUpdated { .. }
             | PipelineTrigger::FileArrived { .. } => {
+                // It has another owner than the one who was asked about, or was resumed since: the next pass asks. What
+                // was refused to the owner before takes no event from the new one.
+                if (runs || failed.is_some()) && reader != Some(row.owner) {
+                    return Ok(Done::Nothing);
+                }
                 heard = true;
                 let said = hear(&mut tx, id, &trigger, now).await?;
                 lost = said.lost;
@@ -522,22 +537,6 @@ impl Pipelines {
         row: &Row,
         trigger: &PipelineTrigger,
     ) -> Result<(), ApiError> {
-        // A request is let in by its session; nobody has looked at this one yet.
-        let acts: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT FROM principals p WHERE p.id = $2 AND p.state = 'active' \
-             AND (p.kind <> 'person' OR EXISTS (SELECT FROM workspace_memberships_of($1, $2))))",
-        )
-        .bind(ws)
-        .bind(row.owner)
-        .fetch_one(&mut **tx)
-        .await
-        .map_err(sql_error)?;
-        if !acts {
-            return Err(ApiError::new(
-                ErrorCode::Conflict,
-                "The owner of the pipeline is no longer active in this workspace, and its runs run as the owner.",
-            ));
-        }
         let caller = Caller {
             org_id: org,
             principal_id: row.owner,

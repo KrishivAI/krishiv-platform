@@ -2,6 +2,7 @@
 // Copyright 2026 Krishiv AI
 //! Pipelines.
 
+use krishiv_platform_types::{PersonId, PlatformId as _};
 use serde_json::{Value, json};
 
 use super::{Area, Run, TestResult, leaves_its_records, stale, text, to, with};
@@ -29,7 +30,7 @@ fn each_operation_leaves_its_records() -> TestResult {
 }
 
 /// The served operations of the area that record and need a caller, by name.
-const OPERATIONS: [&str; 12] = [
+const OPERATIONS: [&str; 13] = [
     "create_pipeline",
     "delete_pipeline",
     "deploy_pipeline",
@@ -39,6 +40,7 @@ const OPERATIONS: [&str; 12] = [
     "run_pipeline",
     "set_pipeline_triggers",
     "stop_pipeline",
+    "transfer_pipeline",
     "undelete_pipeline",
     "update_pipeline",
     "validate_pipeline",
@@ -80,6 +82,11 @@ async fn walk(run: &mut Run<'_>) -> TestResult {
     run.fails_with(409, "pause_pipeline", to(&id)).await?;
     run.fails_with(409, "resume_pipeline", to(&id)).await?;
     run.fails_with(409, "stop_pipeline", to(&id)).await?;
+    let nia = PersonId::from_uuid(run.w.nia().await?.0).to_string();
+    run.fails("transfer_pipeline", with(&id, json!({"owner": "nia"})))
+        .await?;
+    run.made("transfer_pipeline", with(&id, json!({"owner": nia})))
+        .await?;
     run.fails("delete_pipeline", stale(&id, Value::Null))
         .await?;
     run.made("delete_pipeline", to(&id)).await?;

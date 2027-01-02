@@ -639,6 +639,7 @@ test.describe("the deploy", () => {
     ["someone else's Python code", 403, "KRISHIV_PIPELINE_USER_CODE_REQUIRES_OWNER", "Only Ada may deploy it.", {}],
     ["a check it cannot run", 422, "KRISHIV_PIPELINE_CHECK_ACTION_UNSUPPORTED", "The check of x cannot stop.", {}],
     ["a flow it cannot run", 422, "KRISHIV_PIPELINE_FLOW_UNSUPPORTED", "The flow of x is not supported.", {}],
+    ["user code", 422, "KRISHIV_PIPELINE_USER_CODE_UNSUPPORTED", "The dataset x runs user code.", {}],
   ] as const) {
     test(`${what} is said, and the same deploy is not offered again`, async ({ page }) => {
       const { dialog, go } = await start(page, {

@@ -122,6 +122,10 @@ const ALLOWED: &[(&str, &str)] = &[
         "AssertSqlSafe",
     ),
     (
+        "crates/krishiv-platform-pipelines/src/advance/lineage.rs",
+        "AssertSqlSafe",
+    ),
+    (
         "crates/krishiv-platform-pipelines/src/runs.rs",
         "AssertSqlSafe",
     ),
@@ -399,6 +403,12 @@ const ALLOWED: &[(&str, &str)] = &[
     // content; each is then ended in its own workspace's transaction.
     (
         "crates/krishiv-platform-pipelines/src/left.rs",
+        ".cross_organization()",
+    ),
+    // The pass over the lineage that is left lists the runs that are over and have some, in every organization: three
+    // ids a row, no content; each is then told in its own workspace's transaction.
+    (
+        "crates/krishiv-platform-pipelines/src/advance/lineage.rs",
         ".cross_organization()",
     ),
     // The daily count of dataset use lists the workspaces that have datasets, in every organization: two ids a row, no
@@ -955,6 +965,8 @@ const ACCESS_WRITERS: &[(&str, &[&str])] = &[
             "crates/krishiv-platform-access/src/purge.rs",
             "crates/krishiv-platform-access/src/write.rs",
             "crates/krishiv-platform-identity/src/principal_state.rs",
+            // A module of tests only: grants in a test database.
+            "crates/platformd/src/view_lineage/tests.rs",
         ],
     ),
     (

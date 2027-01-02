@@ -5,11 +5,15 @@
 use std::error::Error;
 use std::sync::Mutex;
 
+use krishiv_platform_computes::compute_api::{AdminMember, MemberAdmin};
 use krishiv_platform_computes::statement_api::{
     CancelAnswer, Column, EngineFailure, NoAnswer, Page, PageLimits, PageRead, Progress,
     ResultTypes, StatementEngine, Submission, Submitted, Target,
 };
+use krishiv_platform_engine_client::AdminClient;
 use krishiv_platform_engine_client::load::LoadPlan;
+use krishiv_platform_pipelines::OWNER_MAY_NOT_USE_COMPUTE;
+use krishiv_platform_pipelines::seams::{Answer, Generation, RunAsk, Runs as _, Subject};
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::clock::SystemClock;
 use serde_json::json;
@@ -17,6 +21,7 @@ use sqlx::{AssertSqlSafe, Executor as _};
 use uuid::Uuid;
 
 use super::*;
+use crate::pipeline_runs::EngineRuns;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -474,16 +479,141 @@ async fn work_without_a_request_records_a_refused_run() -> TestResult {
         Ok::<_, Box<dyn Error>>(found)
     };
     let allowed = access
-        .decide_background(w.org, w.owner, w.ws, compute)
+        .decide_for_pipeline(w.org, w.owner, w.ws, compute)
         .await
         .map_err(|e| e.message().to_owned())?;
     assert!(matches!(allowed, RunDecision::Allowed { .. }));
     assert_eq!(refused().await?, 0);
     let denied = access
-        .decide_background(w.org, other, w.ws, compute)
+        .decide_for_pipeline(w.org, other, w.ws, compute)
         .await
         .map_err(|e| e.message().to_owned())?;
     assert!(!matches!(denied, RunDecision::Allowed { .. }));
     assert_eq!(refused().await?, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn work_without_a_request_goes_by_who_is_in_the_workspace() -> TestResult {
+    let w = World::new().await?;
+    let (team, service) = (Uuid::new_v4(), Uuid::new_v4());
+    let mut tx = w.db.store.organization(w.org).await?;
+    (&mut *tx)
+        .execute(AssertSqlSafe(format!(
+            "INSERT INTO principals (org_id, id, kind, name, name_key) \
+             VALUES ('{org}', '{team}', 'team', 't', 't'), \
+                    ('{org}', '{service}', 'service', 's', 's'); \
+             INSERT INTO team_members (org_id, team_id, principal_id) \
+             VALUES ('{org}', '{team}', '{owner}')",
+            org = w.org,
+            owner = w.owner,
+        )))
+        .await?;
+    tx.commit().await?;
+    let compute = w.compute("ab", w.owner, true).await?;
+    let access = DecisionStatements::new(w.db.store.clone(), Arc::new(SystemClock));
+    let allowed = async |who: Uuid| -> Result<bool, Box<dyn Error>> {
+        let answer = access
+            .decide_for_pipeline(w.org, who, w.ws, compute)
+            .await
+            .map_err(|e| e.message().to_owned())?;
+        Ok(matches!(answer, RunDecision::Allowed { .. }))
+    };
+    let run_on = |who: Uuid| {
+        format!(
+            "INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, \
+                                 granted_by) \
+             VALUES ({{org}}, {{ws}}, gen_random_uuid(), 'compute', '{compute}', 'RUN', '', '{who}', {{owner}})"
+        )
+    };
+    assert!(allowed(w.owner).await?, "a member, and the compute's owner");
+
+    w.write(
+        "DELETE FROM workspace_members; \
+         INSERT INTO org_role_bindings (org_id, principal_id, role, bound_by) \
+         VALUES ({org}, {owner}, 'org_admin', {owner})",
+    )
+    .await?;
+    assert!(!allowed(w.owner).await?, "not in the workspace any more");
+    w.write(&run_on(w.owner)).await?;
+    assert!(!allowed(w.owner).await?, "a grant is no membership");
+
+    w.write(&format!(
+        "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) \
+         VALUES ({{org}}, {{ws}}, '{team}', {{owner}})"
+    ))
+    .await?;
+    assert!(allowed(w.owner).await?, "a member by a team");
+
+    assert!(!allowed(service).await?, "it holds nothing");
+    w.write(&run_on(service)).await?;
+    w.write(&format!(
+        "INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, granted_by) \
+         VALUES ({{org}}, {{ws}}, gen_random_uuid(), 'workspace', {{ws}}, 'USE', '', '{service}', {{owner}})"
+    ))
+    .await?;
+    assert!(allowed(service).await?, "it goes by its grants");
+    Ok(())
+}
+
+/// Reaches no engine.
+struct NoMembers;
+
+impl MemberAdmin for NoMembers {
+    fn client<'a>(&'a self, _: &'a AdminMember) -> BoxFuture<'a, Option<AdminClient>> {
+        Box::pin(async { None })
+    }
+
+    fn trust_roots(&self) -> BoxFuture<'_, Option<String>> {
+        Box::pin(async { None })
+    }
+}
+
+#[tokio::test]
+async fn a_pipeline_runs_only_on_a_compute_that_its_owner_may_use_now() -> TestResult {
+    let w = World::new().await?;
+    let compute = w.compute("ab", w.owner, true).await?;
+    let runs = EngineRuns::new(
+        w.db.store.clone(),
+        Arc::new(NoMembers),
+        Arc::new(SystemClock),
+    );
+    let ask = RunAsk {
+        request_id: Uuid::new_v4(),
+        token: 1,
+        generation: Generation {
+            compute_id: compute,
+            number: 1,
+        },
+        version: 1,
+        datasets: Vec::new(),
+        full_refresh: Vec::new(),
+    };
+    let class = |owner| {
+        let (runs, ask) = (&runs, &ask);
+        let subject = Subject {
+            org_id: w.org,
+            workspace_id: w.ws,
+            pipeline_id: Uuid::new_v4(),
+            name: "orders".to_owned(),
+            storage: "orders".to_owned(),
+            owner,
+        };
+        async move {
+            match runs.start(&subject, ask).await {
+                Ok(Answer::Refused(e)) => e.class().map(ToOwned::to_owned),
+                Ok(_) | Err(_) => None,
+            }
+        }
+    };
+    assert_eq!(
+        class(Uuid::new_v4()).await.as_deref(),
+        Some(OWNER_MAY_NOT_USE_COMPUTE)
+    );
+    // The owner of the compute gets past it, and there is no such pipeline.
+    assert_ne!(
+        class(w.owner).await.as_deref(),
+        Some(OWNER_MAY_NOT_USE_COMPUTE)
+    );
     Ok(())
 }

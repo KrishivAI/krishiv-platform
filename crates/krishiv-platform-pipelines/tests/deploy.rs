@@ -193,6 +193,44 @@ async fn the_sweeper_ends_a_deploy_that_stopped_after_any_step() -> Fallible {
 }
 
 #[tokio::test]
+async fn the_engine_is_asked_nothing_for_an_owner_who_may_not_act() -> Fallible {
+    for (gone, back) in [
+        (
+            "UPDATE principals SET state = 'deactivated' \
+             WHERE id = (SELECT owner_principal FROM pipelines)",
+            "UPDATE principals SET state = 'active'",
+        ),
+        (
+            "DELETE FROM workspace_members \
+             WHERE principal_id = (SELECT owner_principal FROM pipelines)",
+            "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) \
+             SELECT org_id, workspace_id, owner_principal, owner_principal FROM pipelines",
+        ),
+    ] {
+        let case = Case::stopped_after(2, "g2").await?;
+        let asked = case.fake.asked();
+        // Any question to the engine is an error now.
+        let id = case.id.parse::<PipelineId>()?.as_uuid();
+        case.fake.world().unaskable.insert(id);
+        case.change(gone).await?;
+        assert_eq!(case.fake.sweep(&case.db).await?, Swept::default(), "{gone}");
+        for verb in [":deploy", ":resume-deploy"] {
+            let body = (verb == ":deploy").then(|| json!({}));
+            let answer = send(&case.owner, "POST", &case.at(verb), body.as_ref()).await?;
+            assert_eq!(answer.status, StatusCode::CONFLICT, "{}", answer.body);
+        }
+        assert_eq!(case.state_of(2).await?, "pending", "{gone}");
+        assert_eq!(case.fake.asked(), asked, "{gone}");
+
+        case.fake.world().unaskable.clear();
+        case.change(back).await?;
+        case.fake.sweep(&case.db).await?;
+        assert_eq!(case.state_of(2).await?, "live", "{back}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn the_sweeper_waits_while_the_install_is_held() -> Fallible {
     let case = Case::stopped_after(2, "g2").await?;
     let before = case.states().await?;
@@ -1009,6 +1047,23 @@ async fn the_sweeper_waits_before_it_finishes_a_deploy() -> Fallible {
 
     let swept = case.fake.sweep(&case.db).await?;
     assert_eq!(swept.finished, 1, "{swept:?}");
+    assert_eq!(case.states().await?, ["1 live"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stored_plan_that_may_not_run_any_more_is_not_finished() -> Fallible {
+    let case = Case::new().await?;
+    case.stopped_first_deploy().await?;
+    case.fake.world().made_as.clear();
+    case.fake.world().not_run = Some("NOT_RUN");
+    assert_eq!(case.fake.sweep(&case.db).await?.finished, 0);
+    assert_eq!(case.resume().await?.class(), "NOT_RUN");
+    assert!(case.fake.world().made_as.is_empty());
+    assert_eq!(case.states().await?, ["1 pending"]);
+
+    case.fake.world().not_run = None;
+    assert_eq!(case.resume().await?.status, StatusCode::OK);
     assert_eq!(case.states().await?, ["1 live"]);
     Ok(())
 }

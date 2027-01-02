@@ -1315,6 +1315,8 @@ message! {
     Pipeline {
         /// The pipeline.
         pipeline_id: String = 1 scalar string,
+        /// The name of the principal its runs run as.
+        owner: String = 4 scalar string,
         /// `active`, `paused` or `stopped`.
         state: String = 5 scalar string,
         /// Whether it was transferred and its new owner has not resumed it.

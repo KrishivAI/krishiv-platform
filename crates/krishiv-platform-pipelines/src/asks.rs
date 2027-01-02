@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use crate::{
     checks::sql_error,
+    owner::run_owner,
     seams::{EngineRun, Generation, SentAsk},
 };
 
@@ -121,6 +122,42 @@ pub(crate) async fn blocked(
     .map_err(sql_error)
 }
 
+/// The generations that [`blocked`] is about and that may still write for someone: whoever the engine runs the work as
+/// may act in the workspace, or nobody knows who that is. One without a generation is `None`.
+pub(crate) async fn writers(
+    tx: &mut TenantTx,
+    pipeline: Uuid,
+) -> Result<Vec<Option<Generation>>, ApiError> {
+    sqlx::query(concat!(
+        "SELECT DISTINCT w.compute_id, w.number FROM (\
+         SELECT u.workspace_id, u.org_id, u.compute_id, u.compute_generation AS number, \
+         CASE WHEN u.engine_run_id IS NOT NULL AND u.run_as IS NOT NULL THEN u.run_as ELSE ",
+        run_owner!("u"),
+        "::text END AS who FROM updates u WHERE u.pipeline_id = $1 AND u.ended_at IS NOT NULL \
+         AND u.settled_at IS NULL AND (u.asked_at IS NOT NULL OR u.engine_run_id IS NOT NULL) \
+         UNION ALL SELECT k.workspace_id, k.org_id, k.compute_id, k.compute_generation, \
+         CASE WHEN k.engine_run_id = u.engine_run_id THEN coalesce(u.run_as, k.owner_principal::text) END \
+         FROM update_asks k JOIN updates u ON u.org_id = k.org_id AND u.workspace_id = k.workspace_id \
+         AND u.id = k.update_id WHERE k.pipeline_id = $1 AND k.closed_at IS NULL) w \
+         WHERE w.who IS NULL OR EXISTS (SELECT 1 FROM principals a WHERE a.org_id = w.org_id \
+         AND a.id::text = w.who AND a.state = 'active' AND (a.kind <> 'person' OR EXISTS (SELECT 1 FROM \
+         workspace_memberships_of(w.workspace_id, a.id))))"
+    ))
+    .bind(pipeline)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(sql_error)?
+    .iter()
+    .map(|row| {
+        let compute: Option<Uuid> = row.try_get("compute_id").map_err(sql_error)?;
+        let number: Option<i64> = row.try_get("number").map_err(sql_error)?;
+        Ok(compute
+            .zip(number)
+            .map(|(compute_id, number)| Generation { compute_id, number }))
+    })
+    .collect()
+}
+
 /// Whether a restore marked `pipeline`: a run that the database does not know of may still write.
 pub(crate) async fn unproven(tx: &mut TenantTx, pipeline: Uuid) -> Result<bool, ApiError> {
     sqlx::query_scalar("SELECT writer_unproven FROM pipelines WHERE id = $1")
@@ -131,7 +168,8 @@ pub(crate) async fn unproven(tx: &mut TenantTx, pipeline: Uuid) -> Result<bool, 
 }
 
 /// Raises the token of `pipeline` and stores an ask of the run `update` under it, in `tx`, which holds both rows.
-/// `asked_us` is when it was made; now, where it is `None`.
+/// `asked_us` is when it was made; now, where it is `None`. `owner` is whom the run is started for, where the engine's
+/// owner is compared with them.
 pub(crate) async fn store(
     tx: &mut TenantTx,
     pipeline: Uuid,
@@ -139,6 +177,7 @@ pub(crate) async fn store(
     request: Uuid,
     generation: Generation,
     asked_us: Option<i64>,
+    owner: Option<Uuid>,
 ) -> Result<i64, ApiError> {
     let token: i64 = sqlx::query_scalar(
         "UPDATE pipelines SET update_generation = update_generation + 1 WHERE id = $1 RETURNING update_generation",
@@ -149,9 +188,10 @@ pub(crate) async fn store(
     .map_err(sql_error)?;
     sqlx::query(
         "INSERT INTO update_asks (org_id, workspace_id, pipeline_id, update_id, request_id, token, compute_id, \
-         compute_generation, asked_at, under_mark) SELECT u.org_id, u.workspace_id, u.pipeline_id, u.id, $2, $3, $4, \
-         $5, coalesce(to_timestamp($6::bigint / 1000000.0), clock_timestamp()), \
-         p.writer_unproven AND $6::bigint IS NULL FROM updates u JOIN pipelines p ON p.org_id = u.org_id \
+         compute_generation, asked_at, under_mark, owner_principal) \
+         SELECT u.org_id, u.workspace_id, u.pipeline_id, u.id, $2, $3, $4, $5, \
+         coalesce(to_timestamp($6::bigint / 1000000.0), clock_timestamp()), \
+         p.writer_unproven AND $6::bigint IS NULL, $7 FROM updates u JOIN pipelines p ON p.org_id = u.org_id \
          AND p.workspace_id = u.workspace_id AND p.id = u.pipeline_id WHERE u.id = $1",
     )
     .bind(update)
@@ -160,6 +200,7 @@ pub(crate) async fn store(
     .bind(generation.compute_id)
     .bind(generation.number)
     .bind(asked_us)
+    .bind(owner)
     .execute(&mut **tx)
     .await
     .map_err(sql_error)?;

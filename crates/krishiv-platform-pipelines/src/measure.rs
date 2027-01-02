@@ -19,6 +19,7 @@ use crate::{
     advance::{COMPUTE_LOST, Progress, RUN_LOST},
     api::PipelineCheck,
     checks::{internal, sql_error},
+    owner::{owner_acts, run_owner, waits_for_owner},
     pipelines::Pipelines,
     plan::Planned,
     run_state::RunEnd,
@@ -38,8 +39,8 @@ pub(crate) struct Limits {
 impl Limits {
     /// Nothing waits for the counts.
     pub(crate) const PATIENT: Self = Self {
-        deadline: Duration::from_mins(10),
-        step: Duration::from_mins(10),
+        deadline: MEASURED_WITHIN,
+        step: MEASURED_WITHIN,
     };
     /// The supervisor's step has an end of its own, and must store what it has before that.
     pub(crate) const SUPERVISED: Self = Self {
@@ -53,10 +54,15 @@ impl Limits {
     };
 }
 
+/// How long after the end of a run its checks can be read at all. Every [`Limits`] ends by then.
+pub(crate) const MEASURED_WITHIN: Duration = Duration::from_mins(10);
+
 /// The longest one query may take.
 const QUERY: Duration = Duration::from_secs(90);
 /// What the counts are over: every row of the table, not the rows of one run.
 const TABLE: &str = "table";
+/// Why nothing was counted when the pipeline got another owner after the run was asked for.
+const OWNER_CHANGED: &str = "owner_changed";
 
 /// The checks of each dataset, in the version that the run `update` ran.
 async fn of_run(tx: &mut TenantTx, update: Uuid) -> Result<BTreeMap<String, Vec<Check>>, ApiError> {
@@ -314,6 +320,7 @@ impl Pipelines {
     async fn check_results_of(
         &self,
         subject: &Subject,
+        update: Uuid,
         compute: Option<Uuid>,
         target: &Target,
         started: Instant,
@@ -334,6 +341,11 @@ impl Pipelines {
             Err(Unmeasured::Error) if target.checks.len() > 1 => {
                 let mut each = Vec::with_capacity(target.checks.len());
                 for check in &target.checks {
+                    // The owner may have changed while the query before this one ran.
+                    if !self.is_the_owners(subject, update).await? {
+                        each.push(Err(OWNER_CHANGED));
+                        continue;
+                    }
                     let one = std::slice::from_ref(check);
                     match self
                         .read_counts(subject, compute, table, one, started, left)
@@ -401,13 +413,45 @@ impl Pipelines {
         }
         let mut results = Vec::with_capacity(targets.len());
         for target in targets {
-            let found = self
-                .check_results_of(subject, compute, &target, started, left)
-                .await?;
+            // Asked before each: a deactivation waits for no checks.
+            let found = if self.is_the_owners(subject, update).await? {
+                self.check_results_of(subject, update, compute, &target, started, left)
+                    .await?
+            } else {
+                vec![Err(OWNER_CHANGED); target.checks.len()]
+            };
             results.push((target, found));
         }
         self.keep(subject, update, results).await?;
         Ok(over)
+    }
+
+    /// Whether `subject` has the owner that the run `update` was asked for by, who owns the pipeline still,
+    /// may act, and agreed. The checks are that owner's code, so they never read with the rights of another one.
+    async fn is_the_owners(&self, subject: &Subject, update: Uuid) -> Result<bool, ApiError> {
+        let mut tx = self
+            .store
+            .workspace(subject.org_id, subject.workspace_id)
+            .await
+            .map_err(store_error)?;
+        let same = sqlx::query_scalar(concat!(
+            "SELECT EXISTS (SELECT 1 FROM updates u JOIN pipelines p ON p.org_id = u.org_id \
+             AND p.workspace_id = u.workspace_id AND p.id = u.pipeline_id \
+             WHERE u.id = $1 AND ",
+            run_owner!("u"),
+            " = $2 AND p.owner_principal = $2 AND NOT ",
+            waits_for_owner!("p"),
+            " AND ",
+            owner_acts!("p"),
+            ")"
+        ))
+        .bind(update)
+        .bind(subject.owner)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(sql_error)?;
+        tx.rollback().await.map_err(store_error)?;
+        Ok(same)
     }
 
     /// Writes `results` once: whoever finds the run no longer pending writes nothing.

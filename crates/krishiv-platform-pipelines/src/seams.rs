@@ -263,6 +263,13 @@ pub trait Engine: Send + Sync + 'static {
         files: &'a Files,
     ) -> SeamFuture<'a, DryRun>;
 
+    /// Refuses a graph that holds what this installation does not run, such as user code. [`Self::dry_run`] refuses it
+    /// too; this asks about a plan that was stored before.
+    ///
+    /// # Errors
+    /// The refusal.
+    fn may_run(&self, run: &DryRun) -> Result<(), ApiError>;
+
     /// Deploys a registered graph. It starts no run.
     fn deploy<'a>(&'a self, subject: &'a Subject, ask: &'a DeployAsk) -> SeamFuture<'a, Deployed>;
 }
@@ -417,7 +424,7 @@ pub struct RunAsk {
 }
 
 /// One start of a compute. A later start of the same compute has a higher generation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Generation {
     /// The compute.
     pub compute_id: Uuid,
@@ -426,7 +433,7 @@ pub struct Generation {
 }
 
 /// One dataset in a run of the engine.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DatasetRun {
     /// Its name.
     pub name: String,
@@ -491,7 +498,7 @@ pub enum Found {
 }
 
 /// A run as the engine has it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EngineRun {
     /// The engine's id of it.
     pub run_id: String,
@@ -515,6 +522,9 @@ pub struct EngineRun {
 pub trait Runs: Send + Sync + 'static {
     /// Where the run `update` of `subject` goes.
     fn place<'a>(&'a self, subject: &'a Subject, update: Uuid) -> SeamFuture<'a, Place>;
+
+    /// Whether the owner of `subject` may use `compute` now: a refusal says that they may not.
+    fn may_use<'a>(&'a self, subject: &'a Subject, compute: Uuid) -> SeamFuture<'a, ()>;
 
     /// Starts a run, on the generation that `ask` names and no other. An error is no answer: the run may have begun, or
     /// may still begin.

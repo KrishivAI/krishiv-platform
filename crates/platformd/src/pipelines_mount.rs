@@ -91,6 +91,14 @@ pub(crate) async fn sweep_deploys(pipelines: Pipelines, stop: impl Future<Output
                 }
                 Err(e) => log_error("pipeline_run_sweep_failed", None, &e),
             }
+            match pipelines.tell_left_lineage().await {
+                Ok(told) => {
+                    for (run, why) in &told.skipped {
+                        log("pipeline_lineage_not_told", &format!("{run}: {why}"));
+                    }
+                }
+                Err(e) => log_error("pipeline_lineage_pass_failed", None, &e),
+            }
             if look.is_multiple_of(COUNT_EVERY) {
                 count_use(&pipelines).await;
             }
@@ -170,6 +178,7 @@ pub(crate) fn pipelines(
     store: &Store,
     root: Option<&StorageRoot>,
     members: Option<&Arc<dyn MemberAdmin>>,
+    clock: &Arc<dyn Clock>,
 ) -> Pipelines {
     let pipelines = Pipelines::new(
         store.clone(),
@@ -182,7 +191,11 @@ pub(crate) fn pipelines(
     );
     match members {
         Some(members) => pipelines.with_runs(
-            Arc::new(EngineRuns::new(store.clone(), Arc::clone(members))),
+            Arc::new(EngineRuns::new(
+                store.clone(),
+                Arc::clone(members),
+                Arc::clone(clock),
+            )),
             Arc::new(JobQueue),
             // No pipeline is a copy of another yet.
             Arc::new(Lineage::new(Arc::new(NoCopies))),

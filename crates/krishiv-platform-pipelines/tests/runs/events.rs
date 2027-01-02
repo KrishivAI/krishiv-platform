@@ -3,8 +3,8 @@
 //! Triggers that hear the outbox: a job that ended, a table that was updated and a file that arrived, with events
 //! as their writers put them there.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::http::StatusCode;
 use krishiv_platform_api::Caller;
@@ -18,8 +18,9 @@ use krishiv_platform_types::{PlatformId as _, VolumeId};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{Running, committed, setup};
-use crate::common::{Fallible, app, pipelines};
+use super::transfer::{as_owner, moved, reassigned, resumed_by, someone};
+use super::{Held, Running, committed, setup};
+use crate::common::{Fallible, app, pipelines, send};
 
 const JOB: Uuid = Uuid::from_u128(0x0001);
 const ORDERS: Uuid = Uuid::from_u128(0x000a);
@@ -30,9 +31,25 @@ const VOLUME: Uuid = Uuid::from_u128(0x0100);
 #[derive(Clone, Default)]
 struct World {
     hidden: Arc<AtomicBool>,
+    /// The next answer to whether somebody may read is kept back until it is let go.
+    held: Arc<Mutex<Option<Arc<Held>>>>,
 }
 
 impl World {
+    async fn waited(&self) -> bool {
+        let seen = self.seen();
+        let held = self
+            .held
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(held) = held {
+            held.asked.notify_one();
+            held.let_go.notified().await;
+        }
+        seen
+    }
+
     fn seen(&self) -> bool {
         !self.hidden.load(Ordering::SeqCst)
     }
@@ -75,7 +92,7 @@ impl VolumeReader for World {
     }
 
     fn may_read<'a>(&'a self, _: &'a Caller, _: Uuid, _: Uuid) -> VolumeFuture<'a, bool> {
-        Box::pin(async move { Ok(self.seen()) })
+        Box::pin(async move { Ok(self.waited().await) })
     }
 }
 
@@ -316,6 +333,134 @@ async fn an_owner_who_no_longer_reads_the_source_starts_nothing() -> Fallible {
     world.hidden.store(true, Ordering::SeqCst);
     assert_eq!(it.refused().await?.len(), 1);
     assert_eq!(it.refused().await?, Vec::<String>::new(), "said once");
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_event_starts_nothing_before_the_owner_agreed() -> Fallible {
+    let trigger = json!({ "kind": "file_arrived", "path": "/Volumes/main/raw/landing/in" });
+    let (it, _world) = heard(json!([trigger])).await?;
+    it.sql("UPDATE pipelines SET owner_unasked = true").await?;
+    it.file("in/a.csv").await?;
+    assert_eq!(it.fire().await?, 0);
+    assert!(it.work.shop().queued.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_new_owner_is_asked_about_before_an_event_starts_their_run() -> Fallible {
+    let trigger = json!({ "kind": "file_arrived", "path": "/Volumes/main/raw/landing/in" });
+    let (it, world) = heard(json!([trigger])).await?;
+    let ana = someone(&it, "person", "active", true).await?;
+    it.file("in/a.csv").await?;
+    let held = Arc::new(Held::default());
+    *world.held.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&held));
+    let (fired, given) = tokio::join!(it.fire(), async {
+        // The owner before may read it. Before that is used, the pipeline is the new owner's, who started it.
+        held.asked.notified().await;
+        let done = async {
+            moved(&it, ana).await?;
+            let own = as_owner(&it, ana)?;
+            let resumed = send(&own, "POST", &it.case.at(":resume"), None).await?;
+            assert_eq!(resumed.body["state"], "active", "{}", resumed.body);
+            Fallible::Ok(())
+        }
+        .await;
+        held.let_go.notify_one();
+        done
+    });
+    given?;
+    assert_eq!(fired?, 0);
+    world.hidden.store(true, Ordering::SeqCst);
+    assert_eq!(
+        it.refused().await?.len(),
+        1,
+        "the new owner was asked about"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn what_the_owner_before_was_refused_takes_no_event_from_the_new_one() -> Fallible {
+    for resumes_at_once in [true, false] {
+        let trigger = json!({ "kind": "file_arrived", "path": "/Volumes/main/raw/landing/in" });
+        let (it, world) = heard(json!([trigger])).await?;
+        let ana = someone(&it, "person", "active", true).await?;
+        it.file("in/a.csv").await?;
+        world.hidden.store(true, Ordering::SeqCst);
+        let held = Arc::new(Held::default());
+        *world.held.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&held));
+        let (told, given) = tokio::join!(it.refused(), async {
+            // The owner before may not read it. Before that is noted, the pipeline is the new owner's, who may.
+            held.asked.notified().await;
+            let done = async {
+                moved(&it, ana).await?;
+                world.hidden.store(false, Ordering::SeqCst);
+                if resumes_at_once {
+                    resumed_by(&it, ana).await?;
+                }
+                Fallible::Ok(())
+            }
+            .await;
+            held.let_go.notify_one();
+            done
+        });
+        given?;
+        assert_eq!(told?, Vec::<String>::new(), "{resumes_at_once}");
+        if !resumes_at_once {
+            resumed_by(&it, ana).await?;
+        }
+        assert_eq!(it.fire().await?, 1, "{resumes_at_once}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refusal_of_an_owner_in_between_takes_no_event_from_the_one_who_has_it_again() -> Fallible
+{
+    let trigger = |seconds: i64| {
+        json!({ "kind": "file_arrived", "path": "/Volumes/main/raw/landing/in",
+                "min_interval_seconds": seconds })
+    };
+    let (it, world) = heard(json!([trigger(60), trigger(120)])).await?;
+    it.owned().await?;
+    let maker = it.case.maker.principal_id;
+    let ana = someone(&it, "person", "active", true).await?;
+    it.file("in/a.csv").await?;
+    let hold = || {
+        let held = Arc::new(Held::default());
+        *world.held.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&held));
+        held
+    };
+    let first = hold();
+    let (told, given) = tokio::join!(it.refused(), async {
+        // The pass found both triggers while the pipeline was the maker's. Ana has it when the second is asked about,
+        // and may not read it; before that is noted, the maker has it again.
+        first.asked.notified().await;
+        let second = hold();
+        let done = async {
+            moved(&it, ana).await?;
+            resumed_by(&it, ana).await?;
+            world.hidden.store(true, Ordering::SeqCst);
+            first.let_go.notify_one();
+            second.asked.notified().await;
+            world.hidden.store(false, Ordering::SeqCst);
+            reassigned(&it, ana, maker).await?;
+            resumed_by(&it, maker).await
+        }
+        .await;
+        first.let_go.notify_one();
+        second.let_go.notify_one();
+        done
+    });
+    given?;
+    assert_eq!(told?, Vec::<String>::new());
+    assert_eq!(
+        it.texts("SELECT coalesce(last_error, '-') FROM pipeline_triggers")
+            .await?,
+        ["-", "-"]
+    );
+    assert_eq!(it.fire().await?, 1);
     Ok(())
 }
 

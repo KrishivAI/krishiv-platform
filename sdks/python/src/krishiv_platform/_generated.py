@@ -4884,6 +4884,15 @@ class TransferAgent(TypedDict):
     owner: Required["AgentOwner"]
 
 
+class TransferPipeline(TypedDict):
+    """Gives a pipeline to another owner.
+
+    The platform cannot change the owner in the engine yet: an engine that has the pipeline under its former owner
+    refuses its runs with `KRISHIV_PIPELINE_OWNER_DIFFERS`."""
+
+    owner: Required[str]
+
+
 class TriggerRef(TypedDict):
     """What an event trigger's run was started for: the ended runs, or the files. What came while the run had not
     started joined it."""
@@ -6196,6 +6205,7 @@ __all__ = [
     "TotpConfirm",
     "TotpEnrolment",
     "TransferAgent",
+    "TransferPipeline",
     "TriggerRef",
     "TrustProvider",
     "TrustRule",
@@ -6685,6 +6695,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "test_oidc_provider": ("POST", "/api/v1/org/oidc-providers/{provider}:test"),
     "test_org_mail": ("POST", "/api/v1/org/mail:test"),
     "transfer_agent": ("POST", "/api/v1/org/agents/{agent}:transfer"),
+    "transfer_pipeline": ("POST", "/api/v1/w/{ws}/pipelines/{pipeline}:transfer"),
     "unassign_tag": ("DELETE", "/api/v1/w/{ws}/objects/{type}/{id}/tags/{tag}"),
     "undelete_pipeline": ("POST", "/api/v1/w/{ws}/pipelines/{pipeline}:undelete"),
     "undrop_catalog": ("POST", "/api/v1/w/{ws}/catalogs/{cat}:undrop"),

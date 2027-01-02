@@ -11,7 +11,8 @@ use krishiv_platform_types::{ApiError, PipelineId, PlatformId as _};
 use uuid::Uuid;
 
 use crate::checks::sql_error;
-use crate::deploy::{Deploys, Details, go_live, subject_of};
+use crate::deploy::{Deploys, Details, go_live, refused, subject_of};
+use crate::owner::deploys_for;
 use crate::pipelines::{Pipelines, Which, find};
 use crate::settle::Standing;
 
@@ -108,6 +109,11 @@ impl Pipelines {
         let Some(row) = row else {
             return Ok(Outcome::Settled);
         };
+        // Nothing is read or made in the name of an owner who has not agreed or may not act here. Only an owner who may
+        // goes on with its deploy.
+        if row.waits_for_owner() || !row.owner_acts {
+            return Ok(Outcome::Settled);
+        }
         let subject = subject_of(org, ws, &row);
         let version = match self.settle(deploys, &subject).await?.0 {
             Standing::Clear => return Ok(Outcome::Settled),
@@ -115,12 +121,24 @@ impl Pipelines {
             Standing::Open(version) if version.step_error.is_some() => {
                 return Ok(Outcome::Settled);
             }
+            // Its plan used the rights of whoever owned the pipeline then. Another owner finishes it, or deploys anew.
+            Standing::Open(version) if version.owner != Some(subject.owner) => {
+                return Ok(Outcome::Settled);
+            }
             Standing::Open(version) => version,
         };
-        self.bind(deploys, lock, &subject, &version).await?;
+        // Asked again: a deactivation does not wait for the lock.
+        let mut tx = self.store.workspace(org, ws).await.map_err(store_error)?;
+        match deploys_for(&mut tx, &subject, None).await {
+            Err(e) if refused(&e) => return Ok(Outcome::Settled),
+            asked => asked?,
+        }
+        tx.rollback().await.map_err(store_error)?;
+        self.bind(deploys, lock, &subject, &version, None).await?;
         lock.check().await.map_err(store_error)?;
         let mut tx = self.store.workspace(org, ws).await.map_err(store_error)?;
-        go_live(&mut tx, &subject, &version).await?;
+        // Nobody asks for it now, so it is refused when the owner changed since.
+        go_live(&mut tx, &subject, &version, None).await?;
         // The person who deployed it is the one who made it live.
         let by = version.deployed_by.unwrap_or(subject.owner);
         let details = Details::of(&subject, &version, None)?;

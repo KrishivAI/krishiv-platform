@@ -18,6 +18,8 @@ mod common;
 mod deployed;
 #[path = "runs/supervisor.rs"]
 mod supervisor;
+#[path = "runs/transfer.rs"]
+mod transfer;
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -25,7 +27,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use axum::Router;
 use axum::http::StatusCode;
 use common::{ALL, Answer, Fallible, Setup, Workspace, app, pipelines, send, send_with};
-use deployed::{Case, FILTERED, member};
+use deployed::{Case, FILTERED, join_as_owner, member};
 use krishiv_platform_api::Caller;
 use krishiv_platform_api::lineage::{
     LineageObject, LineageRecord, LineageRecorded, LineageRun, LineageSink, RecordedFuture,
@@ -39,8 +41,8 @@ use krishiv_platform_pipelines::seams::{
     SentAsk, Subject, Unmeasured, UsedName,
 };
 use krishiv_platform_pipelines::{
-    AWAITING_OWNER, COMPUTE_LOST, Left, MAY_LOSE_DATA, NOT_DEPLOYED, PAUSED, Pipelines, Progress,
-    RUN_FAILED, RUN_LOST, RUN_STALE,
+    AWAITING_OWNER, COMPUTE_LOST, Left, MAY_LOSE_DATA, NOT_DEPLOYED, OWNER_MAY_NOT_USE_COMPUTE,
+    PAUSED, Pipelines, Progress, RUN_FAILED, RUN_LOST, RUN_STALE,
 };
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_store::restore::pipelines::{marked, start};
@@ -63,22 +65,41 @@ struct Shop {
     late: bool,
     /// The answer to the next start is kept back until it is let go.
     held: Option<Arc<Held>>,
+    /// The same for the next question where a run is to go.
+    held_place: Option<Arc<Held>>,
     refuses: Option<&'static str>,
     /// The engine takes no run yet, and says so before it wrote anything down.
     not_yet: bool,
+    /// What the question whether the owner may use the compute gets instead of a yes.
+    no_right: Option<ErrorCode>,
     /// The compute has no started generation.
     no_place: bool,
     /// How often the compute was started again.
     started_again: i64,
     /// The epoch of the attempt that holds the job's task.
     epoch: i64,
+    /// Whom the engine runs a start as: the owner it was last asked by. `silent`: it does not say.
+    runs_as: Option<Uuid>,
+    silent: bool,
+    /// The next read of a run gets no answer.
+    misses: bool,
     /// Another attempt takes the task over while the engine starts the run.
     taken_over: bool,
     unreachable: bool,
+    /// The engine takes this call, and never answers it.
+    hangs: Option<&'static str>,
+    /// Holds the next answer to this call.
+    held_call: Option<(&'static str, Arc<Held>)>,
+    /// How long the question whether the owner may use the compute takes.
+    thinks: std::time::Duration,
+    /// The engine is done with a run before it answers the start, with this status.
+    quick: Option<&'static str>,
     /// The class the engine refuses to read a run with.
     unread: Option<&'static str>,
     /// The compute of every run is confirmed as stopped.
     stopped: bool,
+    /// Holds the next question whether it is. The answer says what is so when it is let go.
+    held_stopped: Option<Arc<Held>>,
     stops: Vec<String>,
     queued: Vec<Uuid>,
     cancelled: Vec<Uuid>,
@@ -103,11 +124,11 @@ fn no_answer() -> ApiError {
 }
 
 /// The run the engine makes of an ask.
-fn made_of(ask: &RunAsk, number: usize) -> EngineRun {
+fn made_of(ask: &RunAsk, number: usize, runs_as: Option<Uuid>) -> EngineRun {
     EngineRun {
         run_id: format!("run-{number}"),
         status: "QUEUED".to_owned(),
-        run_as: Some("owner".to_owned()),
+        run_as: runs_as.map(|id| id.to_string()),
         generation: Some(ask.generation),
         error_class: None,
         error_message: None,
@@ -134,12 +155,19 @@ impl Work {
         if shop.late {
             return Err(no_answer());
         }
-        let number = shop.runs.len() + 1;
-        let run = shop
+        let (number, runs_as) = (shop.runs.len() + 1, shop.runs_as);
+        let mut run = shop
             .runs
             .entry(ask.request_id)
-            .or_insert_with(|| made_of(ask, number))
+            .or_insert_with(|| made_of(ask, number, runs_as))
             .clone();
+        if shop.silent {
+            run.run_as = None;
+        }
+        if let Some(status) = shop.quick {
+            run.status = status.to_owned();
+            run.datasets = vec![committed()];
+        }
         if shop.lost {
             return Err(no_answer());
         }
@@ -151,8 +179,26 @@ impl Work {
         let mut shop = self.shop();
         let ask = shop.asks.get(nth).ok_or("no such request")?.clone();
         let number = shop.runs.len() + 1;
-        shop.runs.insert(ask.request_id, made_of(&ask, number));
+        let run = made_of(&ask, number, shop.runs_as);
+        shop.runs.insert(ask.request_id, run);
         Ok(())
+    }
+
+    /// Never ends when the engine does not answer `call`.
+    async fn answers(&self, call: &str) {
+        let hangs = self.shop().hangs == Some(call);
+        if hangs {
+            std::future::pending::<()>().await;
+        }
+    }
+
+    /// Keeps an answer to `call` back while the test holds it.
+    async fn on_its_way(&self, call: &str) {
+        let held = self.shop().held_call.take_if(|(held, _)| *held == call);
+        if let Some((_, held)) = held {
+            held.asked.notify_one();
+            held.let_go.notified().await;
+        }
     }
 
     fn shop(&self) -> MutexGuard<'_, Shop> {
@@ -173,6 +219,11 @@ impl Work {
 impl Runs for Work {
     fn place<'a>(&'a self, _subject: &'a Subject, _update: Uuid) -> SeamFuture<'a, Place> {
         Box::pin(async move {
+            let held = self.shop().held_place.take();
+            if let Some(held) = held {
+                held.asked.notify_one();
+                held.let_go.notified().await;
+            }
             let shop = self.shop();
             Ok(Place {
                 compute_id: Uuid::from_u128(7),
@@ -181,9 +232,23 @@ impl Runs for Work {
         })
     }
 
-    fn start<'a>(&'a self, _subject: &'a Subject, ask: &'a RunAsk) -> SeamFuture<'a, EngineAnswer> {
+    fn may_use<'a>(&'a self, _subject: &'a Subject, _compute: Uuid) -> SeamFuture<'a, ()> {
+        Box::pin(async {
+            let thinks = self.shop().thinks;
+            tokio::time::sleep(thinks).await;
+            self.shop().no_right.map_or(Ok(()), |code| {
+                Err(ApiError::new(code, "May the owner use it?")
+                    .with_class(OWNER_MAY_NOT_USE_COMPUTE, None))
+            })
+        })
+    }
+
+    fn start<'a>(&'a self, subject: &'a Subject, ask: &'a RunAsk) -> SeamFuture<'a, EngineAnswer> {
         Box::pin(async move {
+            self.shop().runs_as = Some(subject.owner);
             let answer = self.answer(ask);
+            self.answers("start").await;
+            self.on_its_way("start").await;
             let held = self.shop().held.take();
             if let Some(held) = held {
                 held.asked.notify_one();
@@ -195,6 +260,8 @@ impl Runs for Work {
 
     fn find<'a>(&'a self, _subject: &'a Subject, ask: &'a SentAsk) -> SeamFuture<'a, Found> {
         Box::pin(async move {
+            self.answers("find").await;
+            self.on_its_way("find").await;
             let shop = self.shop();
             assert!(ask.asked_us > 0 && ask.token > 0);
             let run = shop.runs.get(&ask.request_id);
@@ -217,8 +284,10 @@ impl Runs for Work {
         run_id: &'a str,
     ) -> SeamFuture<'a, Option<EngineRun>> {
         Box::pin(async move {
-            let shop = self.shop();
-            if shop.unreachable {
+            self.answers("read").await;
+            self.on_its_way("read").await;
+            let mut shop = self.shop();
+            if shop.unreachable || std::mem::take(&mut shop.misses) {
                 return Err(no_answer());
             }
             if let Some(class) = shop.unread {
@@ -232,6 +301,7 @@ impl Runs for Work {
     fn stop<'a>(&'a self, _subject: &'a Subject, run_id: &'a str) -> SeamFuture<'a, ()> {
         Box::pin(async move {
             self.shop().stops.push(run_id.to_owned());
+            self.answers("stop").await;
             Ok(())
         })
     }
@@ -241,7 +311,14 @@ impl Runs for Work {
         _subject: &'a Subject,
         _generation: Generation,
     ) -> SeamFuture<'a, bool> {
-        Box::pin(async move { Ok(self.shop().stopped) })
+        Box::pin(async move {
+            let held = self.shop().held_stopped.take();
+            if let Some(held) = held {
+                held.asked.notify_one();
+                held.let_go.notified().await;
+            }
+            Ok(self.shop().stopped)
+        })
     }
 }
 
@@ -415,6 +492,13 @@ impl Running {
             .await
     }
 
+    /// How many runs a pass told lineage of, and how many it could not.
+    async fn tell_left(&self) -> Fallible<(u32, usize)> {
+        let pass = self.pipelines.tell_left_lineage().await;
+        let told = pass.map_err(|e| e.message().to_owned())?;
+        Ok((told.told, told.skipped.len()))
+    }
+
     /// Every ask in order: its token and its outcome.
     async fn asked(&self) -> Fallible<Vec<String>> {
         self.texts("SELECT concat_ws(' ', token, outcome) FROM update_asks ORDER BY token")
@@ -439,7 +523,8 @@ impl Running {
             .texts(
                 "SELECT json_build_object('state', state, 'wait', wait_reason, 'class', error_class, \
                  'engine', engine_run_id, 'request', request_id, 'settled', settled_at IS NOT NULL, \
-                 'cancel', cancel_requested_at IS NOT NULL)::text FROM updates ORDER BY queued_at",
+                 'cancel', cancel_requested_at IS NOT NULL, 'lost', rights_lost_at IS NOT NULL)::text \
+                 FROM updates ORDER BY queued_at",
             )
             .await?;
         let row: Value = serde_json::from_str(rows.last().ok_or("no run")?)?;
@@ -534,8 +619,12 @@ const CANCELLED: Progress = Progress::Over {
     class: None,
 };
 
+#[path = "runs/agreement.rs"]
+mod agreement;
 #[path = "runs/events.rs"]
 mod events;
+#[path = "runs/left.rs"]
+mod left;
 
 #[tokio::test]
 async fn a_run_goes_to_its_end_and_its_commit_is_in_the_lineage_once() -> Fallible {
@@ -1317,21 +1406,23 @@ async fn a_run_that_was_joined_keeps_its_first_reason_except_for_a_full_refresh(
 
 #[tokio::test]
 async fn a_pipeline_that_reads_a_connection_shows_no_error_text() -> Fallible {
+    // Two words with a space and capitals: no time and no id in the answer can hold them by chance.
+    const SECRET: &str = "Jane Doe";
     let it = Running::new().await?;
     let job_run = it.started().await?;
     it.work.says(0, "FAILED", vec![dataset("FAILED")])?;
     for run in it.work.shop().runs.values_mut() {
-        run.error_message = Some("the row 4711 is wrong".to_owned());
+        run.error_message = Some(format!("the row of {SECRET} is wrong"));
     }
     it.step(job_run).await?;
     let path = it.case.at("/updates");
     let seen = send(&it.owner, "GET", &path, None).await?;
     assert_eq!(seen.status, StatusCode::OK, "{}", seen.body);
-    assert!(seen.body.to_string().contains("4711"), "{}", seen.body);
+    assert!(seen.body.to_string().contains(SECRET), "{}", seen.body);
     it.case.fake.world().connection = Some(Uuid::from_u128(9));
     let seen = send(&it.owner, "GET", &path, None).await?;
     assert_eq!(seen.status, StatusCode::OK, "{}", seen.body);
-    assert!(!seen.body.to_string().contains("4711"), "{}", seen.body);
+    assert!(!seen.body.to_string().contains(SECRET), "{}", seen.body);
     Ok(())
 }
 
@@ -1377,19 +1468,7 @@ impl Running {
 
     /// Makes the pipeline's owner a member of the workspace, whom its triggers can run as.
     async fn owned(&self) -> Fallible {
-        let place = self.case.place;
-        let mut tx = self.case.db.store.workspace(place.org, place.ws).await?;
-        for statement in [
-            "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
-             SELECT org_id, owner_principal, 'person', 'Olga', 'olga', 'olga@example.com', 'olga@example.com' \
-             FROM pipelines ON CONFLICT DO NOTHING",
-            "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) \
-             SELECT org_id, workspace_id, owner_principal, owner_principal FROM pipelines ON CONFLICT DO NOTHING",
-        ] {
-            sqlx::query(statement).execute(&mut *tx).await?;
-        }
-        tx.commit().await?;
-        Ok(())
+        join_as_owner(&self.case.db, self.case.place).await
     }
 
     /// Why a pass over the triggers could not start a run, for each that it speaks of. It starts none.
@@ -2039,6 +2118,8 @@ struct Reader(Arc<Mutex<Script>>);
 struct Script {
     answers: Vec<Result<Vec<i64>, Unmeasured>>,
     asked: Vec<String>,
+    /// The next answer is kept back until it is let go.
+    held: Option<Arc<Held>>,
 }
 
 impl Reader {
@@ -2061,6 +2142,11 @@ impl Checker for Reader {
         _within: std::time::Duration,
     ) -> SeamFuture<'a, Result<Vec<i64>, Unmeasured>> {
         Box::pin(async move {
+            let held = self.script().held.take();
+            if let Some(held) = held {
+                held.asked.notify_one();
+                held.let_go.notified().await;
+            }
             let mut script = self.script();
             script.asked.push(query.select.clone());
             if script.answers.is_empty() {
@@ -2083,8 +2169,12 @@ checks:
 
 /// A deployed pipeline whose `orders` has two checks, with `reader` to count.
 async fn checked(reader: &Reader) -> Fallible<Running> {
-    let case = Case::new().await?;
-    let files = json!([
+    checked_in(Case::new().await?, reader, json!([])).await
+}
+
+/// The same with `more` files, in `case`.
+async fn checked_in(case: Case, reader: &Reader, more: Value) -> Fallible<Running> {
+    let mut files = json!([
         {
             "path": PROJECT_FILE,
             "content": "name: Orders\nlibraries:\n  - glob:\n      include: transformations/**\n",
@@ -2092,6 +2182,9 @@ async fn checked(reader: &Reader) -> Fallible<Running> {
         { "path": "transformations/orders.sql", "content": "SELECT 1" },
         { "path": "checks/orders.yml", "content": CHECKS },
     ]);
+    if let (Some(files), Value::Array(more)) = (files.as_array_mut(), more) {
+        files.extend(more);
+    }
     let changed = send_with(
         &case.owner,
         "PATCH",

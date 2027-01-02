@@ -6,7 +6,7 @@
 //! A run is a job run (see [`crate::seams::Queue`]): this module writes down what is asked, and `advance` carries it
 //! out. A pipeline has at most one run under way and one that waits; asking again adds to the one that waits.
 
-use std::{collections::BTreeSet, sync::Arc};
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
 use axum::{
     http::StatusCode,
@@ -33,7 +33,9 @@ use crate::{
     api::{DatasetRefresh, PipelineRun, RunPipeline, StoppedRuns},
     checks::{after_of, bad_field, internal, object_body, principal, sql_error},
     deploy::{MAX_REASON, refused, subject_of},
+    engine_calls::Calls,
     measure,
+    owner::{owner_inactive, run_owner},
     pause::may_start,
     pipelines::{PageQuery, Pipelines, Row, Target, Which, denied},
     plan::Planned,
@@ -69,7 +71,7 @@ pub const NOT_DEPLOYED: &str = "KRISHIV_PIPELINE_NOT_DEPLOYED";
 /// What runs need besides what a deploy needs.
 #[derive(Clone)]
 pub(crate) struct Working {
-    pub(crate) runs: Arc<dyn Runs>,
+    pub(crate) runs: Calls,
     pub(crate) queue: Arc<dyn Queue>,
     pub(crate) lineage: Arc<dyn LineageSink>,
 }
@@ -143,9 +145,20 @@ impl Pipelines {
         lineage: Arc<dyn LineageSink>,
     ) -> Self {
         self.runs = Some(Working {
-            runs,
+            runs: Calls::new(runs),
             queue,
             lineage,
+        });
+        self
+    }
+
+    /// The same, where no call to an engine about a run is waited for longer than `most`. Without this each has the
+    /// limit that suits it.
+    #[must_use]
+    pub fn with_engine_answers_within(mut self, most: Duration) -> Self {
+        self.runs = self.runs.map(|working| Working {
+            runs: working.runs.at_most(most),
+            ..working
         });
         self
     }
@@ -300,6 +313,10 @@ impl Pipelines {
         let working = self.working()?;
         let (version, plan) = live_plan(tx, row.id).await?;
         may_start(row)?;
+        // A request is let in by its session, but the run has the owner's rights, and nobody has looked at the owner.
+        if !row.owner_acts {
+            return Err(owner_inactive());
+        }
         if is_continuous(tx, row.id).await? {
             return Err(
                 ApiError::new(ErrorCode::Conflict, "This pipeline runs continuously.")
@@ -324,7 +341,10 @@ impl Pipelines {
             concat!(
                 "SELECT u.id, u.job_run_id, u.requested_datasets, u.include_downstream, u.full_refresh, ",
                 asked_whole!("u"),
-                " AS whole FROM updates u WHERE u.pipeline_id = $1 AND u.state IN ('queued', 'waiting') FOR UPDATE"
+                " AS whole, ",
+                run_owner!("u"),
+                " AS owner_principal \
+                 FROM updates u WHERE u.pipeline_id = $1 AND u.state IN ('queued', 'waiting') FOR UPDATE"
             ),
         )
         .bind(row.id)
@@ -338,9 +358,17 @@ impl Pipelines {
                 Some(job_run) => working.queue.ended(tx, job_run).await?,
                 None => None,
             };
+            let id: Uuid = left.try_get("id").map_err(sql_error)?;
             if let Some(end) = end {
-                let left: Uuid = left.try_get("id").map_err(sql_error)?;
-                end_unstarted(tx, left, &Ending::of_job(&end)).await?;
+                end_unstarted(tx, id, &Ending::of_job(&end)).await?;
+                waiting = None;
+            } else if !row.works_for(left.try_get("owner_principal").map_err(sql_error)?) {
+                // Nor will one that the owner before was asked for: its next step ends it.
+                end_unstarted(tx, id, &Ending::CANCELLED).await?;
+                if let Some(job_run) = job_run {
+                    let subject = subject_of(caller.org_id, ws, row);
+                    working.queue.cancel(tx, caller, &subject, job_run).await?;
+                }
                 waiting = None;
             }
         }
@@ -379,8 +407,9 @@ impl Pipelines {
             let id = Uuid::now_v7();
             sqlx::query(
                 "INSERT INTO updates (org_id, workspace_id, id, pipeline_id, job_run_id, trigger_kind, requested_by, \
-                 requested_datasets, include_downstream, full_refresh, reason, request_id, every_dataset) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+                 requested_datasets, include_downstream, full_refresh, reason, request_id, every_dataset, \
+                 owner_principal) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
             )
             .bind(caller.org_id)
             .bind(ws)
@@ -395,6 +424,7 @@ impl Pipelines {
             .bind(reason)
             .bind(Uuid::now_v7())
             .bind(wanted.whole())
+            .bind(row.owner)
             .execute(&mut **tx)
             .await
             .map_err(sql_error)?;
@@ -713,11 +743,29 @@ pub(crate) async fn live_plan(
             .with_class(NOT_DEPLOYED, None)
             .with_hint("Deploy it, then run it.")
     })?;
-    let version = Version::of(&row)?;
+    planned(&row)
+}
+
+/// The plan of the version that the run `update` runs, which need not be the live one.
+pub(crate) async fn plan_of_run(tx: &mut TenantTx, update: Uuid) -> Result<Planned, ApiError> {
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {STANDING_COLUMNS} FROM pipeline_versions \
+         WHERE id = (SELECT pipeline_version_id FROM updates WHERE id = $1)"
+    )))
+    .bind(update)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(sql_error)?
+    .ok_or_else(|| internal("a run that starts has no version"))?;
+    Ok(planned(&row)?.1)
+}
+
+fn planned(row: &PgRow) -> Result<(Version, Planned), ApiError> {
+    let version = Version::of(row)?;
     let plan = version
         .plan
         .clone()
-        .ok_or_else(|| internal("a live pipeline version has no plan"))?;
+        .ok_or_else(|| internal("a pipeline version has no plan"))?;
     Ok((version, Planned::of(plan)?))
 }
 
