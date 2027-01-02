@@ -260,8 +260,22 @@ async fn a_hidden_name_answers_as_one_that_names_nothing() -> TestResult {
     let grants = format!("/api/v1/w/{}/grants", WorkspaceId::from_uuid(w.ws));
     let explain = format!("/api/v1/w/{}/access:explain", WorkspaceId::from_uuid(w.ws));
     let requests = format!("/api/v1/w/{}/access-requests", WorkspaceId::from_uuid(w.ws));
+    // A schema and a table of a foreign catalog have no row: their id is the catalog's with their own name.
+    let shop = w
+        .plant(
+            "SELECT id FROM catalogs WHERE org_id = $1 AND workspace_id = $2 AND name_key = 'shop' \
+             AND $3::uuid IS NOT NULL",
+        )
+        .await?;
+    let nowhere = Uuid::new_v4();
+    let [schema, no_schema] = [shop, nowhere].map(|id| format!("{id}/sales"));
+    let [table, no_table] = [shop, nowhere].map(|id| format!("{id}/sales/orders"));
+    let foreign = [
+        ("schema", schema.as_str(), no_schema.as_str(), "USE"),
+        ("table", table.as_str(), no_table.as_str(), "READ"),
+    ];
     let mut wrong = Vec::new();
-    for (kind, name, absent, verb) in NAMED {
+    for (kind, name, absent, verb) in NAMED.iter().chain(&foreign) {
         let mut answers = Vec::new();
         for name in [name, absent] {
             let object = format!("{kind}/{name}");
