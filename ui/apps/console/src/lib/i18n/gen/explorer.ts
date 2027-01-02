@@ -7,6 +7,5 @@ import { msg, plural, register } from "../runtime.svelte";
 register("explorer", { "en-XA": () => import("./explorer.en-XA.json") });
 
 export const title = (): string => msg("explorer", "title", "Catalog");
-export const browse = (): string => msg("explorer", "browse", "Browse");
 export const close = (): string => msg("explorer", "close", "Close");
 export const factCreated = (): string => msg("explorer", "factCreated", "Created");

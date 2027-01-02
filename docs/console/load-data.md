@@ -6,15 +6,14 @@ description: "Make a table from a file or add its rows to one, connect to Postgr
 
 ## Load a file into a table
 
-> **Draft.** Nothing yet lets you create a volume to hold the file, so a load needs a volume that is already there.
-
 **Load data** takes one CSV, JSON or Parquet file from a volume and makes a table of it. You choose the file, and then
 check its rows and load it on one page. To add the rows to a table that exists, see [Appends](#appends).
 
 There are two ways to start:
 
-- Choose **+ New**, then **Load data**.
-- In a volume, choose **Load into a table** next to a file. Files whose names end in `.csv`, `.tsv`, `.tab`, `.json`,
+- On **Data**, choose **Add data**. The file goes into a volume; if there is none yet, make one with **New volume** on
+  the **Files** tab.
+- In a volume, choose **Load into a table** on a file's row. Files whose names end in `.csv`, `.tsv`, `.tab`, `.json`,
   `.jsonl`, `.ndjson`, `.parquet` or `.pq` have it.
 
 ### What you need
