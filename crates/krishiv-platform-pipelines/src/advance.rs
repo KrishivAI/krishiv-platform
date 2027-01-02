@@ -706,7 +706,7 @@ impl Pipelines {
             }
             // One without asks was started by an older process, which stored none.
             let known = *asked || self.known_over(earlier, subject, marked).await;
-            let (mut tx, _, _) = self.relock(run).await?;
+            let (mut tx, pipeline, _) = self.relock(run).await?;
             for (token, became) in &found {
                 match became {
                     Became::Over(how) => {
@@ -721,7 +721,11 @@ impl Pipelines {
                     Became::Unknown => {}
                 }
             }
-            if known && asks::unclosed(&mut tx, earlier.id).await?.is_empty() {
+            // Nobody comes back to a run that is settled, so its lineage is told before that.
+            if known
+                && asks::unclosed(&mut tx, earlier.id).await?.is_empty()
+                && self.told(&mut tx, earlier, &pipeline).await?
+            {
                 sqlx::query(
                     "UPDATE updates SET settled_at = now() WHERE id = $1 AND settled_at IS NULL",
                 )
@@ -1040,7 +1044,7 @@ impl Pipelines {
             return Ok(now.progress());
         }
         match answer {
-            Ok(Answer::Run(engine)) => self.started(tx, &now, subject, token, &engine).await,
+            Ok(Answer::Run(engine)) => self.started(tx, run, subject, token, &engine).await,
             Ok(Answer::Refused(e)) => {
                 asks::close(&mut tx, now.pipeline, token, Closed::Refused).await?;
                 let ending = if ends {
@@ -1078,12 +1082,12 @@ impl Pipelines {
                 tx.commit().await.map_err(store_error)?;
                 Ok(Progress::Waiting(ENGINE_NOT_READY))
             }
-            Err(_) => waits(tx, &now, START_UNCONFIRMED).await,
+            Err(_) => open_still(tx, &now, &pipeline, subject, START_UNCONFIRMED).await,
         }
     }
 
     /// Writes down that the ask `token` of `run` started `engine`, and ends the run when that one is over already: the
-    /// next read may get no answer, or the compute is gone by then.
+    /// next read may get no answer, or the compute is gone by then. One that works for nobody who may act now is stopped.
     async fn started(
         &self,
         mut tx: TenantTx,
@@ -1095,16 +1099,25 @@ impl Pipelines {
         asks::started(&mut tx, run.pipeline, token, engine).await?;
         under_way(&mut tx, run, engine).await?;
         let is_over = RunEnd::of_engine(&engine.status).is_some();
+        // Read again, with whom the engine runs it as: that may be somebody else, and the owner may have left meanwhile.
+        let (pipeline, now) = self.locked(&mut tx, run).await?;
+        let lost = is_known_lost(&now, &pipeline, subject);
         if is_over {
             keep_end(&mut tx, run.id, engine).await?;
+        } else if lost {
+            to_stop(&mut tx, now.id, None, None).await?;
+            lose_rights(&mut tx, now.id).await?;
         }
         // Whatever fails after this, the id of the engine's run must stay: without it, the run could be started again.
         tx.commit().await.map_err(store_error)?;
         if is_over {
-            self.ended(run, subject).await
-        } else {
-            Ok(Progress::Running)
+            return self.ended(&now, subject).await;
         }
+        if lost {
+            // The next step asks again, so an error here needs no answer.
+            let _ = self.working()?.runs.stop(subject, &engine.run_id).await;
+        }
+        Ok(Progress::Running)
     }
 
     /// Stores the ask that an older process made at `last_us` without writing it down, so it is looked for like any other.
@@ -1158,15 +1171,15 @@ impl Pipelines {
             Err(e) if e.code() == ErrorCode::Internal => return Err(e),
             other => other,
         };
-        let (mut tx, _, now) = self.relock(run).await?;
+        let (mut tx, pipeline, now) = self.relock(run).await?;
         if now.state != "resolving" || now.request != run.request {
             return Ok(now.progress());
         }
         match found {
-            Ok(Found::Run(engine)) => self.started(tx, &now, subject, sent.token, &engine).await,
+            Ok(Found::Run(engine)) => self.started(tx, run, subject, sent.token, &engine).await,
             Ok(Found::Never) => {
                 if !ask.stop_counts(asks::unproven(&mut tx, now.pipeline).await?) {
-                    return waits(tx, &now, START_UNCONFIRMED).await;
+                    return open_still(tx, &now, &pipeline, subject, START_UNCONFIRMED).await;
                 }
                 asks::close(&mut tx, now.pipeline, sent.token, Closed::Stopped).await?;
                 // Nothing began, so whoever made that ask says nothing about whom the run works for any more.
@@ -1177,8 +1190,8 @@ impl Pipelines {
                 tx.commit().await.map_err(store_error)?;
                 Ok(Progress::Running)
             }
-            Ok(Found::Open) => waits(tx, &now, START_UNCONFIRMED).await,
-            Err(_) => waits(tx, &now, COMPUTE_UNREACHABLE).await,
+            Ok(Found::Open) => open_still(tx, &now, &pipeline, subject, START_UNCONFIRMED).await,
+            Err(_) => open_still(tx, &now, &pipeline, subject, COMPUTE_UNREACHABLE).await,
         }
     }
 
@@ -1260,6 +1273,11 @@ impl Pipelines {
             let _ = working.runs.stop(subject, id).await;
             asked = true;
         }
+        // Nothing below is reached without an answer, and the owner may have left while it was waited for.
+        if silent && !run.lost && self.ends(&run, subject, None).await? && !asked {
+            let _ = working.runs.stop(subject, id).await;
+            asked = true;
+        }
         let read = match read {
             Err(e) if silent && (!asked || e.code() == ErrorCode::Internal) => return Err(e),
             other => other,
@@ -1303,16 +1321,18 @@ impl Pipelines {
                 let ending = now.stopped_unsettled().unwrap_or_else(|| {
                     Ending::failed(e.class().unwrap_or(RUN_FAILED), e.message(), false)
                 });
-                self.tell_lineage(&mut tx, &now, &pipeline).await?;
+                self.told(&mut tx, &now, &pipeline).await?;
                 return over(tx, &now, &ending).await;
             }
         };
         let Some(engine) = engine else {
             if lost {
                 asks::close_run(&mut tx, now.id, id, Closed::Stopped).await?;
+                // What it committed before is known, and nobody comes back to this run to tell it.
+                self.tell_lineage(&mut tx, &now, &pipeline).await?;
+            } else {
+                self.told(&mut tx, &now, &pipeline).await?;
             }
-            // What it committed before is known, and nobody comes back to this run to tell it.
-            self.tell_lineage(&mut tx, &now, &pipeline).await?;
             let ending = if lost && stop {
                 now.stopped()
             } else if lost {
@@ -1455,6 +1475,26 @@ impl Pipelines {
         lose_rights(&mut tx, now.id).await?;
         tx.commit().await.map_err(store_error)?;
         Ok(true)
+    }
+
+    /// As [`Self::tell_lineage`], for a run that may still write or is over: a failure keeps nothing else from being
+    /// stored, and the answer says whether all of it was told. [`Self::prove_past`] asks again before it settles the run.
+    async fn told(&self, tx: &mut TenantTx, run: &Run, pipeline: &Row) -> Result<bool, ApiError> {
+        sqlx::query("SAVEPOINT told")
+            .execute(&mut **tx)
+            .await
+            .map_err(sql_error)?;
+        let told = self.tell_lineage(tx, run, pipeline).await.is_ok();
+        let end = if told {
+            "RELEASE SAVEPOINT told"
+        } else {
+            "ROLLBACK TO SAVEPOINT told"
+        };
+        sqlx::query(end)
+            .execute(&mut **tx)
+            .await
+            .map_err(sql_error)?;
+        Ok(told)
     }
 
     /// Records what each dataset that committed read, unless that is recorded already.
@@ -1684,6 +1724,22 @@ async fn waits(mut tx: TenantTx, run: &Run, reason: &'static str) -> Result<Prog
     }
     tx.commit().await.map_err(store_error)?;
     Ok(Progress::Waiting(reason))
+}
+
+/// [`waits`] for `run`, whose start may have begun something in the engine. When its pipeline does not work for its owner
+/// any more, it is to stop, whatever comes of that start.
+async fn open_still(
+    mut tx: TenantTx,
+    run: &Run,
+    pipeline: &Row,
+    subject: &Subject,
+    reason: &'static str,
+) -> Result<Progress, ApiError> {
+    if !run.lost && is_known_lost(run, pipeline, subject) {
+        to_stop(&mut tx, run.id, None, None).await?;
+        lose_rights(&mut tx, run.id).await?;
+    }
+    waits(tx, run, reason).await
 }
 
 /// Whether the run starts nothing more, commits nothing more and is stopped: it was cancelled, or its pipeline does not

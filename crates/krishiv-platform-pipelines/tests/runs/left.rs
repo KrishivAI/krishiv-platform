@@ -18,6 +18,8 @@ const DEACTIVATED: &str = "UPDATE principals SET state = 'deactivated' \
      WHERE id = (SELECT owner_principal FROM pipelines)";
 const REMOVED: &str = "DELETE FROM workspace_members \
      WHERE principal_id = (SELECT owner_principal FROM pipelines)";
+const BACK: &str = "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) \
+     SELECT org_id, workspace_id, owner_principal, owner_principal FROM pipelines";
 const ACTIVE: &str = "UPDATE principals SET state = 'active'";
 const LEFT: &str = "The owner of the pipeline is no longer active in this workspace, and its runs run as the owner.";
 
@@ -414,6 +416,35 @@ async fn a_commit_of_a_run_under_way_stays_known_when_lineage_fails_and_the_engi
 }
 
 #[tokio::test]
+async fn a_run_that_cannot_be_read_ends_without_its_lineage_which_the_next_run_tells() -> Fallible {
+    for gone in [Gone::Unknown, Gone::Refused] {
+        let it = Running::new().await?;
+        let job_run = it.started().await?;
+        it.work.says(0, "RUNNING", vec![committed()])?;
+        it.work.shop().no_lineage = Some(ErrorCode::Unavailable);
+        assert!(it.try_step(job_run).await.is_err(), "no lineage: {gone:?}");
+        gone.happens(&it);
+        it.work.shop().no_lineage = Some(ErrorCode::Unavailable);
+        let over = it.step(job_run).await?;
+        assert!(matches!(over, Progress::Over { .. }), "{gone:?}: {over:?}");
+        assert_eq!(it.last("state").await?, "failed", "{gone:?}");
+        assert_eq!(it.last("settled").await?, "false", "{gone:?}");
+
+        // Its compute is stopped. It is not settled before its lineage is told, and that is told once.
+        Gone::Stopped.happens(&it);
+        it.work.shop().no_lineage = Some(ErrorCode::Unavailable);
+        let next = it.queued().await?;
+        let waits = Progress::Waiting("compute_unreachable");
+        assert_eq!(it.step(next).await?, waits, "{gone:?}");
+        assert!(it.work.shop().recorded.is_empty(), "{gone:?}");
+        it.work.shop().no_lineage = None;
+        assert_eq!(it.step(next).await?, Progress::Running, "{gone:?}");
+        assert_eq!(it.work.shop().recorded.len(), 1, "{gone:?}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_end_that_one_worker_heard_counts_for_another_that_asked_before() -> Fallible {
     for gone in Gone::ALL {
         let it = Running::new().await?;
@@ -488,6 +519,101 @@ async fn a_loss_is_stored_while_the_engine_keeps_back_what_became_of_a_start() -
     assert_eq!(it.step(job_run).await?, waits);
     assert_eq!(it.last("lost").await?, "true");
     assert_eq!(it.work.shop().asks.len(), 1, "it is not sent again");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_whose_owner_left_during_its_start_stops_also_when_they_are_back() -> Fallible {
+    // With the answer that the run began, and with none.
+    for answered in [true, false] {
+        let it = Running::new().await?;
+        let job_run = it.queued().await?;
+        assert_eq!(it.step(job_run).await?, Progress::Running, "resolved");
+        let held = Arc::new(Held::default());
+        it.work.shop().held = Some(Arc::clone(&held));
+        it.work.shop().lost = !answered;
+        let (stepped, left) = tokio::join!(it.step(job_run), async {
+            held.asked.notified().await;
+            let done = it.sql(REMOVED).await;
+            held.let_go.notify_one();
+            done
+        });
+        left?;
+        let waits = if answered {
+            Progress::Running
+        } else {
+            UNCONFIRMED
+        };
+        assert_eq!(stepped?, waits);
+        assert_eq!(it.last("lost").await?, "true", "{answered}");
+        it.work.shop().lost = false;
+        it.sql(BACK).await?;
+        let token = it.token().await?;
+        let may_not = Err(RUN_STALE.to_owned());
+        assert_eq!(it.may_commit(token).await?, may_not, "{answered}");
+        it.step(job_run).await?;
+        it.step(job_run).await?;
+        assert!(!it.work.shop().stops.is_empty(), "{answered}");
+        it.work.says(0, "CANCELLED", vec![])?;
+        assert_eq!(it.step(job_run).await?, CANCELLED, "{answered}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_loss_is_stored_when_a_start_is_looked_for() -> Fallible {
+    // The engine may not know it yet, may not answer, or may have it.
+    for found in ["open", "silent", "run"] {
+        let it = Running::new().await?;
+        let job_run = it.queued().await?;
+        assert_eq!(it.step(job_run).await?, Progress::Running, "resolved");
+        it.work.shop().late = true;
+        assert_eq!(it.step(job_run).await?, UNCONFIRMED, "no answer");
+        match found {
+            "silent" => it.work.shop().unreachable = true,
+            "run" => it.work.lands(0)?,
+            _ => {}
+        }
+        it.sql(REMOVED).await?;
+        it.step(job_run).await?;
+        assert_eq!(it.last("lost").await?, "true", "{found}");
+        assert_eq!(it.work.shop().asks.len(), 1, "{found}: sent again");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_start_that_the_engine_runs_as_another_is_stopped_at_once() -> Fallible {
+    let it = Running::new().await?;
+    let job_run = it.queued().await?;
+    assert_eq!(it.step(job_run).await?, Progress::Running, "resolved");
+    it.work.shop().lost = true;
+    assert_eq!(it.step(job_run).await?, UNCONFIRMED, "no answer");
+    {
+        let mut shop = it.work.shop();
+        shop.lost = false;
+        for run in shop.runs.values_mut() {
+            run.run_as = Some(Uuid::new_v4().to_string());
+        }
+    }
+    assert_eq!(it.step(job_run).await?, Progress::Running);
+    assert_eq!(it.last("lost").await?, "true");
+    assert_eq!(it.work.shop().stops, ["run-1"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_loss_is_stored_when_the_engine_cannot_be_read() -> Fallible {
+    for left in [DEACTIVATED, REMOVED] {
+        let it = Running::new().await?;
+        let job_run = it.started().await?;
+        it.work.shop().unreachable = true;
+        it.sql(left).await?;
+        let waits = Progress::Waiting("compute_unreachable");
+        assert_eq!(it.step(job_run).await?, waits, "{left}");
+        assert_eq!(it.last("lost").await?, "true", "{left}");
+        assert_eq!(it.work.shop().stops, ["run-1"], "{left}");
+    }
     Ok(())
 }
 

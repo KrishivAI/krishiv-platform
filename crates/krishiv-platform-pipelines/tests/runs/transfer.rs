@@ -574,8 +574,7 @@ async fn a_run_whose_owner_left_while_the_engine_started_it_is_stopped() -> Fall
         let token = meanwhile?;
         started?;
         assert_eq!(it.may_commit(token).await?, may_not(), "{resumes}");
-        it.step(job_run).await?;
-        assert_eq!(it.work.shop().stops, ["run-1"], "{resumes}");
+        assert_eq!(it.work.shop().stops, ["run-1"], "at once: {resumes}");
         it.work.says(0, "CANCELLED", vec![])?;
         assert_eq!(it.step(job_run).await?, CANCELLED);
         assert_eq!(it.work.shop().asks.len(), 1);

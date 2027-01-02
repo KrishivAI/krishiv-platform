@@ -172,6 +172,9 @@ async fn acting(
                      WHERE m.id = $1 AND r.run_as_principal = $2 AND u.workspace_id = $3 \
                      AND p.owner_principal = $2 AND p.deleted_at IS NULL AND NOT p.owner_unasked \
                      AND p.engine_state IS DISTINCT FROM 'awaiting_owner' \
+                     AND EXISTS (SELECT 1 FROM principals a WHERE a.org_id = p.org_id AND a.id = $2 \
+                     AND a.state = 'active' AND (a.kind <> 'person' \
+                     OR EXISTS (SELECT 1 FROM workspace_memberships_of(p.workspace_id, $2)))) \
                      AND u.state IN ('resolving', 'running') AND u.rights_lost_at IS NULL \
                      AND (u.cancel_requested_at IS NULL OR u.error_class IS NULL) AND m.state IN ('running', 'draining') \
                      AND (u.compute_generation IS NULL OR u.compute_generation = ",
@@ -672,6 +675,9 @@ mod tests {
         Ok(())
     }
 
+    const MEMBER: &str = "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) \
+         SELECT org_id, workspace_id, owner_principal, owner_principal FROM pipelines WHERE $1::uuid IS NOT NULL";
+
     /// A run of a pipeline opens the catalog to the principal its job's run acts as, on its member, until it is over.
     #[tokio::test]
     async fn a_pipeline_run_acts_as_its_runs_principal_on_its_member_until_it_ends()
@@ -746,6 +752,7 @@ mod tests {
             tx.commit().await?;
             Ok(())
         };
+        set(MEMBER).await?;
         // The start has not answered: the run names no member yet.
         assert_eq!(scope(w.member, w.asha).await, Some(CapScope::Write));
         assert_eq!(scope(w.member, other).await, None, "another principal");
@@ -771,6 +778,21 @@ mod tests {
             "who has it again was not asked"
         );
         set("UPDATE pipelines SET owner_unasked = false WHERE $1::uuid IS NOT NULL").await?;
+        assert_eq!(scope(w.member, w.asha).await, Some(CapScope::Write));
+        set("DELETE FROM workspace_members WHERE $1::uuid IS NOT NULL").await?;
+        assert_eq!(
+            scope(w.member, w.asha).await,
+            None,
+            "its owner is not in the workspace any more"
+        );
+        set(MEMBER).await?;
+        set("UPDATE principals SET state = 'deactivated' WHERE $1::uuid IS NOT NULL").await?;
+        assert_eq!(
+            scope(w.member, w.asha).await,
+            None,
+            "its owner is not active"
+        );
+        set("UPDATE principals SET state = 'active' WHERE $1::uuid IS NOT NULL").await?;
         assert_eq!(scope(w.member, w.asha).await, Some(CapScope::Write));
         set("UPDATE updates SET cancel_requested_at = now() WHERE $1::uuid IS NOT NULL").await?;
         assert_eq!(

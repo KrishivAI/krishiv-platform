@@ -109,8 +109,9 @@ impl Pipelines {
         let Some(row) = row else {
             return Ok(Outcome::Settled);
         };
-        // Nothing is read or made in the name of an owner who has not agreed. Only that owner goes on with its deploy.
-        if row.waits_for_owner() {
+        // Nothing is read or made in the name of an owner who has not agreed or may not act here. Only an owner who may
+        // goes on with its deploy.
+        if row.waits_for_owner() || !row.owner_acts {
             return Ok(Outcome::Settled);
         }
         let subject = subject_of(org, ws, &row);

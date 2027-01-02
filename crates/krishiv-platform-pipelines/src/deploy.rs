@@ -28,7 +28,7 @@ use uuid::Uuid;
 use crate::api::DeployPipeline;
 use crate::checks::{bad_field, internal, not_found, sql_error};
 use crate::datasets::{bind_table, retire, write_datasets};
-use crate::owner::deploys_for;
+use crate::owner::{deploys_for, owner_inactive};
 use crate::pause::{AWAITING_OWNER, awaiting_owner};
 use crate::pipelines::{
     Pipelines, Row, Target, VERSION_SELECT, Which, denied, next_number, not_by_project, version_of,
@@ -276,6 +276,10 @@ impl Pipelines {
         let id = PipelineId::from_uuid(row.id).to_string();
         let row = &self.deployable(&mut tx, caller, ws, &id).await?;
         tx.rollback().await.map_err(store_error)?;
+        // Before the engine is asked anything in the owner's name.
+        if !row.owner_acts {
+            return Err(owner_inactive());
+        }
         let subject = subject_of(caller.org_id, ws, row);
         let (standing, live) = self.settle(deploys, &subject).await?;
         let version = match (ask, standing) {

@@ -69,7 +69,7 @@ use krishiv_platform_access::decision::{Decision, Kind, Node, Outcome, Verb};
 use krishiv_platform_access::explain::chain;
 use krishiv_platform_access::grant_read::Named;
 use krishiv_platform_access::grant_routes::principal_party;
-use krishiv_platform_access::read::decide_many_in;
+use krishiv_platform_access::read::{decide_many_in, read_in};
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::{Caller, store_cause};
 use krishiv_platform_catalog::names;
@@ -248,10 +248,25 @@ impl DecisionStatements {
         compute_id: Uuid,
     ) -> Result<RunDecision, ApiError> {
         execute(tx, "SAVEPOINT run_decision").await?;
-        let Some((decision, path)) = decide_in(tx, principal_id, workspace_id, compute_id)
+        let decided = decide_in(tx, principal_id, workspace_id, compute_id)
             .await
-            .map_err(|e| failure(&e))?
-        else {
+            .map_err(|e| failure(&e))?;
+        self.recorded(tx, decided, principal_id, recorder, asked, compute_id)
+            .await
+    }
+
+    /// The answer `decided` gives, with a denial's record written in `tx`, which has the savepoint `run_decision` from
+    /// before the decision was read.
+    async fn recorded(
+        &self,
+        tx: &mut TenantTx,
+        decided: Option<(Decision, Vec<Named>)>,
+        principal_id: Uuid,
+        recorder: &Recorder,
+        asked: Option<&SessionAsked<'_>>,
+        compute_id: Uuid,
+    ) -> Result<RunDecision, ApiError> {
+        let Some((decision, path)) = decided else {
             return Ok(RunDecision::Hidden);
         };
         let answer = run_decision(&decision, &path)?;
@@ -324,7 +339,8 @@ impl DecisionStatements {
     }
 
     /// The answer to `RUN` for the principal `principal_id` in work that no request asked for, such as a pipeline's
-    /// checks: a refusal's record is written and committed with it.
+    /// checks: a refusal's record is written and committed with it. No request checked first that the principal is in
+    /// the workspace, so this does ([`decide_background_in`]).
     pub(crate) async fn decide_background(
         &self,
         org_id: Uuid,
@@ -338,15 +354,12 @@ impl DecisionStatements {
             .await
             .map_err(|e| failure(&e))?;
         let recorder = Recorder::default();
+        execute(&mut tx, "SAVEPOINT run_decision").await?;
+        let decided = decide_background_in(&mut tx, principal_id, workspace_id, compute_id)
+            .await
+            .map_err(|e| failure(&e))?;
         let answer = self
-            .decide_and_record(
-                &mut tx,
-                principal_id,
-                &recorder,
-                None,
-                workspace_id,
-                compute_id,
-            )
+            .recorded(&mut tx, decided, principal_id, &recorder, None, compute_id)
             .await?;
         if answer == RunDecision::Hidden {
             self.record_hidden(&mut tx, principal_id, &recorder, None, compute_id)
@@ -449,6 +462,30 @@ async fn decide_in(
     )
     .await?;
     Ok(decided.pop().map(|decision| (decision, path)))
+}
+
+/// [`decide_in`] for work that no request asked for. A person must be in the workspace, by a membership of their own or
+/// a team's, and what an organization's administrator may do by that role is for managing, not for running work: it
+/// counts for nothing here. `None` also for a person who is not in the workspace. Another principal has no membership
+/// and goes by its grants.
+async fn decide_background_in(
+    tx: &mut TenantTx,
+    principal_id: Uuid,
+    workspace_id: Uuid,
+    compute_id: Uuid,
+) -> Result<Option<(Decision, Vec<Named>)>, StoreError> {
+    let Some(owner) = compute_owner(tx, compute_id).await? else {
+        return Ok(None);
+    };
+    let path = compute_path(workspace_id, compute_id, owner);
+    let nodes: Vec<Node> = path.iter().map(|named| named.node.clone()).collect();
+    let mut read = read_in(tx, workspace_id, principal_id, &[nodes.as_slice()]).await?;
+    if read.subject.person && !read.subject.member {
+        return Ok(None);
+    }
+    read.subject.org_admin = false;
+    let decision = read.decide(workspace_id, &nodes, Verb::Run);
+    Ok(Some((decision, path)))
 }
 
 /// Whether the caller's statements may write: it holds [`MAY_WRITE`] on the workspace (see the module documentation).
