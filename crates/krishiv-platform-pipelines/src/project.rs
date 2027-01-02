@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use krishiv_platform_types::{ApiError, ErrorCode, FieldProblem};
 use serde_json::Value;
 
-use crate::settings::{may_set, refused_set};
+use crate::settings::{may_set, refused_set, shown};
 use crate::storage::StorageUri;
 
 /// The project file, at the root.
@@ -185,7 +185,7 @@ pub fn checked_project(files: &Files) -> Result<Option<StorageUri>, ApiError> {
     }
     if let Some(key) = settings.into_iter().find(|key| !may_set(key)) {
         let line = text.lines().position(|line| line.contains(key));
-        let field = format!("{PROJECT_FILE}: configuration.{key}");
+        let field = format!("{PROJECT_FILE}: configuration.{}", shown(key));
         return Err(not_settable(
             PROJECT_FILE,
             field,
@@ -287,8 +287,9 @@ pub fn definition(files: &Files) -> Result<Definition, ApiError> {
             problems,
         ));
     }
+    let mut read = 0;
     for (path, text) in &chosen {
-        if let Some((line, key)) = refused_set(text) {
+        if let Some((line, key)) = refused_set(text, &mut read) {
             return Err(not_settable(path, path.clone(), Some(line), key));
         }
     }
@@ -389,11 +390,13 @@ fn not_settable(file: &str, field: String, line: Option<usize>, key: &str) -> Ap
             "Remove the setting. The guide to pipelines lists the settings of the engine that a pipeline may use.",
         )
     };
+    let key = shown(key);
     ApiError::invalid_fields(
         format!("`{key}` in {file}{line} {problem}."),
         vec![FieldProblem {
             field,
-            problem: problem.to_owned(),
+            // The editor shows this text alone.
+            problem: format!("`{key}`{line} {problem}"),
         }],
     )
     .with_class(CONF_NOT_SETTABLE, None)
@@ -558,17 +561,32 @@ mod tests {
                 let error = format!("{refused:?}");
                 assert!(error.contains(CONF_NOT_SETTABLE), "{error}");
                 assert!(error.contains(setting), "{error}");
-                assert!(error.contains("(line 3)"), "{error}");
+                let problem = format!("`{setting}` (line 3) cannot be set in a pipeline");
+                assert!(error.contains(&problem), "{error}");
             }
         }
         let mut files = of("my.own", "\nSET spark.sql.variable.substitute = true;");
         let error = format!("{:?}", definition(&files).unwrap_err());
         assert!(error.contains(CONF_NOT_SETTABLE), "{error}");
         assert!(error.contains("a.sql (line 2)"), "{error}");
+        let problem = "`spark.sql.variable.substitute` (line 2) cannot be set in a pipeline";
+        assert!(error.contains(problem), "{error}");
         // A file that is not part of the pipeline does not count.
         let text = files.remove("a.sql").unwrap();
         files.insert("b.sql".to_owned(), text);
         assert!(definition(&files).is_ok());
+    }
+
+    #[test]
+    fn the_sql_files_of_a_pipeline_share_the_limit_of_reading() {
+        let mut files =
+            project("name: a\nlibraries: [{glob: {include: a.sql}}, {glob: {include: b.sql}}]");
+        files.insert("a.sql".to_owned(), "set/*".repeat(3_000));
+        files.insert("b.sql".to_owned(), String::new());
+        assert!(definition(&files).is_ok());
+        files.insert("b.sql".to_owned(), "set/*".repeat(3_000));
+        let error = format!("{:?}", definition(&files).unwrap_err());
+        assert!(error.contains("`SET` in b.sql"), "{error}");
     }
 
     #[test]

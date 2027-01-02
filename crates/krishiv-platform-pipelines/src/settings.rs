@@ -24,9 +24,12 @@ const HARMLESS_SETTINGS: [&str; 14] = [
     "spark.sql.timestamptype",
 ];
 
-/// The most bytes of comments and blanks after a word `SET` that are read for one file, over all its `SET`s. Comments
-/// that hold the word many times over are read again for each.
-const MAX_SKIPPED: usize = 32 << 20;
+/// The most bytes after the words `SET` that are read for one pipeline, over all its files. A comment or a key that
+/// follows the word many times over is read again for each.
+const MAX_READ: usize = 32 << 20;
+
+/// The most characters of a key that a message repeats.
+const MAX_SHOWN: usize = 128;
 
 /// Whether a pipeline may set `key`: a setting of the engine only when it is known to be harmless. Some others change
 /// what a name means (`spark.sql.defaultCatalog`, `spark.sql.caseSensitive`), where files are
@@ -39,13 +42,30 @@ pub(crate) fn may_set(key: &str) -> bool {
         || lower.starts_with("spark.sql.adaptive.")
 }
 
-/// The first key after a word `SET` in `text` that a pipeline may not set, with its line.
+/// The start of `key` as a message may repeat it: what follows a stray quote can be any text of the file.
+pub(crate) fn shown(key: &str) -> &str {
+    let key = key.trim();
+    let end = key
+        .find(|c| !in_plain_key(c))
+        .unwrap_or(key.len())
+        .min(MAX_SHOWN);
+    key.get(..end)
+        .filter(|start| !start.is_empty())
+        .unwrap_or("SET")
+}
+
+/// Whether `c` can be in a key without quotes.
+fn in_plain_key(c: char) -> bool {
+    c.is_ascii_alphanumeric() || "_.:".contains(c)
+}
+
+/// The first key after a word `SET` in `text` that a pipeline may not set, as [`shown`], with its line. `read` counts
+/// the bytes read after such words: pass the same one for all files of a pipeline.
 ///
 /// It looks at every such word, also in a comment or a text value: what counts as one of those is the engine's to say,
-/// and a reading that differs from the engine's must not hide a setting. A file that takes too long to read gives `SET`.
-pub(crate) fn refused_set(text: &str) -> Option<(usize, &str)> {
+/// and a reading that differs from the engine's must not hide a setting. Files that take too long to read give `SET`.
+pub(crate) fn refused_set<'a>(text: &'a str, read: &mut usize) -> Option<(usize, &'a str)> {
     let word = |c: char| c.is_alphanumeric() || c == '_';
-    let mut skipped = 0_usize;
     text.char_indices().find_map(|(at, _)| {
         let (before, from) = text.split_at(at);
         // The engine reads a long s as an S too.
@@ -55,20 +75,39 @@ pub(crate) fn refused_set(text: &str) -> Option<(usize, &str)> {
             return None;
         }
         let line = || before.matches('\n').count() + 1;
-        let given = rest.len();
-        let rest = after_blanks(rest);
-        skipped = skipped.saturating_add(given.saturating_sub(rest.len()));
-        if skipped > MAX_SKIPPED {
+        let after = after_blanks(rest);
+        let (key, key_bytes) = key_of(after);
+        *read = read
+            .saturating_add(rest.len().saturating_sub(after.len()))
+            .saturating_add(key_bytes);
+        if *read > MAX_READ {
             return Some((line(), "SET"));
         }
-        let key = match rest.strip_prefix('`') {
-            Some(quoted) => quoted.split('`').next(),
-            None => rest
-                .split(|c: char| !(c.is_ascii_alphanumeric() || "_.:".contains(c)))
-                .next(),
-        }?;
-        (!may_set(key)).then(|| (line(), key))
+        let key = key?;
+        (!may_set(key)).then(|| (line(), shown(key)))
     })
+}
+
+/// The key that `text` starts with, and how many bytes were read for it. A quoted key keeps its doubled backticks: no
+/// setting of the engine has one in its name. A quote without an end gives no key: the engine refuses such a file.
+fn key_of(text: &str) -> (Option<&str>, usize) {
+    let Some(quoted) = text.strip_prefix('`') else {
+        let end = text.find(|c| !in_plain_key(c)).unwrap_or(text.len());
+        return (text.get(..end), end);
+    };
+    let mut from = 0;
+    while let Some(at) = quoted.get(from..).and_then(|rest| rest.find('`')) {
+        let end = from + at;
+        if quoted
+            .get(end + 1..)
+            .is_some_and(|rest| rest.starts_with('`'))
+        {
+            from = end + 2;
+        } else {
+            return (quoted.get(..end), end);
+        }
+    }
+    (None, quoted.len())
 }
 
 /// `text` after the blanks and comments it starts with, as Spark reads them: a backslash at the end of a `--` comment's
@@ -120,6 +159,11 @@ fn after_comment(mut text: &str) -> &str {
 mod tests {
     use super::*;
 
+    /// What is refused in a pipeline of one file.
+    fn refused(text: &str) -> Option<(usize, &str)> {
+        refused_set(text, &mut 0)
+    }
+
     #[test]
     fn a_set_of_the_engine_is_found_however_it_is_written() {
         let key = "spark.sql.variable.substitute";
@@ -137,10 +181,10 @@ mod tests {
             "SELECT '\\'; -- ';SET spark.sql.variable.substitute=true",
             "SET spark.sql.ansi.enabled=true; SET spark.sql.variable.substitute=true",
         ] {
-            assert_eq!(refused_set(text).map(|found| found.1), Some(key), "{text}");
+            assert_eq!(refused(text).map(|found| found.1), Some(key), "{text}");
         }
         assert_eq!(
-            refused_set("SELECT 1;\n\nSET krishiv.a=b").map(|f| f.0),
+            refused("SELECT 1;\n\nSET krishiv.a=b").map(|f| f.0),
             Some(3)
         );
     }
@@ -155,7 +199,7 @@ mod tests {
             "krishiv.stream.recovery.verifyState",
         ] {
             assert!(may_set(key), "{key}");
-            assert_eq!(refused_set(&format!("SET {key}=1")), None);
+            assert_eq!(refused(&format!("SET {key}=1")), None);
         }
         for key in [
             "krishiv.stream.recovery.another",
@@ -173,11 +217,59 @@ mod tests {
     #[test]
     fn a_file_that_takes_too_long_to_read_is_refused() {
         let text = "set/*".repeat(20_000);
-        assert_eq!(refused_set(&text), Some((1, "SET")));
+        assert_eq!(refused(&text), Some((1, "SET")));
     }
 
     #[test]
-    fn other_texts_hold_no_refused_set() {
+    fn a_long_key_after_many_sets_is_not_read_for_each() {
+        for key in ["a".repeat(100_000), format!("`{}`", "a".repeat(100_000))] {
+            let text = format!("{}\n{key}", "-- set ".repeat(1_000));
+            assert_eq!(refused(&text), Some((1, "SET")));
+            assert_eq!(refused(&format!("SET {key}=1")), None);
+        }
+    }
+
+    #[test]
+    fn the_files_of_a_pipeline_share_one_limit() {
+        let text = "set/*".repeat(3_000);
+        assert_eq!(refused(&text), None);
+        let mut read = 0;
+        let found = (0..1_000).find_map(|_| refused_set(&text, &mut read));
+        assert_eq!(found.map(|found| found.1), Some("SET"));
+    }
+
+    #[test]
+    fn a_stray_quote_shows_nothing_of_the_file() {
+        // Without an end it is no key: the engine refuses the file.
+        let open = "-- set `spark.x\nSELECT 'secret'";
+        assert_eq!(refused(open), None);
+        for (text, key) in [
+            ("-- set `spark.x\nSELECT 'secret';\nSELECT `a`", "spark.x"),
+            ("-- set ` spark.x, secret`", "spark.x"),
+            ("SET `spark.é`=1", "spark."),
+        ] {
+            assert_eq!(refused(text), Some((1, key)), "{text}");
+        }
+        assert_eq!(shown("'secret'"), "SET");
+        assert_eq!(shown(&"a".repeat(500)).len(), MAX_SHOWN);
+    }
+
+    #[test]
+    fn a_doubled_backtick_does_not_end_a_key() {
+        let allowed = "spark.sql.ansi.enabled";
+        assert_eq!(refused(&format!("SET `{allowed}`=true")), None);
+        for text in [
+            format!("SET `{allowed}``x`=true"),
+            format!("SET `{allowed}```=true"),
+        ] {
+            assert_eq!(refused(&text), Some((1, allowed)), "{text}");
+        }
+        assert_eq!(refused("SET ``=1"), None);
+        assert_eq!(refused("SET `a``spark.x`=1"), None);
+    }
+
+    #[test]
+    fn other_texts_hold_no_refused() {
         for text in [
             "",
             "SET",
@@ -190,7 +282,7 @@ mod tests {
             "é set",
             "SET /* without an end spark.sql.caseSensitive=true",
         ] {
-            assert_eq!(refused_set(text), None, "{text}");
+            assert_eq!(refused(text), None, "{text}");
         }
     }
 }
