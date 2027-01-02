@@ -44,6 +44,8 @@ async function open(
     overrides?: Overrides;
     refuseSave?: Json;
     before?: () => Promise<unknown>;
+    /** Another editor saves and leaves between the page's first read and its edit ticket. */
+    savedBetween?: boolean;
   } = {},
 ): Promise<Relay> {
   const relay: Relay = {
@@ -65,6 +67,7 @@ async function open(
       const b = JSON.parse(route.request().postData() ?? "{}") as Json;
       relay.tickets.push(b);
       if (b.right === "edit" && opts.ticket) return route.fulfill(opts.ticket);
+      if (b.right === "edit" && opts.savedBetween) token++;
       return route.fulfill({
         json: { ticket: `nbt-${++n}`, right: b.right, generation: 3, expires_at: "2026-12-13T18:00:00Z" },
       });
@@ -176,7 +179,11 @@ test("the notebook opens from the relay with an edit ticket and never the cookie
     { file_id: FILE, right: "read" },
     { file_id: FILE, right: "edit" },
   ]);
-  expect(relay.reads).toEqual([{ auth: "Bearer nbt-1", cookie: undefined }]);
+  // Read again once editing is held: another editor may have saved between the two.
+  expect(relay.reads).toEqual([
+    { auth: "Bearer nbt-1", cookie: undefined },
+    { auth: "Bearer nbt-2", cookie: undefined },
+  ]);
   await expect(saveState(page)).toHaveText("Saved");
 });
 
@@ -460,8 +467,45 @@ test("a stale version stops the saving until Reload", async ({ page }) => {
   relay.refuseSave = undefined;
   await page.getByRole("button", { name: "Reload" }).click();
   await expect(page.getByRole("alert")).toHaveCount(0);
-  expect(relay.reads).toHaveLength(2);
+  expect(relay.reads).toHaveLength(4);
   await expect(page.getByRole("textbox", { name: "Cell 1 text" })).toHaveText("# Late devices");
+});
+
+test("a save by another editor between the read and the edit ticket is what gets edited", async ({ page }) => {
+  const relay = await open(page, { savedBetween: true });
+  await page.getByRole("textbox", { name: "Cell 1 text" }).click();
+  await page.keyboard.insertText("x");
+  await expect.poll(() => relay.puts.length, { timeout: 7_000 }).toBe(1);
+  expect(relay.puts[0]?.ifMatch).toBe('"v2"');
+});
+
+test("leaving while the notebook is read asks for no edit ticket", async ({ page }) => {
+  const relay = await open(page, {
+    refuseSave: { code: "KRISHIV_NOTEBOOK_CHANGED", class: "conflict", message: "changed" },
+  });
+  await page.getByRole("textbox", { name: "Cell 1 text" }).click();
+  await page.keyboard.insertText("x");
+  await expect(page.getByRole("alert")).toContainText("This notebook changed since you opened it", { timeout: 7_000 });
+  let answer = (): void => {};
+  const held = new Promise<void>((done) => (answer = done));
+  let asked = false;
+  await page.route(
+    (url) => url.pathname === `/k/notebooks/${FILE}`,
+    async (route: Route) => {
+      asked = true;
+      await held;
+      await route.fallback();
+    },
+  );
+  await page.getByRole("button", { name: "Reload" }).click();
+  await expect.poll(() => asked).toBe(true);
+  await page.getByRole("link", { name: "Home" }).first().click();
+  await expect(page.getByRole("heading", { level: 1, name: "late devices" })).toHaveCount(0);
+  const before = relay.tickets.length;
+  answer();
+  await expect.poll(() => relay.reads.length).toBe(3);
+  await page.waitForTimeout(500);
+  expect(relay.tickets).toHaveLength(before);
 });
 
 test("someone else editing opens it read-only with their name", async ({ page }) => {
@@ -564,7 +608,7 @@ test("Versions lists the kept versions, opens one read-only and restores it over
     },
   ]);
   // The new head is read again; the panel and the banner are gone.
-  expect(relay.reads).toHaveLength(2);
+  expect(relay.reads).toHaveLength(4);
   await expect(banner).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Versions" })).toHaveCount(0);
   await expect(cells(page)).toHaveCount(3);

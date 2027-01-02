@@ -418,24 +418,35 @@
     loading = true;
     openError = undefined;
     holder = undefined;
+    // Editing was given to this call and the page has not taken it on yet.
+    let acquired = false;
     try {
       // Read first, edit asked for after: a notebook that does not open is then never held against other people,
       // and nothing has to be given back that another tab of the person holds.
       ticket = await ticketOf("read");
-      const doc = await readRelayNotebook(file, ticket);
+      let doc = await readRelayNotebook(file, ticket);
+      // Left meanwhile: editing is not asked for, nothing would give it back.
+      if (gone) return;
       // Nothing can be saved, so the page does not hold editing against other people.
       let r: TicketRight = "read";
       if (!doc.saving_unavailable) {
         try {
           ticket = await ticketOf("edit");
           r = "edit";
+          acquired = true;
         } catch (e) {
           holder = holderOf(e);
           // Someone else edits, or the person may only read: the page stays read-only.
           if (holder === undefined && !(e instanceof ApiError && e.status === 403)) throw e;
         }
+        // Another editor may have saved and left since the first read: what is edited is read while editing is held.
+        if (acquired && !gone) doc = await readRelayNotebook(file, ticket);
       }
-      if (gone) return;
+      if (gone) {
+        if (acquired) void releasePresence(ws, file);
+        return;
+      }
+      acquired = false;
       right = r;
       meta = doc;
       py?.dispose();
@@ -477,6 +488,7 @@
           : undefined;
       startRenewal(r);
     } catch (e) {
+      if (acquired) void releasePresence(ws, file);
       openError = e;
     } finally {
       loading = false;
