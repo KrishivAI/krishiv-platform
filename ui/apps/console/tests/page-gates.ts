@@ -100,10 +100,10 @@ async function layoutProblems(page: Page): Promise<string[]> {
       if (r.width === 0) continue;
       // Hidden (a closed drawer) or visually hidden for screen readers only (1 px, `sr-only`): not laid out text.
       if (!el.checkVisibility({ visibilityProperty: true }) || (r.width <= 1 && r.height <= 1)) continue;
-      // A page's tabs stay in one row that scrolls sideways where they do not fit: the row must be on the screen, and
-      // the open tab in it; the others are a swipe or a Tab away.
-      const strip = el.parentElement?.closest(".k-page-tabs");
-      const open = el.closest('.k-page-tabs [aria-current="page"]');
+      // A page's tabs, and its steps back on a phone, stay in one row that scrolls sideways where they do not fit: the
+      // row must be on the screen, and the open tab or this page's step in it; the others are a swipe or a Tab away.
+      const strip = el.parentElement?.closest(".k-page-tabs, .k-crumbs");
+      const open = el.closest(':is(.k-page-tabs, .k-crumbs) [aria-current="page"]');
       if ((!strip || open) && (r.right > doc.clientWidth + 0.5 || r.left < -0.5))
         out.push(`off-screen: ${el.tagName} ${r.left}-${r.right}`);
       const s = getComputedStyle(el);

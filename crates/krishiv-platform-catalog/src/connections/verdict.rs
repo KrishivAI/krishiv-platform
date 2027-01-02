@@ -54,7 +54,7 @@ pub struct Verdict {
 }
 
 /// What a reason means, and what to do about it.
-fn words(reason: &str) -> Option<(&'static str, &'static str)> {
+pub(super) fn words(reason: &str) -> Option<(&'static str, &'static str)> {
     Some(match reason {
         "dns_failed" => (
             "The server's name was not found.",
@@ -132,7 +132,7 @@ fn words(reason: &str) -> Option<(&'static str, &'static str)> {
     })
 }
 
-fn is_sqlstate(text: &str) -> bool {
+pub(super) fn is_sqlstate(text: &str) -> bool {
     text.len() == 5
         && text
             .bytes()

@@ -73,6 +73,17 @@ stored.
 The routes are under `/api/v1/w/{ws}/projects` in the repository's `openapi.json` (see the
 [API overview](../reference/api/index.md)).
 
+## Changes made outside a project
+
+An object that a project deployed can be edited or deleted in the workspace by other means. The platform compares
+what was last deployed with what is there now. On the page of a target, choose **Changes outside the project**, or
+call `GET /api/v1/w/{ws}/projects/{project}/targets/{target}/drift`.
+
+- An edited object is listed with each field that differs: the deployed value and the value now.
+- A deleted object is listed as deleted, without fields.
+- A value that is or may be a secret is not shown; the field is marked as hidden.
+- The comparison changes nothing, in the workspace or in the project.
+
 ## Bring in work made in the console
 
 A saved query, a dashboard or an alert that somebody made in the console can be written as YAML:

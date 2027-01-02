@@ -38,8 +38,10 @@
   const chosen = $derived(page.url.searchParams.get("connection") ?? "");
   const kind = $derived(chosen === "" ? (page.url.searchParams.get("kind") ?? "") : "");
   const here = $derived(resolve("/(app)/w/[ws]/catalog/__connect", { ws }));
-  const choose = (id: string) =>
-    FOREIGN_CATALOGS_SERVED
+  // Only a database becomes a catalog. Every other kind ends on its connection's page.
+  const registers = (of: string) => FOREIGN_CATALOGS_SERVED && of === "postgres";
+  const choose = (id: string, of: string) =>
+    registers(of)
       ? // eslint-disable-next-line svelte/no-navigation-without-resolve -- this page resolved, plus its query string
         goto(`${here}?connection=${encodeURIComponent(id)}`)
       : goto(resolve("/(app)/w/[ws]/catalog/__connections/[connection]", { ws, connection: id }));
@@ -62,7 +64,9 @@
   const offerExisting = $derived(FOREIGN_CATALOGS_SERVED || (caps.data !== undefined && !canCreate));
   const picking = $derived(chosen === "" && kind === "");
   const list = createInfiniteQuery(() => ({ ...connectionsQuery(ws), enabled: picking && offerExisting }));
-  const existing = $derived(list.data?.pages.flatMap((p) => p.items) ?? []);
+  const existing = $derived(
+    (list.data?.pages.flatMap((p) => p.items) ?? []).filter((k) => !FOREIGN_CATALOGS_SERVED || registers(k.kind)),
+  );
   const kinds = createQuery(() => ({ ...connectorsQuery(ws), enabled: picking && canCreate }));
   let picked = $state("");
 </script>
@@ -110,7 +114,7 @@
     {#key `${ws} ${kind}`}
       <Lazy load={making} loading={Loading}>
         {#snippet children(NewConnection)}
-          <NewConnection {ws} {kind} onmade={choose}>
+          <NewConnection {ws} {kind} onmade={(id) => choose(id, kind)}>
             {#snippet cancel()}
               <a class="k-btn" href={resolve("/(app)/w/[ws]/catalog/__connect", { ws })}>{t.cancel()}</a>
             {/snippet}
@@ -151,13 +155,14 @@
           {/if}
         </section>
       {/if}
-      {#if offerExisting && existing.length > 0}
+      {#if offerExisting && (existing.length > 0 || list.hasNextPage)}
         <form
           class="stack"
           aria-label={n.useExisting()}
           onsubmit={(e) => {
             e.preventDefault();
-            if (picked !== "") void choose(picked);
+            const known = existing.find((k) => k.id === picked);
+            if (known) void choose(known.id, known.kind);
           }}
         >
           {#if canCreate}<h2>{n.useExisting()}</h2>{/if}

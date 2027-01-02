@@ -16,7 +16,13 @@ export function driftRows(items: readonly DriftItem[]): DriftRow[] {
     const about = { address, gone: false, ...(item.object_id?.startsWith("job_") ? { job: item.object_id } : {}) };
     // An edited object without fields still differs, so it keeps a row.
     if (item.fields.length === 0) return [{ ...about, key: address }];
-    return item.fields.map((field) => ({ ...about, key: `${address} ${field.name}`, field }));
+    // Hidden names all read the same, so a name's rows are numbered within the object.
+    const seen = new Map<string, number>();
+    return item.fields.map((field) => {
+      const nth = seen.get(field.name) ?? 0;
+      seen.set(field.name, nth + 1);
+      return { ...about, key: JSON.stringify([address, field.name, nth]), field };
+    });
   });
 }
 

@@ -20,6 +20,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("create_project_deployment", [404, 404, 404, 409]),
     ("get_project_deployment", [404, 404, 404, 200]),
     ("get_project_deployment_bundle", [404, 404, 404, 200]),
+    ("get_project_drift", [404, 404, 404, 200]),
     ("get_project_target", [404, 404, 404, 200]),
     ("list_project_deployments", [404, 404, 404, 200]),
     ("list_project_targets", [200, 200, 404, 200]),
