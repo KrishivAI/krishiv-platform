@@ -676,12 +676,16 @@ async fn a_load_that_may_not_go_on_when_the_compute_serves_did_not_run() -> Test
         let (state, error, member) = w.row().await?;
         let loads = usize::from(refused.is_none());
         assert_eq!(w.engine.script().loads.len(), loads, "{label}");
-        // The decision records a refused run itself; that the run may not write is the runner's to record.
-        let recorded: &[&str] = match refused {
-            Some(WRITE_REFUSED) => &["permission_denied"],
-            _ => &[],
-        };
-        assert_eq!(*held(&w.access.recorded), recorded, "{label}");
+        // The decision records a refused run itself. That the run may not write is no refused run: the load's own
+        // record says it, from the code.
+        assert!(held(&w.access.recorded).is_empty(), "{label}");
+        if refused == Some(WRITE_REFUSED) {
+            let code = match &end {
+                LoadEnd::NotRun(error) => Some(error.code()),
+                _ => None,
+            };
+            assert_eq!(code, Some(ErrorCode::PermissionDenied), "{label}");
+        }
         if let Some(refused) = refused {
             assert!(matches!(end, LoadEnd::NotRun(_)), "{label}: {end:?}");
             assert_eq!(

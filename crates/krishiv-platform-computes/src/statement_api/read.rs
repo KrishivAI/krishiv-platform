@@ -50,7 +50,7 @@ pub(super) use cancel::begin;
 pub(super) use cancel::cancel;
 pub(super) use cancel::{Cancels, Stop, cancel_one, cancel_row, stop_on_engine};
 use follow::{Message, engine_message, follow_keeping, settle};
-pub(super) use follow::{Sent, follow, place, reattach, refusal_text, release};
+pub(super) use follow::{Followed, Sent, follow, place, reattach, refusal_text, release};
 pub use result::{load_page, share_page, share_source};
 pub(super) use result::{load_preview, page_of, read_page, result};
 

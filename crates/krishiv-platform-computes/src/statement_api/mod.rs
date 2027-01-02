@@ -277,8 +277,7 @@ pub trait StatementAccess: Send + Sync {
 
     /// Records a refusal that was decided already, with its `reason` and `chain`, whatever holds by now: of an agent's
     /// call that [`Self::run_again`] or [`Self::still_rests`] answered with [`RefusalRecord::Caller`], when the caller
-    /// did not come to record it, and of an append whose owner may run but not write any more. The record names the
-    /// compute, so it is not for a load's volume.
+    /// did not come to record it. The record names the compute and `RUN`, so it is for no other right.
     fn record_refusal<'a>(
         &'a self,
         owner: &'a Owner,

@@ -173,6 +173,16 @@ pub(in crate::statement_api) enum Sent {
     Maybe,
 }
 
+/// What [`reattach`] learned of an operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::statement_api) enum Followed {
+    /// The engine answered that it does not know the operation, and the row is as it was ([`Sent::Maybe`]).
+    NotThere,
+    /// Anything else: the engine has it, its member is gone, or the engine or the store gave no answer. The row may
+    /// still be `pending`.
+    Other,
+}
+
 /// Follows the operation on `member_id` instead of sending it: the engine knows it, or another submit recorded the
 /// row first. A gone member ends the row `KRISHIV_STATEMENT_OUTCOME_UNKNOWN`; no answer leaves it `pending` for the
 /// housekeeping, and so does an operation the engine does not know while it may still be on its way
@@ -183,9 +193,9 @@ pub(in crate::statement_api) async fn reattach(
     s: &Statement,
     member_id: Uuid,
     sent: Sent,
-) {
+) -> Followed {
     let Ok((_, target)) = place(api, owner, s, Some(member_id)).await else {
-        return;
+        return Followed::Other;
     };
     let Some(target) = target else {
         let end = End::Failed {
@@ -193,15 +203,15 @@ pub(in crate::statement_api) async fn reattach(
             error: Some(ErrorDetail::Platform(OUTCOME_UNKNOWN_MESSAGE)),
         };
         let _ = statements::finish(&api.store, owner, s.id, &end, api.clock.now()).await;
-        return;
+        return Followed::Other;
     };
     let Ok(Ok(progress)) =
         tokio::time::timeout(PROGRESS_SLACK, api.engine.progress(&target, Duration::ZERO)).await
     else {
-        return;
+        return Followed::Other;
     };
     if progress == Progress::Unknown && sent == Sent::Maybe {
-        return;
+        return Followed::NotThere;
     }
     if progress != Progress::Unknown {
         // The engine has it: `running` first, so the row records its member and start.
@@ -221,6 +231,7 @@ pub(in crate::statement_api) async fn reattach(
     if nothing_to_read && settled.is_ok() {
         release(api, &target).await;
     }
+    Followed::Other
 }
 
 /// The engine's message of a `failed` row it refused at the submit, while this process remembers it.
