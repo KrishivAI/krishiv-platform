@@ -2754,7 +2754,10 @@ async fn a_version_keeps_what_its_python_files_held_when_it_was_saved() -> Resul
     assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
     let one = format!("{:064x}", 1);
     let first = format!("1 {{\"p\": \"{one}\", \"again\": \"{one}\"}}");
-    assert_eq!(texts(&f, VERSION_FILES).await?, [first.clone()]);
+    assert_eq!(
+        texts(&f, VERSION_FILES).await?,
+        std::slice::from_ref(&first)
+    );
 
     // A change that leaves the definition alone makes no version and reads nothing.
     files
@@ -2772,7 +2775,10 @@ async fn a_version_keeps_what_its_python_files_held_when_it_was_saved() -> Resul
     )
     .await?;
     assert_eq!(named.status, StatusCode::OK, "{}", named.body);
-    assert_eq!(texts(&f, VERSION_FILES).await?, [first.clone()]);
+    assert_eq!(
+        texts(&f, VERSION_FILES).await?,
+        std::slice::from_ref(&first)
+    );
 
     let again = json!({"definition": of(A)});
     // A change that is refused reads no file: of no job, of one the caller does not see or only reads, and of a

@@ -195,6 +195,7 @@ impl SandboxTask<'_> {
             taken_over: false,
             limit: None,
             run_first: false,
+            lived_out: false,
         };
         let end = match attempt.drive().await {
             Ok(never) => match never {},
@@ -364,6 +365,8 @@ struct Attempt<'a> {
     limit: Option<Limit>,
     /// The run's timeout passes before the task's.
     run_first: bool,
+    /// The end comes from a sandbox that reached its longest life, which is no timeout of the run.
+    lived_out: bool,
 }
 
 impl Attempt<'_> {
@@ -440,6 +443,7 @@ impl Attempt<'_> {
         let mut kept = stored.map_or_else(now, |_| Duration::ZERO);
         loop {
             if let Some(end) = self.outcome(&view).await? {
+                self.lived_out = lived_out(&view);
                 return Err(end.into());
             }
             let retry = self.task.timing.retry;
@@ -688,7 +692,10 @@ impl Attempt<'_> {
             if matches!(end, End::TimedOut(_)) {
                 match self.last(key).await {
                     Ok(Some(view)) => match self.outcome(&view).await {
-                        Ok(seen) if ended_in_time(&view, self.limit) => end = seen.unwrap_or(end),
+                        Ok(Some(seen)) if ended_in_time(&view, self.limit) => {
+                            self.lived_out = lived_out(&view);
+                            end = seen;
+                        }
                         Ok(_) | Err(Stop::End(..)) => {}
                         Err(Stop::Left(left)) => return left,
                     },
@@ -697,7 +704,8 @@ impl Attempt<'_> {
                 }
             }
         }
-        let run_over = self.run_first && matches!(end, End::TimedOut(_));
+        let run_over =
+            matches!(end, End::TimedOut(_)) && run_over(self.run_first, self.lived_out, self.limit);
         if run_over {
             end = End::TimedOut(Failure {
                 class: RUN_TIMEOUT.to_owned(),
@@ -863,6 +871,18 @@ fn ended_in_time(view: &SandboxView, limit: Option<Limit>) -> bool {
     ended_before(view, Duration::ZERO) && limit.is_some_and(|limit| !limit.late(view))
 }
 
+/// Whether the sandbox was stopped because it reached its longest life.
+fn lived_out(view: &SandboxView) -> bool {
+    view.stop == Some(StopReason::Lifetime)
+}
+
+/// Whether an attempt that timed out did so by the run's timeout. A sandbox may reach its longest life before that:
+/// then the run goes on, unless its timeout has passed meanwhile. For any other end the time is not asked again, as
+/// [`Limit::passed`] is only a lower bound.
+fn run_over(run_first: bool, lived_out: bool, limit: Option<Limit>) -> bool {
+    run_first && (!lived_out || limit.is_some_and(|limit| !limit.passed().is_zero()))
+}
+
 /// How the attempt with this limit ended, when the sandbox says it.
 ///
 /// A stop that the task did not ask for decides before the code's own end, which may only answer the stop: code that
@@ -917,7 +937,10 @@ fn outcome(view: &SandboxView, limit: Option<Limit>) -> Option<End> {
 /// How an attempt ended whose sandbox was stopped for this reason; `None` when the reason does not say it.
 fn stopped(reason: StopReason, problem: Option<&str>) -> Option<End> {
     Some(match reason {
-        StopReason::Lifetime => timed_out(),
+        StopReason::Lifetime => End::TimedOut(Failure {
+            class: TASK_TIMEOUT.to_owned(),
+            message: "the task's sandbox reached its longest life".to_owned(),
+        }),
         StopReason::Owner | StopReason::Admin => failed(
             SANDBOX_REFUSED,
             problem.unwrap_or("the task's sandbox was stopped"),
@@ -991,6 +1014,38 @@ mod tests {
         assert!(outcome(&view, None).is_none());
         view.end = Some(ProcessEnd::Exited(0));
         assert!(matches!(outcome(&view, None), Some(End::Failed(_))));
+    }
+
+    #[test]
+    fn a_sandbox_that_reached_its_longest_life_is_no_timeout_of_a_longer_run() {
+        let ran = |running_for| Ran {
+            running_for: seconds(running_for),
+            at: now(),
+        };
+        let limit = |running_for| {
+            Some(Limit {
+                least: ran(running_for),
+                most: ran(running_for),
+                timeout: seconds(3600),
+            })
+        };
+        let mut view = exited(None);
+        view.stop = Some(StopReason::Lifetime);
+        let Some(End::TimedOut(why)) = outcome(&view, limit(60)) else {
+            unreachable!("the longest life ends a task as timed out");
+        };
+        assert_eq!(why.class, TASK_TIMEOUT);
+        assert_eq!(why.message, "the task's sandbox reached its longest life");
+        assert!(!run_over(true, lived_out(&view), limit(60)));
+        // The run's timeout passed while the sandbox was being stopped.
+        assert!(run_over(true, lived_out(&view), limit(3700)));
+        // The task's own timeout is the shorter one.
+        assert!(!run_over(false, lived_out(&view), limit(3700)));
+
+        // A stop at the deadline is the run's, also when the least that is known does not reach it yet.
+        view.stop = Some(StopReason::Deadline);
+        assert!(run_over(true, lived_out(&view), limit(60)));
+        assert!(!run_over(false, lived_out(&view), limit(60)));
     }
 
     #[test]

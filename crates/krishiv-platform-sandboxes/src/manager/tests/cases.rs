@@ -1160,9 +1160,9 @@ async fn a_sandbox_asked_for_after_the_callers_hold_is_not_made() -> TestResult 
         not_after: Some(past),
         ..bench.task()
     };
-    let refused = manager.create(late.clone()).await.unwrap_err();
-    assert_eq!(refused.code(), ErrorCode::Unavailable);
-    let none = manager.get(late.key()).await.unwrap_err();
+    let too_late = refused(manager.create(late.clone()).await)?;
+    assert_eq!(too_late.code(), ErrorCode::Unavailable);
+    let none = refused(manager.get(late.key()).await)?;
     assert_eq!(none.code(), ErrorCode::NotFound);
 
     let in_time = CreateSandbox {

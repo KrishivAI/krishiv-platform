@@ -733,12 +733,14 @@ async fn an_end_waits_until_the_sandbox_is_confirmed_gone() -> TestResult {
 
 /// Gives the job's version the run timeout of one second.
 async fn one_second(db: &TestDb, w: Workspace) -> TestResult {
-    exec(
-        db,
-        w,
-        "UPDATE job_versions SET definition = definition || '{\"timeout_seconds\": 1}'",
-    )
-    .await
+    timeout_of_run(db, w, 1).await
+}
+
+async fn timeout_of_run(db: &TestDb, w: Workspace, seconds: u32) -> TestResult {
+    let set = format!(
+        "UPDATE job_versions SET definition = definition || '{{\"timeout_seconds\": {seconds}}}'"
+    );
+    exec(db, w, &set).await
 }
 
 /// The run is cancelled after its timeout passed, while its sandbox is still being stopped: the last line of the log
@@ -804,6 +806,39 @@ async fn a_run_timeout_before_the_tasks_ends_the_run_once_the_sandbox_is_gone() 
     );
     assert_eq!(texts(&db, w, RUN).await?, ["timed_out t"]);
     assert_eq!(texts(&db, w, OVER).await?, ["true"]);
+    Ok(())
+}
+
+/// The run's timeout is shorter than the task's, but the sandbox reached its longest life first.
+#[tokio::test]
+async fn a_sandbox_at_its_longest_life_does_not_end_the_run_by_its_timeout() -> TestResult {
+    let mut task = python("a");
+    task["timeout_seconds"] = json!(7200);
+    let (db, w) = run(json!([task])).await?;
+    timeout_of_run(&db, w, 3600).await?;
+    let fake = Fake::new(Fate::Stopped(StopReason::Lifetime, Some(End::Exited(0))));
+    let claim = claim_one(&db).await?;
+    let task = SandboxTask {
+        executor: executor(&db),
+        sandboxes: &fake,
+        launch: &fake,
+        timing: timing(),
+        keep_every: Duration::from_millis(1),
+        logs: Some(&fake),
+    };
+    assert_eq!(task.run(&claim).await, Left::Ended);
+    assert_eq!(
+        texts(&db, w, ATTEMPTS).await?,
+        ["a 1 timed_out KRISHIV_JOB_TASK_TIMEOUT"]
+    );
+    let manager = fake.lock();
+    let last = manager.logged.last().map(|(message, _)| message.as_str());
+    assert_eq!(
+        last,
+        Some("the task's sandbox reached its longest life"),
+        "{:?}",
+        manager.logged
+    );
     Ok(())
 }
 
