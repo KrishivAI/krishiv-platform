@@ -75,9 +75,11 @@ with **End**.
 | Memory per query, GB | A number with up to 3 decimals. Empty means the engine's default |
 | Time limit per query, minutes | A number with up to 3 decimals that comes to whole seconds: 1.5 is 90 seconds. Empty means the engine's default |
 
-A new engine version or new limits are used from the next restart. The name cannot be changed. Whether a compute is a
-local process or a Docker container is set through the API when it is made (`backend`); the console leaves it to the
-install.
+A new engine version is used from the next restart. New limits need no restart: a running compute takes them shortly
+after you save. The time limit needs an engine from version 0.3.
+
+The name cannot be changed. Whether a compute is a local process or a Docker container is set through the API when it is
+made (`backend`); the console leaves it to the install.
 
 If someone else changed the compute while you were typing, **Save** does not overwrite it. A setting that only they
 changed now shows their value. For a setting you both changed, the window keeps yours and names theirs: check it, then
@@ -89,7 +91,7 @@ save again.
 |---|---|---|
 | Start | `RUN` | The compute starts |
 | Stop | `MANAGE` | Running queries get a short time to finish and are then ended. Open results are lost. It stays stopped until someone chooses **Start** |
-| Change | `MANAGE` | The new settings are saved. A new engine version or new limits wait for the next restart |
+| Change | `MANAGE` | The new settings are saved. A new engine version waits for the next restart; new limits do not |
 | Delete | `MANAGE` | You type the name to confirm. Running queries get a short time to finish and are then ended. Open results are lost. A registered server itself goes on with its queries: only its entry in Krishiv goes away. The name is free at once, except `default`, which cannot be used again |
 
 > **Draft.** A running compute does not see a catalog that was made after it started. Choose **Stop**, then **Start**, to
