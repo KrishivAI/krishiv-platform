@@ -707,6 +707,159 @@
         ],
         "type": "object"
       },
+      "Kernel": {
+        "description": "A kernel of a session.",
+        "properties": {
+          "id": {
+            "description": "Its id.",
+            "type": "string"
+          },
+          "kernel_no": {
+            "description": "A label for the session's kernels, never an order: the page tells a restarted kernel from the one it knew.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "language": {
+            "description": "Its language: `python`.",
+            "type": "string"
+          },
+          "outputs_lost": {
+            "description": "While `stopped`: some output never reached the store.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/KernelStopped",
+                "description": "While `stopped`: why."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "since": {
+            "description": "Since when it is in this state.",
+            "type": "string"
+          },
+          "stage": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/KernelStage",
+                "description": "While `starting`: the stage it is in."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/KernelState",
+            "description": "Its state."
+          },
+          "stop_reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/KernelStopReason",
+                "description": "With `stops_at`: which stop it is."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stops_at": {
+            "description": "Set from 10 minutes before an idle stop, and from an hour before the lifetime ends: the earlier of the two.\nWhile a cell runs only the lifetime applies. True at the read; a later cell moves it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "language",
+          "state",
+          "kernel_no",
+          "since"
+        ],
+        "type": "object"
+      },
+      "KernelStage": {
+        "anyOf": [
+          {
+            "enum": [
+              "queued",
+              "sandbox",
+              "environment",
+              "kernel",
+              "session"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "How far a starting kernel is.",
+        "x-krishiv-open": true
+      },
+      "KernelState": {
+        "anyOf": [
+          {
+            "enum": [
+              "starting",
+              "ready",
+              "restarting",
+              "stopped"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "The state of a kernel.",
+        "x-krishiv-open": true
+      },
+      "KernelStopReason": {
+        "anyOf": [
+          {
+            "enum": [
+              "idle",
+              "lifetime"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Which stop is coming.",
+        "x-krishiv-open": true
+      },
+      "KernelStopped": {
+        "anyOf": [
+          {
+            "enum": [
+              "user",
+              "idle",
+              "lifetime",
+              "admin",
+              "crash"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Why a kernel stopped.",
+        "x-krishiv-open": true
+      },
       "NotebookFileAnswer": {
         "description": "What `notebook-files:authorize` answers: by the verb asked.",
         "oneOf": [
@@ -1454,6 +1607,24 @@
         "required": [
           "id",
           "lifetime_seconds"
+        ],
+        "type": "object"
+      },
+      "StartNotebookKernel": {
+        "description": "`POST /internal/v1/kernels:start`.",
+        "properties": {
+          "session_id": {
+            "description": "The person's session of that notebook.",
+            "type": "string"
+          },
+          "ticket": {
+            "description": "The person's ticket to run the notebook, as the relay was given it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket",
+          "session_id"
         ],
         "type": "object"
       },
@@ -2211,6 +2382,68 @@
             "program:krishiv-dataplane:external"
           ],
           "object": "checked by the handler: a waiting task of the install's one organization"
+        }
+      }
+    },
+    "/internal/v1/kernels:start": {
+      "post": {
+        "operationId": "start_notebook_kernel",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartNotebookKernel"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Kernel"
+                }
+              }
+            },
+            "description": "The kernel.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Starts the Python kernel of a notebook session for the person whose ticket to run the relay holds, or answers the one that is live.",
+        "x-krishiv-callers": {
+          "kinds": [
+            "program:krishiv-dataplane:relay"
+          ],
+          "object": "checked by the handler: the notebook session of the ticket's person"
         }
       }
     },

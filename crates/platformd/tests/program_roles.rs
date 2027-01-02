@@ -42,10 +42,10 @@ fn every_program_role_a_route_admits_can_be_bootstrapped() -> Result<(), String>
     Ok(())
 }
 
-/// The relay is the part of the data plane that browsers talk to: its role reads the ticket keys and a notebook for the person
-/// whose ticket it holds, and nothing else.
+/// The relay is the part of the data plane that browsers talk to: its role reads the ticket keys, reads and saves a notebook
+/// and starts its kernel for the person whose ticket it holds, and nothing else.
 #[test]
-fn the_relay_role_reaches_its_two_notebook_routes_only() -> Result<(), String> {
+fn the_relay_role_reaches_its_notebook_routes_only() -> Result<(), String> {
     let table = platformd::route_table().map_err(|p| format!("{p:?}"))?;
     let relay = every_caller(Uuid::nil(), Uuid::nil(), Uuid::nil(), Uuid::nil())
         .into_iter()
@@ -64,7 +64,8 @@ fn the_relay_role_reaches_its_two_notebook_routes_only() -> Result<(), String> {
         [
             "/internal/v1/notebook-ticket-keys",
             "/internal/v1/notebook-files:authorize",
-            "/internal/v1/notebook-files:commit"
+            "/internal/v1/notebook-files:commit",
+            "/internal/v1/kernels:start"
         ]
     );
     Ok(())

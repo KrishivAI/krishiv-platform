@@ -525,7 +525,13 @@ fn routes(
     let view_lineage = ViewLineage::over(store, &statements, clock);
     let checks = ComputeChecks::over(store, &statements, clock);
     let alert_work = features::dashboards::alert_work(store, &statements, metrics);
-    let router = workspace_routes(router, store, &queries, signer, statements, sizes)?;
+    let sandbox_slot = SandboxSlot::default();
+    let notebooks = crate::notebooks_mount::with_kernels(
+        crate::notebooks_mount::notebooks(store, signer.clone()),
+        config.sandboxes.as_ref(),
+        &sandbox_slot,
+    );
+    let router = workspace_routes(router, store, &queries, &notebooks, statements, sizes)?;
     let task_logs = VolumeLogs::open(store, volumes.as_ref());
     let log_retention = LogRetention::new(store, volumes.as_ref(), config.jobs.log_retention_days);
     let ManagedStorage {
@@ -548,7 +554,6 @@ fn routes(
         }
         None => pipelines,
     };
-    let sandbox_slot = SandboxSlot::default();
     let task_results = task_logs.clone().map(|logs| logs as Arc<dyn Results>);
     let task_logs = task_logs.map(|logs| logs as Arc<dyn LogStore>);
     let job_loops = job_loops(
@@ -679,6 +684,11 @@ async fn finish(
     if let Some(contents) = contents {
         relay_notebooks = relay_notebooks.with_contents(contents);
     }
+    relay_notebooks = crate::notebooks_mount::with_kernels(
+        relay_notebooks,
+        config.sandboxes.as_ref(),
+        &sandbox_slot,
+    );
     let external = External::new(
         store.clone(),
         Arc::new(RootConnectionSecrets::new(root_keys.clone())),
@@ -773,6 +783,7 @@ async fn finish(
             .and_then(|r| r.folder().map(std::path::Path::to_owned)),
         purge_files,
         signer,
+        notebooks: relay_notebooks,
         sandbox_manager: sandbox_manager.map(|(settings, clock)| Setup {
             settings,
             clock,

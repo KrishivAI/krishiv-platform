@@ -1,0 +1,1 @@
+- Added: the notebook relay starts a session's Python kernel (`POST /internal/v1/kernels:start`) with a ticket to run: one live kernel a session, ended when its person loses a right to it or the session ends. `docker` installs set its image with `KRISHIV_NOTEBOOKS_KERNEL_IMAGE`.

@@ -2,8 +2,8 @@
 // Copyright 2026 Krishiv AI
 //! Kernels: the rows of `notebook_kernels` as the API shows them, the list of live kernels, and the stop.
 //!
-//! A stop writes the state, the `kernel.state` event and the audit record in one transaction. Starting a kernel, and
-//! ending the sandbox of a stopped one, belong to the sandbox manager.
+//! A change writes the state, the `kernel.state` event and the audit record in one transaction. The sandbox of a
+//! kernel is `run`'s.
 
 use std::collections::HashMap;
 
@@ -46,7 +46,7 @@ pub(crate) struct KernelRow {
     pub(crate) id: Uuid,
     session_id: Uuid,
     file_id: Uuid,
-    person_id: Uuid,
+    pub(crate) person_id: Uuid,
     language: String,
     kernel_no: i32,
     state: String,
@@ -60,8 +60,12 @@ pub(crate) struct KernelRow {
 }
 
 impl KernelRow {
-    fn stopped(&self) -> bool {
+    pub(crate) fn stopped(&self) -> bool {
         self.state == "stopped"
+    }
+
+    pub(crate) fn starting(&self) -> bool {
+        self.state == "starting"
     }
 
     pub(crate) fn answer(self) -> Result<Kernel, ApiError> {
@@ -169,7 +173,18 @@ pub(crate) async fn stop_all(
     Ok(())
 }
 
-/// Stops one live kernel whose row the transaction holds: the state, its event and its audit record.
+/// A change to a kernel's row that is told and, but for `Ready`, audited.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Change {
+    /// The row was made.
+    Started,
+    /// Its sandbox runs.
+    Ready(Timestamp),
+    /// It stopped, for this reason.
+    Stopped(&'static str, Timestamp),
+}
+
+/// Stops one live kernel for a person's request.
 async fn stop(
     tx: &mut TenantTx,
     kernel: &KernelRow,
@@ -178,27 +193,72 @@ async fn stop(
     recorder: &Recorder,
     now: Timestamp,
 ) -> Result<KernelRow, StoreError> {
-    let stopped: KernelRow = sqlx::query_as(concat!(
-        "UPDATE notebook_kernels k SET state = 'stopped', stage = NULL, reason = $2, stops_at = NULL, \
-         stop_reason = NULL, since = ",
-        at!("$3"),
-        ", version = k.version + 1 WHERE k.id = $1 RETURNING ",
-        kernel_columns!()
-    ))
-    .bind(kernel.id)
-    .bind(why.as_str())
-    .bind(now.as_microsecond())
-    .fetch_one(&mut **tx)
-    .await?;
-    let id = KernelId::from_uuid(stopped.id).to_string();
-    let session = NotebookSessionId::from_uuid(stopped.session_id).to_string();
-    let file = FileId::from_uuid(stopped.file_id).to_string();
-    let person = principal(tx, stopped.person_id).await?.id;
+    change(
+        tx,
+        kernel,
+        Change::Stopped(why.as_str(), now),
+        By::Caller(caller.principal_id, recorder),
+        caller.principal_id,
+    )
+    .await
+}
+
+/// Changes one kernel whose row the transaction holds: the state, its event and its audit record.
+pub(crate) async fn change(
+    tx: &mut TenantTx,
+    kernel: &KernelRow,
+    what: Change,
+    by: By<'_>,
+    actor: Uuid,
+) -> Result<KernelRow, StoreError> {
+    let changed: KernelRow = match what {
+        Change::Started => kernel.clone(),
+        Change::Ready(now) => {
+            sqlx::query_as(concat!(
+                "UPDATE notebook_kernels k SET state = 'ready', stage = NULL, since = ",
+                at!("$2"),
+                ", version = k.version + 1 WHERE k.id = $1 RETURNING ",
+                kernel_columns!()
+            ))
+            .bind(kernel.id)
+            .bind(now.as_microsecond())
+            .fetch_one(&mut **tx)
+            .await?
+        }
+        Change::Stopped(why, now) => {
+            sqlx::query_as(concat!(
+                "UPDATE notebook_kernels k SET state = 'stopped', stage = NULL, reason = $2, stops_at = NULL, \
+                 stop_reason = NULL, since = ",
+                at!("$3"),
+                ", version = k.version + 1 WHERE k.id = $1 RETURNING ",
+                kernel_columns!()
+            ))
+            .bind(kernel.id)
+            .bind(why)
+            .bind(now.as_microsecond())
+            .fetch_one(&mut **tx)
+            .await?
+        }
+    };
+    let id = KernelId::from_uuid(changed.id).to_string();
+    let session = NotebookSessionId::from_uuid(changed.session_id).to_string();
+    let file = FileId::from_uuid(changed.file_id).to_string();
+    let person = principal(tx, changed.person_id).await?.id;
     let workspace: Uuid =
         sqlx::query_scalar("SELECT workspace_id FROM notebook_kernels WHERE id = $1")
-            .bind(stopped.id)
+            .bind(changed.id)
             .fetch_one(&mut **tx)
             .await?;
+    let mut data = json!({
+        "kernel_id": id,
+        "session_id": session,
+        "file_id": file,
+        "person_id": person,
+        "state": changed.state,
+    });
+    if let Change::Stopped(why, _) = what {
+        data["reason"] = json!(why);
+    }
     outbox::append(
         tx,
         &NewEvent {
@@ -206,36 +266,62 @@ async fn stop(
             kind: "kernel.state".to_owned(),
             workspace_id: Some(workspace),
             subject_type: "kernel".to_owned(),
-            subject_id: stopped.id,
-            seq: stopped.version,
-            actor: json!({ "principal_id": caller.principal_id.to_string() }).to_string(),
-            data: json!({
-                "kernel_id": id,
-                "session_id": session,
-                "file_id": file,
-                "person_id": person,
-                "state": "stopped",
-                "reason": why.as_str(),
-            })
-            .to_string(),
+            subject_id: changed.id,
+            seq: changed.version,
+            actor: json!({ "principal_id": actor.to_string() }).to_string(),
+            data: data.to_string(),
             schema: 1,
         },
     )
     .await?;
-    record(
-        tx,
-        "kernel.stop",
-        "kernel",
-        &id,
-        By::Caller(caller.principal_id, recorder),
-        &[
-            ("session_id", &session),
-            ("person_id", &person),
-            ("reason", why.as_str()),
-        ],
-    )
-    .await?;
-    Ok(stopped)
+    let (action, why) = match what {
+        Change::Started => ("kernel.start", None),
+        Change::Ready(_) => return Ok(changed),
+        Change::Stopped(why, _) => ("kernel.stop", Some(why)),
+    };
+    let mut details = vec![
+        ("session_id", session.as_str()),
+        ("person_id", person.as_str()),
+    ];
+    // A platform's own record names its reason itself.
+    if let (Some(why), By::Caller(..)) = (why, &by) {
+        details.push(("reason", why));
+    }
+    record(tx, action, "kernel", &id, by, &details).await?;
+    Ok(changed)
+}
+
+/// The kernel's row, held.
+pub(crate) async fn kernel_by_id(
+    tx: &mut TenantTx,
+    kernel: Uuid,
+) -> Result<KernelRow, sqlx::Error> {
+    sqlx::query_as(concat!(
+        "SELECT ",
+        kernel_columns!(),
+        " FROM notebook_kernels k WHERE k.id = $1 FOR UPDATE OF k"
+    ))
+    .bind(kernel)
+    .fetch_one(&mut **tx)
+    .await
+}
+
+/// The session's live kernel of `language`.
+pub(crate) async fn live_kernel(
+    tx: &mut TenantTx,
+    session: Uuid,
+    language: &str,
+) -> Result<Option<KernelRow>, sqlx::Error> {
+    sqlx::query_as(concat!(
+        "SELECT ",
+        kernel_columns!(),
+        " FROM notebook_kernels k WHERE k.session_id = $1 AND k.language = $2 AND k.state <> 'stopped' \
+         ORDER BY k.kernel_no DESC LIMIT 1"
+    ))
+    .bind(session)
+    .bind(language)
+    .fetch_optional(&mut **tx)
+    .await
 }
 
 /// A live kernel with the names the list shows.
@@ -322,6 +408,7 @@ impl Notebooks {
                 .map_err(store_error)?
         };
         tx.commit().await.map_err(store_error)?;
+        self.end_sandbox(caller, workspace, row.id).await;
         row.answer()
     }
 

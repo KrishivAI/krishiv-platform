@@ -235,6 +235,17 @@ impl SandboxSettings {
             (None, None) => Ok(None),
         }
     }
+
+    /// What a Python notebook kernel runs from; `None`: these sandboxes run none.
+    pub(crate) fn kernel_image(&self) -> Option<Image> {
+        match self {
+            Self::Local(_) => Some(Image::Host),
+            Self::Docker(docker) => docker.kernel_image.clone().map(|pinned| Image::Pinned {
+                reference: pinned.reference,
+                digest: pinned.digest,
+            }),
+        }
+    }
 }
 
 /// What the manager is made of besides its settings.

@@ -9,6 +9,7 @@ pub mod internal;
 pub mod kernels;
 pub mod presence;
 pub mod routes;
+mod run;
 pub mod seams;
 pub mod sessions;
 pub mod shapes;
@@ -17,3 +18,4 @@ pub mod tickets;
 mod common;
 
 pub use common::{MAX_SAVE_BYTES, Notebooks};
+pub use run::{KERNELS_PER_PERSON, KERNELS_PER_WORKSPACE};

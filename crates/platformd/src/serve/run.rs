@@ -361,6 +361,10 @@ impl Started {
             Arc::clone(&self.ready.metrics),
             at(staged.clone(), 1),
         );
+        let mut kernels = tokio::spawn(crate::notebooks_mount::keep_kernels(
+            self.notebooks,
+            at(staged.clone(), 1),
+        ));
         // Members of this machine reach the listener at its bound (loopback) address.
         let compute_internal_url = compute_internal_addr.map(|addr| format!("http://{addr}"));
         // The compute loop stops with the housekeeping loop, at the first stage (a pass has no bound either).
@@ -522,6 +526,9 @@ impl Started {
         }
         if let Err(e) = (&mut manager).await {
             log("sandbox_manager_failed", &e.to_string());
+        }
+        if let Err(e) = (&mut kernels).await {
+            log("notebook_kernels_failed", &e.to_string());
         }
         if let Err(e) = (&mut job_loops).await {
             log("job_loops_failed", &e.to_string());

@@ -13,6 +13,9 @@ use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFuture};
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::internal::{InternalAuth, InternalCaller, Program, ProgramCaller};
+use krishiv_platform_api::sandboxes::{
+    CreateSandbox, SandboxFuture, SandboxKey, SandboxService, SandboxState, SandboxView, StopReason,
+};
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
 use krishiv_platform_notebooks::routes::{entries, mount_notebooks};
 use krishiv_platform_notebooks::seams::{
@@ -21,11 +24,12 @@ use krishiv_platform_notebooks::seams::{
     UploadUrl,
 };
 use krishiv_platform_notebooks::{Notebooks, internal};
+use krishiv_platform_sandbox_backend::Image;
 use krishiv_platform_store::{Store, TenantTx};
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::{
     ApiError, ErrorCode, FileId, GitCopyId, KernelId, NotebookSessionId, PersonId, PlatformId,
-    WorkspaceId,
+    SandboxId, WorkspaceId,
 };
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -556,6 +560,7 @@ impl World {
             file,
             person,
             generation: None,
+            run: false,
         };
         self.fakes
             .with(|around| around.presented.insert(ticket.to_owned(), presented));
@@ -833,5 +838,215 @@ async fn a_ticket_reads_its_notebook_only_while_its_person_may() -> TestResult {
     assert_eq!(status, StatusCode::NOT_FOUND, "{answer}");
 
     assert_eq!(world.fakes.with(|a| a.read.len()), 1);
+    Ok(())
+}
+
+/// The sandbox manager of the kernel tests: what it was asked, and which sandboxes still run.
+#[derive(Default)]
+struct Boxes {
+    running: HashSet<SandboxId>,
+    created: Vec<SandboxId>,
+    stops: Vec<StopReason>,
+    /// The next create fails.
+    refuses: bool,
+}
+
+#[derive(Default)]
+struct Sandboxes(Mutex<Boxes>);
+
+impl std::fmt::Debug for Sandboxes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Sandboxes")
+    }
+}
+
+impl Sandboxes {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Boxes> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+fn running(id: SandboxId) -> SandboxView {
+    SandboxView {
+        id,
+        state: SandboxState::Running,
+        endpoint: None,
+        end: None,
+        stop: None,
+        problem: None,
+        finished_at: None,
+        results: Vec::new(),
+    }
+}
+
+fn unknown() -> ApiError {
+    ApiError::new(ErrorCode::NotFound, "no such sandbox")
+}
+
+impl SandboxService for Sandboxes {
+    fn create(&self, create: CreateSandbox) -> SandboxFuture<'_, SandboxView> {
+        Box::pin(async move {
+            let mut boxes = self.lock();
+            if boxes.refuses {
+                return Err(ApiError::new(ErrorCode::Unavailable, "no room"));
+            }
+            boxes.created.push(create.id);
+            boxes.running.insert(create.id);
+            Ok(running(create.id))
+        })
+    }
+
+    fn keep(&self, _: SandboxKey) -> SandboxFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn get(&self, key: SandboxKey) -> SandboxFuture<'_, SandboxView> {
+        Box::pin(async move {
+            let known = self.lock().running.contains(&key.id);
+            known.then(|| running(key.id)).ok_or_else(unknown)
+        })
+    }
+
+    fn set_compute(
+        &self,
+        _: SandboxKey,
+        _: krishiv_platform_types::ComputeId,
+    ) -> SandboxFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn stop(&self, key: SandboxKey, reason: StopReason) -> SandboxFuture<'_, ()> {
+        Box::pin(async move {
+            let mut boxes = self.lock();
+            if !boxes.running.remove(&key.id) {
+                return Err(unknown());
+            }
+            boxes.stops.push(reason);
+            Ok(())
+        })
+    }
+}
+
+/// The world with kernels, Ann's session of the notebook, and her ticket `anns-run`.
+async fn kernel_world() -> TestResult<(World, Arc<Sandboxes>, String)> {
+    let mut world = world().await?;
+    let sandboxes = Arc::new(Sandboxes::default());
+    world.notebooks = world
+        .notebooks
+        .clone()
+        .with_kernels(sandboxes.clone(), Image::Host);
+    let (status, answer) = world.open(world.ann).await?;
+    assert!(status.is_success(), "{answer}");
+    let session = text(&answer, "id")?.to_owned();
+    world.runs("anns-run", world.ann);
+    Ok((world, sandboxes, session))
+}
+
+impl World {
+    /// A ticket to run that the signer accepts as `person`'s.
+    fn runs(&self, ticket: &str, person: Uuid) {
+        self.present(ticket, person, self.file);
+        self.fakes.with(|around| {
+            if let Some(presented) = around.presented.get_mut(ticket) {
+                presented.run = true;
+            }
+        });
+    }
+
+    async fn start(&self, ticket: &str, session: &str) -> TestResult<(StatusCode, Value)> {
+        let body = json!({ "ticket": ticket, "session_id": session });
+        self.relay("kernels:start", body).await
+    }
+
+    async fn live_kernels(&self) -> TestResult<i64> {
+        self.count("SELECT count(*) FROM notebook_kernels WHERE state <> 'stopped'")
+            .await
+    }
+}
+
+#[tokio::test]
+async fn one_kernel_starts_for_the_tickets_person_and_only_them() -> TestResult {
+    let (world, sandboxes, session) = kernel_world().await?;
+    world.present("anns-read", world.ann, world.file);
+    world.runs("bobs-run", world.bob);
+    for (ticket, expected) in [
+        ("anns-read", StatusCode::FORBIDDEN),
+        ("forged", StatusCode::FORBIDDEN),
+        ("bobs-run", StatusCode::NOT_FOUND),
+    ] {
+        let (status, answer) = world.start(ticket, &session).await?;
+        assert_eq!(status, expected, "{ticket}: {answer}");
+    }
+    assert!(sandboxes.lock().created.is_empty());
+
+    let (first, second) = tokio::join!(
+        world.start("anns-run", &session),
+        world.start("anns-run", &session)
+    );
+    let (first, second) = (first?, second?);
+    assert_eq!(first.0, StatusCode::OK, "{}", first.1);
+    assert_eq!(second.0, StatusCode::OK, "{}", second.1);
+    assert_eq!(first.1["id"], second.1["id"]);
+    assert_eq!(sandboxes.lock().created.len(), 1);
+
+    world.notebooks.keep_kernels(false).await?;
+    let (_, answer) = world.start("anns-run", &session).await?;
+    assert_eq!(answer["state"], "ready", "{answer}");
+
+    let kernel = text(&answer, "id")?.to_owned();
+    let stop = format!("notebook-sessions/{session}/kernels/{kernel}:stop");
+    let (status, answer) = world.call(world.bob, "POST", &stop, None).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{answer}");
+    assert_eq!(sandboxes.lock().running.len(), 1);
+    let (status, answer) = world.call(world.ann, "POST", &stop, None).await?;
+    assert!(status.is_success(), "{answer}");
+    assert!(sandboxes.lock().running.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_kernel_ends_with_the_right_or_the_session_it_ran_for() -> TestResult {
+    for lost_right in [true, false] {
+        let (world, sandboxes, session) = kernel_world().await?;
+        let (status, answer) = world.start("anns-run", &session).await?;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        world.notebooks.keep_kernels(true).await?;
+        assert_eq!(world.live_kernels().await?, 1);
+
+        if lost_right {
+            world
+                .fakes
+                .with(|around| around.strangers.insert(world.ann));
+        } else {
+            let path = format!("notebook-sessions/{session}");
+            let (status, answer) = world.call(world.ann, "DELETE", &path, None).await?;
+            assert!(status.is_success(), "{answer}");
+        }
+        world.notebooks.keep_kernels(true).await?;
+        assert_eq!(world.live_kernels().await?, 0, "lost right: {lost_right}");
+        assert!(
+            sandboxes.lock().running.is_empty(),
+            "lost right: {lost_right}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_start_that_fails_or_is_cut_off_leaves_no_live_kernel() -> TestResult {
+    let (world, sandboxes, session) = kernel_world().await?;
+    sandboxes.lock().refuses = true;
+    let (status, answer) = world.start("anns-run", &session).await?;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{answer}");
+    assert_eq!(world.live_kernels().await?, 0);
+
+    // As after a `platformd` that ended between the row and the sandbox: the manager does not know it.
+    sandboxes.lock().refuses = false;
+    let (status, answer) = world.start("anns-run", &session).await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    sandboxes.lock().running.clear();
+    world.clock.advance(SignedDuration::from_mins(2));
+    world.notebooks.keep_kernels(true).await?;
+    assert_eq!(world.live_kernels().await?, 0);
     Ok(())
 }

@@ -53,10 +53,10 @@ macro_rules! select_session {
 
 /// A row of `notebook_sessions`; times in microseconds since 1970.
 #[derive(Debug, Clone, sqlx::FromRow)]
-struct SessionRow {
+pub(crate) struct SessionRow {
     id: Uuid,
-    file_id: Uuid,
-    compute_id: Uuid,
+    pub(crate) file_id: Uuid,
+    pub(crate) compute_id: Uuid,
     compute: Option<String>,
     last_used_at: i64,
     ended_at: Option<i64>,
@@ -92,7 +92,7 @@ impl SessionRow {
     }
 
     /// The row when it is live, else the 410 or 404.
-    fn live(self, now: Timestamp) -> Result<Self, ApiError> {
+    pub(crate) fn live(self, now: Timestamp) -> Result<Self, ApiError> {
         match self.standing(now) {
             Standing::Live => Ok(self),
             Standing::Gone => Err(restarted()),
@@ -158,7 +158,7 @@ async fn open_session(
 }
 
 /// The caller's own session by its id.
-async fn own_session(
+pub(crate) async fn own_session(
     tx: &mut TenantTx,
     person: Uuid,
     session: Uuid,
@@ -174,7 +174,11 @@ async fn own_session(
 }
 
 /// Creating and ending the sessions of one person take turns: the limit is a count over their rows.
-async fn take_turn(tx: &mut TenantTx, workspace: Uuid, person: Uuid) -> Result<(), sqlx::Error> {
+pub(crate) async fn take_turn(
+    tx: &mut TenantTx,
+    workspace: Uuid,
+    person: Uuid,
+) -> Result<(), sqlx::Error> {
     sqlx::query(
         "SELECT pg_advisory_xact_lock(hashtextextended('notebook_sessions:' || $1::text || ':' || $2::text, 0))",
     )

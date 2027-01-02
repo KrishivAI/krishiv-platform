@@ -146,6 +146,7 @@ required.
 | `KRISHIV_SANDBOXES_DOCKER_CONNECT` | Required. Where the proxy reaches Spark Connect, as `host:port`. |
 | `KRISHIV_SANDBOXES_DOCKER_FLIGHT_SQL` | Optional. Where the proxy reaches Flight SQL, as `host:port`. |
 | `KRISHIV_SANDBOXES_DOCKER_IMAGE` | Optional. The image for a workspace that has set none. |
+| `KRISHIV_NOTEBOOKS_KERNEL_IMAGE` | Optional. The image of notebook Python kernels. Unset: no `docker` kernels. |
 | `KRISHIV_SANDBOXES_DOCKER_PROXY_CLOSED` | Optional. More ranges (`address/prefix`) closed to every sandbox, separated by commas. |
 | `KRISHIV_SANDBOXES_SINGLE_PERSON` | Optional. `true` when one person uses the install. Unset: several. |
 | `KRISHIV_SANDBOXES_WALL_EXTRA_PORTS` | Optional. More ports of this machine that no sandbox may reach, separated by commas. |

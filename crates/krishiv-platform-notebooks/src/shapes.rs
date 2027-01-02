@@ -263,6 +263,24 @@ pub enum NotebookFileVerb {
     Check,
 }
 
+/// `POST /internal/v1/kernels:start`.
+#[derive(Clone, Deserialize, ToSchema)]
+pub struct StartNotebookKernel {
+    /// The person's ticket to run the notebook, as the relay was given it.
+    pub ticket: String,
+    /// The person's session of that notebook.
+    pub session_id: String,
+}
+
+/// The ticket is a credential, so it is never printed.
+impl std::fmt::Debug for StartNotebookKernel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StartNotebookKernel")
+            .field("session_id", &self.session_id)
+            .finish_non_exhaustive()
+    }
+}
+
 /// `POST /internal/v1/notebook-files:authorize`.
 #[derive(Clone, Deserialize, ToSchema)]
 pub struct AuthorizeNotebookFile {

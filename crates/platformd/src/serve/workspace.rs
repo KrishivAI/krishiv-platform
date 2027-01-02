@@ -8,7 +8,7 @@ use krishiv_platform_api::ApiRouter;
 use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_computes::statement_api::StatementApi;
 use krishiv_platform_git::routes::mount_git;
-use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
+use krishiv_platform_notebooks::Notebooks;
 use krishiv_platform_records::queries::Queries;
 use krishiv_platform_store::Store;
 
@@ -22,7 +22,7 @@ pub(super) fn workspace_routes(
     router: ApiRouter<mounts::PublicState>,
     store: &Store,
     queries: &Queries,
-    signer: &TokenSignerSlot,
+    notebooks: &Notebooks,
     statements: Arc<StatementApi>,
     sizes: &SizeList,
 ) -> Result<ApiRouter<mounts::PublicState>, ServeError> {
@@ -30,7 +30,7 @@ pub(super) fn workspace_routes(
     let router = records::mount(router, store, queries)?;
     let router = cost::mount(router, store, sizes)?;
     let router = dashboards::mount(router, store, statements)?;
-    let router = notebooks::mount(router, store, signer)?;
+    let router = notebooks::mount(router, notebooks)?;
     // The Git copies, their operations and conflicts.
     with_git(router, store)
 }
