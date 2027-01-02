@@ -16147,6 +16147,98 @@
         ],
         "type": "object"
       },
+      "ProjectDrift": {
+        "description": "What differs in the workspace from what was last deployed to a target.",
+        "properties": {
+          "checked_at": {
+            "description": "When the workspace was read.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "deployment": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProjectDeployment",
+                "description": "The deployment in force. Null before the first."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "items": {
+            "description": "The objects that differ, by address.",
+            "items": {
+              "$ref": "#/components/schemas/ProjectDriftItem"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "checked_at",
+          "items"
+        ],
+        "type": "object"
+      },
+      "ProjectDriftField": {
+        "description": "A field that differs.",
+        "properties": {
+          "deployed": {
+            "description": "The value as last deployed. Null when it was not set; a field that is null on one side and absent on the other\nis not listed."
+          },
+          "hidden": {
+            "description": "Whether the values are left out: both are null then. True for every field of a secret, and wherever either\nvalue, or the field's name, is one a plan would refuse as a secret.",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "Its name.",
+            "type": "string"
+          },
+          "now": {
+            "description": "The value now. Null when it is not set."
+          }
+        },
+        "required": [
+          "name",
+          "hidden",
+          "deployed",
+          "now"
+        ],
+        "type": "object"
+      },
+      "ProjectDriftItem": {
+        "description": "An object that was changed outside the project since it was last deployed.",
+        "properties": {
+          "address": {
+            "description": "Its address in the project, `kind/name`.",
+            "type": "string"
+          },
+          "change": {
+            "description": "`edited`: fields differ. `deleted`: the object is gone.",
+            "type": "string"
+          },
+          "fields": {
+            "description": "The fields that differ. Empty when the object is gone.",
+            "items": {
+              "$ref": "#/components/schemas/ProjectDriftField"
+            },
+            "type": "array"
+          },
+          "object_id": {
+            "description": "The object's id, or null when it is gone.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "address",
+          "change",
+          "fields"
+        ],
+        "type": "object"
+      },
       "ProjectPlan": {
         "description": "A plan, as `deployments:plan` answers it.",
         "properties": {
@@ -54054,6 +54146,94 @@
           }
         },
         "summary": "Compares the resolved resources of an uploaded bundle with what the target manages and what is there, checks every resource and the caller's rights, and stores the plan for a deployment. The first plan makes the project and the target. A plan with any problem is not stored: `400` lists them all.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/projects/{project}/targets/{target}/drift": {
+      "get": {
+        "operationId": "get_project_drift",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "On a target with a row for each person: whose row (`usr_...` or `sp_...`). Absent, the caller's own. Only an admin of the workspace may name another.",
+            "in": "query",
+            "name": "person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectDrift"
+                }
+              }
+            },
+            "description": "The differences, by address.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "What differs in the workspace from what was last deployed to the target: fields edited and objects deleted outside the project.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
