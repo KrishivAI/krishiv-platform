@@ -768,7 +768,7 @@ async fn may_use(
     compute: Uuid,
 ) -> Result<(), ApiError> {
     let decision = access
-        .decide_background(subject.org_id, subject.owner, subject.workspace_id, compute)
+        .decide_for_pipeline(subject.org_id, subject.owner, subject.workspace_id, compute)
         .await?;
     if matches!(decision, RunDecision::Allowed { .. }) {
         return Ok(());

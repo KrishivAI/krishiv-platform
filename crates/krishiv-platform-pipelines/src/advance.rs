@@ -40,7 +40,6 @@ use crate::{
 };
 
 mod lineage;
-use lineage::target_of;
 
 pub use lineage::Told;
 
@@ -874,20 +873,24 @@ impl Pipelines {
         .execute(&mut *tx)
         .await
         .map_err(sql_error)?;
-        let (mut datasets, mut states) = (Vec::new(), Vec::new());
+        let (mut datasets, mut states, mut tables) = (Vec::new(), Vec::new(), Vec::new());
         for member in plan.run.members.iter().filter(|m| runs(m)) {
             let chosen = filled.contains(&member.name.as_str());
             datasets.push(member.name.clone());
             states.push(if chosen { "queued" } else { "not_selected" });
+            tables.push(member.has_table());
         }
-        // A run that begins again keeps which commits lineage knows, and nothing else.
+        // A run that begins again keeps which commits lineage knows, and nothing else. The table is that of the version
+        // it runs: one that is a sink now still has the table it was before in `pipeline_datasets`.
         sqlx::query(
-            "INSERT INTO table_refreshes (org_id, workspace_id, update_id, dataset_name, dataset_id, state) \
-             SELECT $1, $2, $3, d.name, (SELECT p.id FROM pipeline_datasets p WHERE p.pipeline_id = $4 \
-             AND p.name = d.name), d.state \
-             FROM unnest($5::text[], $6::text[]) AS d(name, state) \
+            "INSERT INTO table_refreshes (org_id, workspace_id, update_id, dataset_name, dataset_id, state, \
+             target_table_id) \
+             SELECT $1, $2, $3, d.name, p.id, d.state, CASE WHEN d.has_table THEN p.table_id END \
+             FROM unnest($5::text[], $6::text[], $7::bool[]) AS d(name, state, has_table) \
+             LEFT JOIN pipeline_datasets p ON p.pipeline_id = $4 AND p.name = d.name \
              ON CONFLICT (org_id, workspace_id, update_id, dataset_name) DO UPDATE SET \
-             dataset_id = excluded.dataset_id, state = excluded.state, refresh_id = NULL, method = NULL, \
+             dataset_id = excluded.dataset_id, state = excluded.state, \
+             target_table_id = excluded.target_table_id, refresh_id = NULL, method = NULL, \
              reason = NULL, reason_text = NULL, error_class = NULL, started_at = NULL, committed_at = NULL, \
              ended_at = NULL",
         )
@@ -897,6 +900,7 @@ impl Pipelines {
         .bind(run.pipeline)
         .bind(&datasets)
         .bind(&states)
+        .bind(&tables)
         .execute(&mut *tx)
         .await
         .map_err(sql_error)?;
@@ -1795,21 +1799,19 @@ async fn datasets(tx: &mut TenantTx, run: &Run, said: &[DatasetRun]) -> Result<(
             // The engine names every dataset, those that were left out too.
             continue;
         }
-        sqlx::query(concat!(
+        sqlx::query(
             "INSERT INTO table_refreshes (org_id, workspace_id, update_id, dataset_name, state, refresh_id, method, \
-             reason, reason_text, error_class, committed_at, started_at, ended_at, target_table_id) \
+             reason, reason_text, error_class, committed_at, started_at, ended_at) \
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, \
              timestamptz 'epoch' + $11::bigint * interval '1 microsecond', \
-             CASE WHEN $5 <> 'queued' THEN now() END, CASE WHEN $12 THEN now() END, ",
-            target_of!("$13", "$4", "$3"),
-            ") ON CONFLICT (org_id, workspace_id, update_id, dataset_name) DO UPDATE SET state = excluded.state, \
+             CASE WHEN $5 <> 'queued' THEN now() END, CASE WHEN $12 THEN now() END) \
+             ON CONFLICT (org_id, workspace_id, update_id, dataset_name) DO UPDATE SET state = excluded.state, \
              refresh_id = excluded.refresh_id, method = excluded.method, reason = excluded.reason, \
              reason_text = excluded.reason_text, error_class = excluded.error_class, \
              committed_at = coalesce(table_refreshes.committed_at, excluded.committed_at), \
              started_at = coalesce(table_refreshes.started_at, excluded.started_at), \
-             ended_at = CASE WHEN $12 THEN coalesce(table_refreshes.ended_at, now()) END, \
-             target_table_id = coalesce(table_refreshes.target_table_id, excluded.target_table_id)"
-        ))
+             ended_at = CASE WHEN $12 THEN coalesce(table_refreshes.ended_at, now()) END",
+        )
         .bind(run.org)
         .bind(run.ws)
         .bind(run.id)
@@ -1822,7 +1824,6 @@ async fn datasets(tx: &mut TenantTx, run: &Run, said: &[DatasetRun]) -> Result<(
         .bind(&dataset.error_class)
         .bind(dataset.committed_us)
         .bind(dataset_is_over(state))
-        .bind(run.pipeline)
         .execute(&mut **tx)
         .await
         .map_err(sql_error)?;

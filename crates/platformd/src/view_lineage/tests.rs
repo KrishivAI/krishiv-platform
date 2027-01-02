@@ -479,13 +479,13 @@ async fn work_without_a_request_records_a_refused_run() -> TestResult {
         Ok::<_, Box<dyn Error>>(found)
     };
     let allowed = access
-        .decide_background(w.org, w.owner, w.ws, compute)
+        .decide_for_pipeline(w.org, w.owner, w.ws, compute)
         .await
         .map_err(|e| e.message().to_owned())?;
     assert!(matches!(allowed, RunDecision::Allowed { .. }));
     assert_eq!(refused().await?, 0);
     let denied = access
-        .decide_background(w.org, other, w.ws, compute)
+        .decide_for_pipeline(w.org, other, w.ws, compute)
         .await
         .map_err(|e| e.message().to_owned())?;
     assert!(!matches!(denied, RunDecision::Allowed { .. }));
@@ -514,7 +514,7 @@ async fn work_without_a_request_goes_by_who_is_in_the_workspace() -> TestResult 
     let access = DecisionStatements::new(w.db.store.clone(), Arc::new(SystemClock));
     let allowed = async |who: Uuid| -> Result<bool, Box<dyn Error>> {
         let answer = access
-            .decide_background(w.org, who, w.ws, compute)
+            .decide_for_pipeline(w.org, who, w.ws, compute)
             .await
             .map_err(|e| e.message().to_owned())?;
         Ok(matches!(answer, RunDecision::Allowed { .. }))

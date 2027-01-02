@@ -351,8 +351,8 @@ impl DecisionStatements {
 
     /// The answer to `RUN` for the principal `principal_id` in work that no request asked for, such as a pipeline's
     /// checks: a refusal's record is written and committed with it. No request checked first that the principal is in
-    /// the workspace, so this does ([`decide_background_in`]).
-    pub(crate) async fn decide_background(
+    /// the workspace, so this does ([`decide_for_pipeline_in`]).
+    pub(crate) async fn decide_for_pipeline(
         &self,
         org_id: Uuid,
         principal_id: Uuid,
@@ -365,7 +365,7 @@ impl DecisionStatements {
             .await
             .map_err(|e| failure(&e))?;
         execute(&mut tx, "SAVEPOINT run_decision").await?;
-        let decided = decide_background_in(&mut tx, principal_id, workspace_id, compute_id)
+        let decided = decide_for_pipeline_in(&mut tx, principal_id, workspace_id, compute_id)
             .await
             .map_err(|e| failure(&e))?;
         let recorder = Recorder::default();
@@ -378,7 +378,7 @@ impl DecisionStatements {
 
     /// The answer to `RUN` for the principal `principal_id` whose request is over, such as a statement that waited for
     /// its compute: the decision its request got, read again, with a refusal's record written and committed with it.
-    async fn decide_again(
+    async fn decide_background(
         &self,
         org_id: Uuid,
         principal_id: Uuid,
@@ -536,7 +536,7 @@ async fn decide_in(
 /// a team's, and what an organization's administrator may do by that role is for managing, not for running work: it
 /// counts for nothing here. `None` also for a person who is not in the workspace. Another principal has no membership
 /// and goes by its grants.
-async fn decide_background_in(
+async fn decide_for_pipeline_in(
     tx: &mut TenantTx,
     principal_id: Uuid,
     workspace_id: Uuid,
@@ -808,7 +808,7 @@ impl StatementAccess for DecisionStatements {
         let (org, principal, workspace) = (owner.org_id, owner.principal, owner.workspace_id);
         match record {
             RefusalRecord::Decision => {
-                Box::pin(self.decide_again(org, principal, workspace, compute_id))
+                Box::pin(self.decide_background(org, principal, workspace, compute_id))
             }
             // Only a read-only call records its own end, so nothing asks here whether it may write.
             RefusalRecord::Caller => {
@@ -1280,7 +1280,7 @@ mod tests {
             .run_again(&owner, compute, RefusalRecord::Decision)
             .await?;
         assert_eq!(again, RunDecision::Allowed { may_write: true });
-        let unasked = access.decide_background(org, person, ws, compute).await?;
+        let unasked = access.decide_for_pipeline(org, person, ws, compute).await?;
         assert!(
             !matches!(unasked, RunDecision::Allowed { .. }),
             "{unasked:?}"

@@ -100,7 +100,7 @@ impl ComputeChecks {
         };
         let decision = self
             .access
-            .decide_background(
+            .decide_for_pipeline(
                 subject.org_id,
                 subject.owner,
                 subject.workspace_id,
