@@ -28,8 +28,8 @@ const query = (name: string, { sql, version }: Held, title = name): Json => ({
 
 /**
  * The workspace's saved queries, held in `held` (name → text and version). Every read of one lands in `reads`, every
- * write in `writes`; `refuse` makes the writes of a name answer 412, `fail` 503, `failRead` its reads 503; `slow.ms`
- * holds every write's answer that long; `hold()` holds every write's answer until the function it returns is called.
+ * write in `writes`; `refuse` makes the writes of a name answer 412, `fail` 503, `failRead` its reads 503;
+ * `hold()` holds every write's answer until the function it returns is called.
  */
 async function savedQueries(page: Page, held: Record<string, Held>) {
   const reads: string[] = [];
@@ -38,7 +38,6 @@ async function savedQueries(page: Page, held: Record<string, Held>) {
   const refuse = new Set<string>();
   const fail = new Set<string>();
   const failRead = new Set<string>();
-  const slow = { ms: 0 };
   let waits: Promise<void> | undefined;
   const hold = (): (() => void) => {
     let release = () => {};
@@ -71,7 +70,6 @@ async function savedQueries(page: Page, held: Record<string, Held>) {
       const { sql, title } = body.document;
       const ifMatch = (await req.allHeaders())["if-match"];
       writes.push({ method: req.method(), name, sql, ifMatch });
-      if (slow.ms) await new Promise((r) => setTimeout(r, slow.ms));
       if (waits) await waits;
       if (fail.has(name)) return route.fulfill(down);
       const before = held[name]?.version ?? 0;
@@ -83,7 +81,7 @@ async function savedQueries(page: Page, held: Record<string, Held>) {
       return route.fulfill({ status: req.method() === "POST" ? 201 : 200, json: query(name, next, title) });
     },
   );
-  return { held, reads, writes, refuse, fail, failRead, slow, hold };
+  return { held, reads, writes, refuse, fail, failRead, hold };
 }
 
 async function openEditor(page: Page, path: string, held: Record<string, Held> = {}) {
@@ -523,15 +521,16 @@ test("a held move whose write is slow says so, then goes once the write is throu
   });
   await page.goto("/w/acme/sql/query:a");
   await expect(saved(page)).toHaveText("Saved");
-  fs.slow.ms = 3_000;
+  const write = fs.hold();
   await fs.editor.click();
   await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.insertText(" + 1");
   await tablist(page).getByRole("tab", { name: "b" }).click();
   const slow = page.getByRole("alert").filter({ hasText: "Still saving, so this tab stays" });
-  await expect(slow).toBeVisible({ timeout: 2_500 });
+  await expect(slow).toBeVisible();
   await expect(page).toHaveURL(at("a"));
-  await expect(page).toHaveURL(at("b"), { timeout: 5_000 });
+  write();
+  await expect(page).toHaveURL(at("b"));
   await expect(slow).toBeHidden();
   expect(fs.writes.map((w) => w.sql)).toEqual(["SELECT 1 + 1"]);
 });
@@ -549,7 +548,7 @@ test("Back held by a write on its way goes back once written, and Forward still 
   // "Saved" alone may still be a's: b's text says it is open (the editor is read-only until then).
   await expect(fs.editor).toContainText("SELECT 'b'");
   await expect(saved(page)).toHaveText("Saved");
-  fs.slow.ms = 2_000;
+  const write = fs.hold();
   await fs.editor.click();
   await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.insertText(" + 1");
@@ -564,7 +563,8 @@ test("Back held by a write on its way goes back once written, and Forward still 
   await expect.poll(() => fs.writes.map((w) => w.sql)).toEqual(["SELECT 'b' + 1"]);
   await expect(page).toHaveURL(at("b"));
   await expect(saved(page)).toHaveText("Saving…");
-  await expect(page).toHaveURL(at("a"), { timeout: 5_000 });
+  write();
+  await expect(page).toHaveURL(at("a"));
   expect(fs.writes.map((w) => w.sql)).toEqual(["SELECT 'b' + 1"]);
   // The replay went back through history: b is still ahead, not a new entry behind.
   await page.goForward();
