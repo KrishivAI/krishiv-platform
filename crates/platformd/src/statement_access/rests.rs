@@ -7,7 +7,7 @@
 use krishiv_platform_api::Caller;
 use krishiv_platform_api::access::HoldsCheck;
 use krishiv_platform_api::audited::Recorder;
-use krishiv_platform_computes::statement_api::{AgentCall, RefusalRecord, RestsOn};
+use krishiv_platform_computes::statement_api::{AgentCall, RefusalRecord, RefusedAgain, RestsOn};
 use krishiv_platform_computes::statements::Owner;
 use krishiv_platform_mcp::DataTools;
 use krishiv_platform_mcp::errors::{TOKEN_NOT_LIVE, invalid_argument, tool_disabled};
@@ -39,7 +39,7 @@ impl DecisionStatements {
         compute_id: Uuid,
         rests: &RestsOn,
         record: RefusalRecord,
-    ) -> Result<Option<ApiError>, ApiError> {
+    ) -> Result<Option<RefusedAgain>, ApiError> {
         let compute = Refused::Compute(compute_id);
         // Before the transaction: the check takes a connection of its own.
         let unread = match rests.volume {
@@ -96,7 +96,11 @@ impl DecisionStatements {
             .await?;
         }
         commit(tx, recorded).await?;
-        Ok(Some(answer))
+        Ok(Some(RefusedAgain {
+            answer,
+            reason,
+            chain: None,
+        }))
     }
 
     /// Whether `owner` holds `READ` on `volume`.
@@ -278,7 +282,7 @@ mod tests {
             let asked = self
                 .access
                 .still_rests(&self.owner, self.compute, rests, record);
-            Ok(asked.await?.map(|e| e.code()))
+            Ok(asked.await?.map(|refused| refused.answer.code()))
         }
 
         /// The object kind and the reason of each recorded refusal.
@@ -365,7 +369,7 @@ mod tests {
             .access
             .still_rests(&stranger, w.compute, &token(live), RefusalRecord::Caller)
             .await?;
-        assert_eq!(asked.map(|e| e.code()), Some(gone));
+        assert_eq!(asked.map(|refused| refused.answer.code()), Some(gone));
         w.exec(
             "DELETE FROM api_tokens WHERE org_id = $1 AND id = $3 AND $2 <> $3",
             &[live],

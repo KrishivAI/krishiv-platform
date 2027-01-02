@@ -15,8 +15,8 @@ use krishiv_platform_computes::claims::ComputeKey;
 use krishiv_platform_computes::start::Outside;
 use krishiv_platform_computes::statement_api::{
     ActAs, CancelAnswer, Column, EngineFailure, LoadEnd, NoAnswer, Page, PageLimits, PageRead,
-    Progress, RefusalRecord, RestsOn, ResultTypes, RunDecision, StatementAccess, StatementApi,
-    StatementEngine, Submission, Submitted, TableLoad, Target, load_page, run_load,
+    Progress, RefusalRecord, RefusedAgain, RestsOn, ResultTypes, RunDecision, StatementAccess,
+    StatementApi, StatementEngine, Submission, Submitted, TableLoad, Target, load_page, run_load,
 };
 use krishiv_platform_computes::statements::{
     MEMBER_LOST, NOT_RUN, OUTCOME_UNKNOWN, Owner, RUN_REFUSED, Sqlstate, WRITE_REFUSED,
@@ -158,9 +158,13 @@ struct Rests {
 }
 
 impl Rests {
-    fn still(&self, rests: &RestsOn, record: RefusalRecord) -> Option<ApiError> {
+    fn still(&self, rests: &RestsOn, record: RefusalRecord) -> Option<RefusedAgain> {
         held(&self.asked).push((rests.clone(), record));
-        held(&self.ended).map(|code| ApiError::new(code, "ended"))
+        held(&self.ended).map(|code| RefusedAgain {
+            answer: ApiError::new(code, "ended"),
+            reason: "ended",
+            chain: None,
+        })
     }
 }
 
@@ -211,9 +215,19 @@ impl StatementAccess for Access {
         _compute_id: Uuid,
         rests: &'a RestsOn,
         record: RefusalRecord,
-    ) -> BoxFuture<'a, Result<Option<ApiError>, ApiError>> {
+    ) -> BoxFuture<'a, Result<Option<RefusedAgain>, ApiError>> {
         let ended = self.rests.still(rests, record);
         Box::pin(async move { Ok(ended) })
+    }
+
+    fn record_refusal<'a>(
+        &'a self,
+        _owner: &'a Owner,
+        _compute_id: Uuid,
+        _reason: &'static str,
+        _chain: Option<&'a serde_json::Value>,
+    ) -> BoxFuture<'a, Result<(), ApiError>> {
+        Box::pin(async { Ok(()) })
     }
 
     fn outside(&self, _org_id: Uuid) -> BoxFuture<'_, Result<Outside, ApiError>> {

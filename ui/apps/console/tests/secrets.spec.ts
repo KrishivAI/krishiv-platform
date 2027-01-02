@@ -47,6 +47,11 @@ async function fillNew(page: Page) {
   return form;
 }
 
+/** The form has left the page. A closed dialog stays in it for a moment, hidden, and a role finds only what is shown. */
+async function closed(page: Page) {
+  await expect(page.locator("dialog textarea")).toHaveCount(0);
+}
+
 /** The value is nowhere a person, another page or a later visit could read it. */
 async function nowhere(page: Page) {
   const found = await page.evaluate((value) => {
@@ -101,6 +106,7 @@ test("New secret sends the value once, without a key, and keeps it nowhere", asy
   });
   expect(sent[0]?.request.headers()["idempotency-key"]).toBeUndefined();
   expect(stubs.sent.filter((s) => `${s.request.url()}${s.request.postData() ?? ""}`.includes(VALUE))).toHaveLength(1);
+  await closed(page);
   await nowhere(page);
 });
 
@@ -143,7 +149,9 @@ test("a refused value stays to be sent again, and is gone when the form closes",
   await form.getByRole("button", { name: "Create secret" }).click();
   await expect(form.getByRole("alert")).toContainText("You may not create secrets in this schema.");
   await expect(form.getByRole("textbox", { name: "Value" })).toHaveValue(VALUE);
+  await expect(page.locator("dialog textarea")).toHaveCount(1);
   await form.getByRole("button", { name: "Cancel" }).click();
+  await closed(page);
   await nowhere(page);
   await page.getByRole("button", { name: "New secret" }).click();
   await expect(form.getByRole("textbox", { name: "Value" })).toHaveValue("");
@@ -179,6 +187,7 @@ test("Replace value sends the new value with the secret's kind and host", async 
   expect(sent).toHaveLength(1);
   expect(sent[0]?.request.postDataJSON()).toEqual({ value: VALUE, kind: "git_credential", host: "github.com" });
   expect(sent[0]?.request.headers()["idempotency-key"]).toBeUndefined();
+  await closed(page);
   await nowhere(page);
 });
 
@@ -252,8 +261,21 @@ test("Delete asks for the name, says the value is gone for good, and sends the v
   await expect(page.getByRole("alert")).toContainText("Only the owner of pg_password");
   await expect(row(page, "pg_password")).toBeVisible();
 
-  // Already deleted by someone else: what was asked for is done.
+  // Deleted by someone else, or hidden from this person by now: the answer is the same, so no word of success.
   overrides[`DELETE ${path}`] = { status: 404, json: ERROR("not_found") };
+  overrides[`GET ${W}/secrets`] = { json: { items: [GIT] } };
+  await remove();
+  await expect(page.getByRole("alert")).toContainText("no longer exists, or you can no longer see it");
+  await expect(page.getByText("Deleted pg_password.")).toHaveCount(0);
+  await expect(row(page, "pg_password")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "New secret" })).toBeFocused();
+
+  overrides[`GET ${W}/secrets`] = { json: { items: [PG, GIT] } };
+  overrides[`DELETE ${path}`] = {
+    json: { id: PG.id, kind: "secret", full_name: PG.full_name, in_trash: false },
+  };
+  await page.reload();
+  await expect(row(page, "pg_password")).toBeVisible();
   overrides[`GET ${W}/secrets`] = { json: { items: [GIT] } };
   await remove();
   await expect(page.getByRole("status").getByText("Deleted pg_password.")).toBeVisible();

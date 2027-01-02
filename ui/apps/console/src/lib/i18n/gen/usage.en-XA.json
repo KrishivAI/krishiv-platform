@@ -43,7 +43,8 @@
     "one": "[Thé çöšt šö fár, áñd thé çöšt öf thé lášt füll dáý för éáçh dáý léft, át thé rátéš šét ñöw. ···································]",
     "other": "[Thé çöšt šö fár, áñd thé médîáñ dáîlý çöšt öf thé lášt {count} dáýš för éáçh dáý léft, át thé rátéš šét ñöw. Å dáý wîthöüt üšé çöüñtš áš 0. ······················································]"
   },
-  "expectedNoRate": "[Thé çöšt áñd thé éxpéçtéd çöšt áré ñöt kñöwñ, béçáüšé théšé šîzéš hávé ñö ráté: {sizes}. ··································]",
+  "costsMissing": "[Thé çöšt áñd thé éxpéçtéd çöšt áré ñöt kñöwñ, béçáüšé théšé šîzéš hávé ñö ráté: {sizes}. ··································]",
+  "expectedNoRate": "[Thé éxpéçtéd çöšt îš ñöt kñöwñ, béçáüšé théšé šîzéš hávé ñö ráté: {sizes}. ····························]",
   "ownOnly": "[Öñlý ýöür öwñ üšé ·····]",
   "usedBy": "[Üšéd bý ·]",
   "byPerson": "[péršöñ ·]",

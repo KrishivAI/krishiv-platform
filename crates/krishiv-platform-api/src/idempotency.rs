@@ -2,13 +2,13 @@
 // Copyright 2026 Krishiv AI
 //! `Idempotency-Key` on `POST` (table `idempotency_keys`).
 //!
-//! **Reserve, then commit.** [`idempotency`] (the middleware, on every mounted route) reserves the key in a
-//! transaction of its own that commits the request's hash, a fresh `reservation_id` and a 60-second lease, renewed
-//! every 20 seconds while the handler runs. The handler's change stores the answer in **its own** transaction with
-//! [`commit`], which updates the row only `WHERE reservation_id = <its own> AND state = 'reserved'` and rolls the
-//! whole change back when no row changed: a first handler slower than its lease and the request that took the key
-//! over cannot both make the change. After the handler, the middleware deletes the reservation if it is still
-//! `reserved`, so any answer whose change did not commit frees the key.
+//! **Reserve, then commit.** [`idempotency`] (the middleware, on every mounted `POST` that needs a credential)
+//! reserves the key in a transaction of its own that commits the request's hash, a fresh `reservation_id` and a
+//! 60-second lease, renewed every 20 seconds while the handler runs. The handler's change stores the answer in **its
+//! own** transaction with [`commit`], which updates the row only `WHERE reservation_id = <its own> AND state =
+//! 'reserved'` and rolls the whole change back when no row changed: a first handler slower than its lease and the
+//! request that took the key over cannot both make the change. After the handler, the middleware deletes the
+//! reservation if it is still `reserved`, so any answer whose change did not commit frees the key.
 //!
 //! The same key again: with the same request after it finished, the stored answer ([`StoredAnswer`]: status,
 //! body, `Location` and `ETag`) with `Idempotency-Replayed: true` (for a `202` that is the operation, so no second
@@ -20,7 +20,8 @@
 //! **An answer with a secret that is shown once** is never stored: its change stores [`StoredAnswer::shown_once`], and
 //! the same key again is `409` [`ANSWER_SHOWN_ONCE`] with `Idempotency-Replayed: true`. Nothing is done a second time.
 //!
-//! A `POST` without a [`Caller`] (sign-in) or without the header is not touched. **A request that ends before
+//! A `POST` that needs no credential (sign-in), one whose body carries a secret
+//! ([`crate::RouteEntry::secret_request`]) and one without the header are not touched. **A request that ends before
 //! its answer** (the frame's deadline, or the client gone, both of which drop the handler) frees its key too: a
 //! guard spawns the release when the middleware is dropped. A release is always safe: it deletes only a row still
 //! `reserved` under its own `reservation_id`, so an answer stored first is kept, and a commit in flight holds the

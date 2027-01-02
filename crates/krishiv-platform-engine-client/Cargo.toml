@@ -13,20 +13,21 @@ workspace = true
 
 [dependencies]
 http = { workspace = true }
+http-body-util = { workspace = true }
 krishiv-platform-types = { workspace = true }
 prost = { workspace = true, features = ["std"] }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 tonic = { workspace = true, features = ["channel", "tls-aws-lc"] }
 tokio = { workspace = true, features = ["sync"] }
 tokio-stream = { workspace = true, features = ["net"], optional = true }
-tower-service = { workspace = true, optional = true }
+tower-service = { workspace = true }
 zeroize = { workspace = true }
 
 [features]
 # The in-process fake engine (src/fake.rs), for tests of this crate and of its users; never in a product build.
 fake = [
   "dep:tokio-stream",
-  "dep:tower-service",
   "tokio/net",
   "tokio/rt",
   "tonic/router",

@@ -22,6 +22,7 @@ use krishiv_platform_api::Caller;
 use krishiv_platform_api::access::AccessCheck as _;
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_catalog::names::name_key;
+use krishiv_platform_catalog::volumes::api::FileEntry;
 use krishiv_platform_catalog::volumes::handles::void_older_generations;
 use krishiv_platform_catalog::volumes::route::Files as VolumeFiles;
 use krishiv_platform_computes::compute_api;
@@ -32,9 +33,10 @@ use krishiv_platform_identity::signer::{NotebookTicket, Signer};
 use krishiv_platform_kernel_relay::{KeyList, Subject, TicketKeys};
 use krishiv_platform_notebooks::Notebooks;
 use krishiv_platform_notebooks::seams::{
-    ComputeFacts, ComputePick, Computes, Contents, FileFacts, Files, Presented, SeamFuture,
-    TicketClaims, TicketMint, TicketSubject,
+    ComputeFacts, ComputePick, Computes, Contents, ContentsRead, FileFacts, Files, Presented,
+    SeamFuture, TicketClaims, TicketMint, TicketSubject,
 };
+use krishiv_platform_notebooks::shapes::NotebookWriter;
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{ApiError, ErrorCode, PlatformId as _, WorkspaceId};
@@ -60,6 +62,33 @@ pub(crate) fn notebooks(store: &Store, signer: SignerSlot) -> Notebooks {
     )
 }
 
+/// What the notebook routes answer of `found`, which was looked up where `file` was.
+fn contents(
+    file: &FileFacts,
+    found: FileEntry,
+    url: Option<String>,
+    etag: Option<String>,
+) -> Result<ContentsRead, ApiError> {
+    // Another file may have taken the path since it was looked up.
+    if found.file_id.as_uuid() != file.id {
+        return Err(ApiError::not_found());
+    }
+    Ok(ContentsRead {
+        url,
+        etag,
+        path: found.path,
+        size: found.size,
+        version: found.version.to_string(),
+        modified_at: found.modified_at,
+        modified_by: found.modified_by.and_then(|who| {
+            Some(NotebookWriter {
+                id: who.id.to_string(),
+                name: who.name?,
+            })
+        }),
+    })
+}
+
 /// A notebook's bytes out of the volumes' store, as a download of the file.
 struct VolumeContents<B> {
     store: Store,
@@ -81,6 +110,35 @@ pub(crate) fn notebook_contents<B: StorageBackend + 'static>(
     })
 }
 
+impl<B: StorageBackend + 'static> VolumeContents<B> {
+    /// Where the live file is in the volume `file` was found in.
+    async fn path_in_volume(
+        &self,
+        caller: &Caller,
+        workspace: Uuid,
+        file: &FileFacts,
+    ) -> Result<String, ApiError> {
+        let mut tx = self
+            .store
+            .workspace(caller.org_id, workspace)
+            .await
+            .map_err(|e| failure(&e))?;
+        let found: Option<String> = sqlx::query_scalar(
+            "SELECT path FROM volume_files WHERE org_id = $1 AND workspace_id = $2 \
+             AND id = $3 AND volume_id = $4 AND version_seq > 0 AND deleted_at IS NULL",
+        )
+        .bind(caller.org_id)
+        .bind(workspace)
+        .bind(file.id)
+        .bind(file.volume)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(database)?;
+        tx.commit().await.map_err(|e| failure(&e))?;
+        found.ok_or_else(ApiError::not_found)
+    }
+}
+
 impl<B: StorageBackend + 'static> Contents for VolumeContents<B> {
     fn read_url<'a>(
         &'a self,
@@ -89,30 +147,30 @@ impl<B: StorageBackend + 'static> Contents for VolumeContents<B> {
         file: &'a FileFacts,
         seconds: u32,
         recorder: &'a Recorder,
-    ) -> SeamFuture<'a, String> {
+    ) -> SeamFuture<'a, ContentsRead> {
         Box::pin(async move {
-            let mut tx = self
-                .store
-                .workspace(caller.org_id, workspace)
-                .await
-                .map_err(|e| failure(&e))?;
-            let found: Option<String> = sqlx::query_scalar(
-                "SELECT path FROM volume_files WHERE org_id = $1 AND workspace_id = $2 \
-                 AND id = $3 AND volume_id = $4 AND version_seq > 0 AND deleted_at IS NULL",
-            )
-            .bind(caller.org_id)
-            .bind(workspace)
-            .bind(file.id)
-            .bind(file.volume)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(database)?;
-            tx.commit().await.map_err(|e| failure(&e))?;
-            let path = found.ok_or_else(ApiError::not_found)?;
-            self.files
+            let path = self.path_in_volume(caller, workspace, file).await?;
+            let (read, etag) = self
+                .files
                 .download(*caller, workspace, file.volume, &path, seconds, recorder)
-                .await
-                .map(|read| read.url)
+                .await?;
+            contents(file, read.file, Some(read.url), etag)
+        })
+    }
+
+    fn current<'a>(
+        &'a self,
+        caller: &'a Caller,
+        workspace: Uuid,
+        file: &'a FileFacts,
+    ) -> SeamFuture<'a, ContentsRead> {
+        Box::pin(async move {
+            let path = self.path_in_volume(caller, workspace, file).await?;
+            let found = self
+                .files
+                .current(*caller, workspace, file.volume, &path)
+                .await?;
+            contents(file, found, None, None)
         })
     }
 }
@@ -230,6 +288,10 @@ impl Files for GrantedFiles {
                         id: row.id,
                         volume: row.volume_id,
                         path: row.full_path(),
+                        volume_name: format!(
+                            "{}.{}.{}",
+                            row.catalog_name, row.schema_name, row.volume_name
+                        ),
                         may_write,
                     });
                 }

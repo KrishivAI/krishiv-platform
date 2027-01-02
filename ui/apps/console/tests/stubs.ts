@@ -1980,8 +1980,6 @@ export const QUERIES = [
     query_id: "q_wait1",
     state: "queued",
     compute_id: "cmp-1",
-    // The API tags a live row only as job run, agent or other (no tags yet): what a person sees while a statement runs.
-    source: "other",
     statement_text: "SELECT region, percentile(temp_c, 0.95) FROM samples.fleet.readings GROUP BY region",
     submitted_at: "2026-11-28T17:40:40Z",
     // Asha's console statement runs it: its `:cancel` stops the query.
@@ -2183,6 +2181,7 @@ export const NOTEBOOK_SESSION = {
 export const relayNotebook = (token = "v1") => ({
   file_id: NB_FILE,
   volume: "me.files",
+  volume_id: "vol_notebooks",
   path: "reports/late devices.ipynb",
   version_token: token,
   size: 900,
@@ -2192,7 +2191,7 @@ export const relayNotebook = (token = "v1") => ({
 /** The notebook's kept versions (catalog `list_file_versions`), newest first: the head, Bea's earlier save and a write
  * from outside the platform. Volume and path go as one segment each. */
 export const NB_VERSIONS_PATH =
-  "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/volumes/me.files/files/reports%2Flate%20devices.ipynb/versions";
+  "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/volumes/vol_notebooks/files/reports%2Flate%20devices.ipynb/versions";
 export const NB_VERSIONS = {
   versions: [
     {
@@ -2862,6 +2861,8 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
         return HOME;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries":
         return queryList(url.searchParams);
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_wait1":
+        return QUERIES.find((r) => r.query_id === "q_wait1");
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_7f3a91":
         return QUERY_RECORD;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs":

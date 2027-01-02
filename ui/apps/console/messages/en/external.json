@@ -53,6 +53,7 @@
   "sessionsCount": "Sessions",
   "sessionsSince": "Since",
   "connectionRegister": "Register a database with it",
+  "connectionTopic": "Copy a topic",
   "connections": "Connections",
   "external": "External database",
   "externalTag": "External",

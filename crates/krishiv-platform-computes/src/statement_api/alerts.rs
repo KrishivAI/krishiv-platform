@@ -72,6 +72,7 @@ impl StatementApi {
             only_running: false,
             // Its owner's rights alone: no request asked for it.
             rests: RestsOn::default(),
+            turn: None,
         };
         go_on(self, &owner, outside, &row, run, self.clock.now()).await
     }

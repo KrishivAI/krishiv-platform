@@ -14,6 +14,15 @@ use crate::cause;
 use crate::row::{Row, parse_requested_by};
 use crate::seams::{AgentError, ResultsUnavailable};
 
+/// What one try to keep the results did.
+#[derive(Debug, Default)]
+pub(super) struct KeptResults {
+    /// The names that are kept now and were not before.
+    pub(super) names: Vec<FileName>,
+    /// One was not read or not kept, and a later try may do it: its agent is still needed.
+    pub(super) missed: bool,
+}
+
 /// How long all the results of one sandbox may take. The claim on it must outlast this and the calls around it.
 const RESULTS_LIMIT: Duration = Duration::from_secs(30);
 
@@ -37,16 +46,15 @@ impl Inner {
         Ok(())
     }
 
-    /// Keeps the results of a task whose command has ended. One that is not there, or cannot be kept, is left out: the
-    /// sandbox's end does not wait for it. After a manager that was cut short the next one does it again, and what is
-    /// kept already stays as it is.
+    /// Keeps the results of a task whose command has ended. One that is not there, or cannot be kept, is left out. The
+    /// sandbox's end waits only a short time for a later look to get one that was missed. After a manager that was cut
+    /// short the next one does it again, and what is kept already stays as it is.
     ///
-    /// Answers the names that are kept now and were not before. A write that ran out of time is not among them, though
-    /// it can still reach the store.
-    pub(super) async fn keep_results(&self, row: &Row) -> Vec<FileName> {
-        let mut names = Vec::new();
+    /// A write that ran out of time is not among the names of the answer, though it can still reach the store.
+    pub(super) async fn keep_results(&self, row: &Row) -> KeptResults {
+        let mut kept = KeptResults::default();
         let Some(sandbox) = row.sandbox.as_ref().filter(|_| has_results(row)) else {
-            return names;
+            return kept;
         };
         let all = async {
             if self.parts.results.is_none() {
@@ -67,18 +75,20 @@ impl Inner {
                     continue;
                 }
                 match self.keep_result(row, sandbox, &requested_by, result).await {
-                    Ok(true) => names.push(result.name.clone()),
+                    Ok(true) => kept.names.push(result.name.clone()),
                     Ok(false) => {}
                     Err(cause) => {
+                        kept.missed = true;
                         tracing::warn!(sandbox_id = %row.key.id, %cause, "a task's result is not kept");
                     }
                 }
             }
         };
         if tokio::time::timeout(RESULTS_LIMIT, all).await.is_err() {
+            kept.missed = true;
             tracing::warn!(sandbox_id = %row.key.id, "not all of a task's results were kept in time");
         }
-        names
+        kept
     }
 
     /// Whether it is kept; `false` when there is no such file.

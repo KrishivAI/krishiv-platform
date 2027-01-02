@@ -24,6 +24,7 @@ use super::load::LoadPlace;
 use super::params;
 use super::read::{PROGRESS_SLACK, Sent, console_row, follow, reattach, refusal_text, release};
 use super::start_row::{NotRenewed, renew};
+use super::turns::Turn;
 use super::{
     Caught, DEFAULT_RUN_WAIT_SECONDS, KEPT_RESULTS, RefusalRecord, RestsOn, RunDecision,
     RunRequest, StatementApi, StatementBody, body, caller, internal, invalid, store_internal, wait,
@@ -238,9 +239,11 @@ pub(super) async fn begin(
         may_write: allowed.may_write && !run.only_reads,
         created_at: now,
     };
-    let row = match statements::insert(&api.store, owner, &new).await {
-        Ok(Inserted::New) => console_row(api, owner, new.id).await?,
-        Ok(Inserted::Repeat(row)) => *row,
+    // Before the row can be seen: a repeat waits for this request's task.
+    let turn = api.turns.first(new.id);
+    let (row, turn) = match statements::insert(&api.store, owner, &new).await {
+        Ok(Inserted::New) => (console_row(api, owner, new.id).await?, turn),
+        Ok(Inserted::Repeat(row)) => (*row, None),
         Err(StatementError::KeyMismatch) => {
             return Err(HttpError(ApiError::new(
                 ErrorCode::IdempotencyMismatch,
@@ -262,6 +265,7 @@ pub(super) async fn begin(
         may_write: new.may_write,
         only_running: run.only_running,
         rests: allowed.rests.clone(),
+        turn,
     };
     go_on(api, owner, allowed.outside, &row, text, now).await?;
     Ok(row)
@@ -283,6 +287,8 @@ pub(super) struct RunText {
     pub(super) rests: RestsOn,
     /// Whether it is refused where it would start its compute.
     pub(super) only_running: bool,
+    /// The row's turn, when the request wrote the row; else its task waits for it.
+    pub(super) turn: Option<Turn>,
 }
 
 /// A committed row's way on: the start gate, then its submit in a task of its own. A refusal ends the row and is the
@@ -326,6 +332,7 @@ pub(super) async fn go_on(
                     trace: trace::current(),
                     may_write: run.may_write,
                     rests: run.rests,
+                    turn: run.turn,
                 };
                 // Detached: the console's `wait_timeout: 0` answers before the submit, and a client gone does
                 // not stop it.
@@ -524,6 +531,8 @@ struct Task {
     may_write: bool,
     /// What the request rests on besides the owner's `RUN`.
     rests: RestsOn,
+    /// Held until the row names its member; `None` until the task has it.
+    turn: Option<Turn>,
     text: String,
     catalog: Option<String>,
     schema: Option<String>,
@@ -540,10 +549,20 @@ impl Task {
 
     /// Waits for a serving member and submits to it; past the edge, or when the start is off, the row ends
     /// with the [`NotRun`] class of why (only while it names no member: a member recorded elsewhere is that caller's).
-    async fn drive(self) {
+    async fn drive(mut self) {
         let Some(edge) = submit_edge(self.row.created_at) else {
             return;
         };
+        if self.turn.is_none() {
+            self.turn = Some(self.api.turns.wait(self.row.id).await);
+            // The task before this one may have ended the row, or submitted it.
+            match statements::get(&self.api.store, &self.owner, self.row.id).await {
+                Ok(Some(row)) if row.state == StatementState::Pending => self.row = row,
+                Ok(_) => return,
+                // The steps below find what the row is.
+                Err(_) => {}
+            }
+        }
         loop {
             let now = self.api.clock.now();
             let waiting =
@@ -680,7 +699,7 @@ impl Task {
     }
 
     /// Records the member with the session's mode, then submits under the row's ids.
-    async fn submit(self, mut target: Target) {
+    async fn submit(mut self, mut target: Target) {
         let api = &self.api;
         let owner = &self.owner;
         let id = self.row.id;
@@ -689,6 +708,8 @@ impl Task {
         let (session, mode) = (target.session_id, target.mode);
         let found =
             statements::submitting(&api.store, owner, id, member_id, session, mode, now).await;
+        // The row says now where the statement went, which a repeat follows.
+        drop(self.turn.take());
         let (at, mode) = match found {
             Ok(Submitting::Recorded) => (None, mode),
             Ok(Submitting::Same(mode)) => (Some(member_id), mode),

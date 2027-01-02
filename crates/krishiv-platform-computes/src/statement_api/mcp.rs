@@ -46,7 +46,7 @@ use super::read::release;
 use super::rows::{self, RowError};
 use super::session_mode::{ENGINE_NOT_READ_ONLY, OPERATION_CANCELED, READ_ONLY};
 use super::start_row::{
-    NotAsked, NotRenewed, allowed_now, ask_start, end_unsubmitted, not_run, renew, stopped_before,
+    NotAsked, NotRenewed, ask_start, end_unsubmitted, not_run, renew, stopped_before,
 };
 use super::{AgentCall, RefusalRecord, RestsOn, StatementApi, internal, store_internal};
 use crate::claims::ComputeKey;
@@ -215,7 +215,74 @@ fn too_many_at_once() -> ApiError {
     .with_hint("Wait until one of them has answered, then call again.")
 }
 
-type Answer = oneshot::Sender<Result<McpRows, McpRefused>>;
+type Answer = oneshot::Sender<Answered>;
+
+/// What the task answers its caller.
+struct Answered {
+    result: Result<McpRows, McpRefused>,
+    /// A refusal whose record is the caller's to write.
+    refusal: Option<Box<UnreadRefusal>>,
+}
+
+impl From<Result<McpRows, McpRefused>> for Answered {
+    fn from(result: Result<McpRows, McpRefused>) -> Self {
+        Self {
+            result,
+            refusal: None,
+        }
+    }
+}
+
+/// Why a statement has no member to go to.
+struct NotReached {
+    why: McpRefused,
+    /// As [`Answered::refusal`].
+    refusal: Option<Box<UnreadRefusal>>,
+}
+
+impl From<McpRefused> for NotReached {
+    fn from(why: McpRefused) -> Self {
+        Self { why, refusal: None }
+    }
+}
+
+/// A refusal on its way to the caller, who records it with its call. Dropped before the caller has it, because the
+/// client hung up at any moment until then, it is recorded here instead: the call's own record then says cancelled.
+struct UnreadRefusal {
+    api: StatementApi,
+    owner: Owner,
+    compute_id: Uuid,
+    /// The record's reason and chain, as they were decided.
+    unread: Option<(&'static str, Option<Value>)>,
+}
+
+impl UnreadRefusal {
+    /// The caller has the refusal.
+    fn read(mut self) {
+        self.unread = None;
+    }
+}
+
+impl Drop for UnreadRefusal {
+    fn drop(&mut self) {
+        if let Some((reason, chain)) = self.unread.take()
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            let (api, owner, compute_id) = (self.api.clone(), self.owner, self.compute_id);
+            runtime.spawn(async move {
+                let recorded =
+                    api.access
+                        .record_refusal(&owner, compute_id, reason, chain.as_ref());
+                if let Err(error) = recorded.await {
+                    tracing::warn!(
+                        cause = error.cause().map(tracing::field::display),
+                        "the refusal of a statement whose client hung up was not recorded"
+                    );
+                }
+            });
+        }
+    }
+}
 
 /// Runs one statement and answers its rows. Dropping this future (the client hung up) cancels the statement.
 ///
@@ -255,11 +322,16 @@ pub async fn run_read_only(
         statement,
     };
     tokio::spawn(work.drive(answer));
-    answered.await.unwrap_or_else(|_| {
-        Err(McpRefused::NoAnswer(Cause::new(
+    let Ok(Answered { result, refusal }) = answered.await else {
+        return Err(McpRefused::NoAnswer(Cause::new(
             "the statement's task ended without an answer",
-        )))
-    })
+        )));
+    };
+    // From here to the record of the call nothing waits, so its client cannot hang up in between.
+    if let Some(refusal) = refusal {
+        refusal.read();
+    }
+    result
 }
 
 /// How a submitted statement stopped.
@@ -303,8 +375,9 @@ impl Work {
             act_as,
         } = match self.reach(&mut answer).await {
             Ok(reached) => reached,
-            Err(refused) => {
-                let _ = answer.send(Err(refused));
+            Err(NotReached { why, refusal }) => {
+                let result = Err(why);
+                let _ = answer.send(Answered { result, refusal });
                 return;
             }
         };
@@ -360,7 +433,7 @@ impl Work {
             () = self.over(&mut answer) => {
                 // The answer does not wait for the submit. The submit is followed to its end all the same: only
                 // then is there something to cancel, an end to write and a session to release.
-                let _ = answer.send(Ok(self.nothing_in_time()));
+                let _ = answer.send(Ok(self.nothing_in_time()).into());
                 let submitted = submit.await;
                 let mut target = submission.target;
                 let stopped = match submitted {
@@ -395,7 +468,7 @@ impl Work {
             Ok(Submitted::Refused(failure)) => self.failed(self.kept(failure)).await,
             Err(NoAnswer(cause)) => (Err(McpRefused::NoAnswer(cause)), Stopped::Unknown),
         };
-        let _ = answer.send(result);
+        let _ = answer.send(result.into());
         self.close(&target, stopped).await;
     }
 
@@ -421,13 +494,16 @@ impl Work {
         match recorded {
             Ok(true) => {}
             Ok(false) => {
-                let _ = answer.send(Err(McpRefused::NoAnswer(Cause::new(
-                    "the statement was ended while it was submitted",
-                ))));
+                let _ = answer.send(
+                    Err(McpRefused::NoAnswer(Cause::new(
+                        "the statement was ended while it was submitted",
+                    )))
+                    .into(),
+                );
                 return;
             }
             Err(e) => {
-                let _ = answer.send(Err(McpRefused::store(e)));
+                let _ = answer.send(Err(McpRefused::store(e)).into());
                 self.finish(&End::NotStarted).await;
                 return;
             }
@@ -491,13 +567,13 @@ impl Work {
                 (Err(McpRefused::NoAnswer(cause)), outcome_unknown())
             }
         };
-        let _ = answer.send(result);
+        let _ = answer.send(result.into());
         self.finish(&end).await;
     }
 
     /// Writes the row, asks for the compute's start and waits for a member: until the statement's time, or until
     /// the client hangs up. A row that gets no member ends here.
-    async fn reach(&self, answer: &mut Answer) -> Result<Reached, McpRefused> {
+    async fn reach(&self, answer: &mut Answer) -> Result<Reached, NotReached> {
         let api = &self.api;
         let now = api.clock.now();
         let new = NewStatement {
@@ -522,12 +598,14 @@ impl Work {
         match statements::insert(&api.store, &self.owner, &new).await {
             Ok(Inserted::New) => {}
             Ok(Inserted::Repeat(_)) | Err(StatementError::KeyMismatch) => {
-                return Err(McpRefused::api(
-                    internal("a new statement's key was used already").0,
-                ));
+                return Err(
+                    McpRefused::api(internal("a new statement's key was used already").0).into(),
+                );
             }
-            Err(StatementError::TooManyAtOnce) => return Err(McpRefused::api(too_many_at_once())),
-            Err(StatementError::Store(e)) => return Err(McpRefused::store(e)),
+            Err(StatementError::TooManyAtOnce) => {
+                return Err(McpRefused::api(too_many_at_once()).into());
+            }
+            Err(StatementError::Store(e)) => return Err(McpRefused::store(e).into()),
         }
         let ((member_id, address, act_as_statement), session_id) = match &self.statement.read_for {
             ReadFor::Tool { call, .. } => {
@@ -560,11 +638,12 @@ impl Work {
             }),
             Ok(Submitting::Other(..) | Submitting::Closed) => Err(McpRefused::NoAnswer(
                 Cause::new("the statement ended before its submit"),
-            )),
+            )
+            .into()),
             Err(e) => {
                 // Whether the member was recorded is not known; nothing was submitted.
                 self.finish(&End::NotStarted).await;
-                Err(McpRefused::store(e))
+                Err(McpRefused::store(e).into())
             }
         }
     }
@@ -587,13 +666,13 @@ impl Work {
 
     /// The session to submit in, once the owner's rights were read again ([`renew`]). A statement that may not go on
     /// ends its row, and so does one whose time is up, or whose client hung up, when the rights are read.
-    async fn still_allowed(&self, answer: &Answer, call: &AgentCall) -> Result<Uuid, McpRefused> {
+    async fn still_allowed(&self, answer: &Answer, call: &AgentCall) -> Result<Uuid, NotReached> {
         let (owner, compute) = (&self.owner, self.compute.compute_id);
         let rests = RestsOn {
             agent: Some(call.clone()),
             ..RestsOn::default()
         };
-        // The tool call has one record of its own, which says that it was refused while its client waits.
+        // The tool call has one record of its own, which says that it was refused if its client still waits.
         let record = RefusalRecord::Caller;
         let renewed = renew(
             &self.api,
@@ -607,20 +686,21 @@ impl Work {
         match renewed.await {
             Ok(_) if self.is_over(answer) => {
                 end_unsubmitted(&self.api, owner, self.id, &End::NotStarted).await;
-                Err(McpRefused::Starting)
+                Err(McpRefused::Starting.into())
             }
             Ok(now) => Ok(now.session_id),
-            Err(NotRenewed::Refused(error)) => {
-                if answer.is_closed() {
-                    // The call was recorded as cancelled when its client hung up, so the decision records this.
-                    let record = RefusalRecord::Decision;
-                    let _ = allowed_now(&self.api, owner, compute, &rests, record).await;
-                }
-                Err(McpRefused::api(error))
-            }
+            Err(NotRenewed::Refused(refused)) => Err(NotReached {
+                why: McpRefused::api(refused.answer),
+                refusal: Some(Box::new(UnreadRefusal {
+                    api: self.api.clone(),
+                    owner: *owner,
+                    compute_id: compute,
+                    unread: Some((refused.reason, refused.chain)),
+                })),
+            }),
             Err(NotRenewed::Unanswered(error)) => {
                 end_unsubmitted(&self.api, owner, self.id, &End::NotStarted).await;
-                Err(McpRefused::api(error))
+                Err(McpRefused::api(error).into())
             }
         }
     }

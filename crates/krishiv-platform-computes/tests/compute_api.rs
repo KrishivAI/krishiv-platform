@@ -23,7 +23,9 @@ use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::operation::Outcome;
 use krishiv_platform_api::task_session::{OpenAnswer, TaskSession, TaskSessions as _};
-use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
+use krishiv_platform_api::{
+    ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable, page,
+};
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::claims::{self, ComputeKey};
 use krishiv_platform_computes::compute_api::{
@@ -38,11 +40,11 @@ use krishiv_platform_computes::settings::{IdleRange, Limits, WorkspaceDefaults};
 use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_computes::start::{Outside, ask_stop};
 use krishiv_platform_computes::statement_api::{
-    ConnectEngine, ConnectSessions, KEEP_EVERY, RefusalRecord, RestsOn, RunDecision,
+    ConnectEngine, ConnectSessions, KEEP_EVERY, RefusalRecord, RefusedAgain, RestsOn, RunDecision,
     StatementAccess,
 };
 use krishiv_platform_engine_client::{AdminClient, fake, proto};
-use krishiv_platform_store::queue::housekeeping::BoxFuture;
+use krishiv_platform_store::queue::housekeeping::{BoxFuture, Step};
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::clock::SystemClock;
@@ -3918,7 +3920,7 @@ mod engine_views {
     async fn every_view_refuses_in_the_same_order() -> TestResult {
         let w = World::new().await?;
         let id = w.compute("etl", "shared", 'e').await?;
-        for view in ["sessions", "workload"] {
+        for view in ["queries", "sessions", "workload"] {
             let uri = format!("{}/etl/{view}", w.base());
             let refused = async |status: StatusCode, of: &str| -> TestResult {
                 let (got, headers, body) = w.read(&uri).await?;
@@ -3951,7 +3953,7 @@ mod engine_views {
         }
 
         w.running_member(id, ENDPOINTS).await?;
-        for view in ["sessions", "workload"] {
+        for view in ["queries", "sessions", "workload"] {
             // The member runs and nothing answers for it.
             let (status, _, body) = w.read(&format!("{}/etl/{view}", w.base())).await?;
             assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{view}: {body}");
@@ -3962,7 +3964,7 @@ mod engine_views {
             id,
         )
         .await?;
-        for view in ["sessions", "workload"] {
+        for view in ["queries", "sessions", "workload"] {
             let (status, _, body) = w.read(&format!("{}/etl/{view}", w.base())).await?;
             assert_eq!(status, StatusCode::NOT_FOUND, "{view}: {body}");
             assert_eq!(class(&body), "KRISHIV_COMPUTE_VIEW_UNAVAILABLE", "{view}");
@@ -4041,8 +4043,19 @@ mod engine_views {
 
         // With `RUN` alone another's session is one that is not there, and stays open.
         w.access.set(id, vec![Privilege::Run, Privilege::Use]);
+        assert_eq!(w.post(&close("none")).await?.0, StatusCode::NOT_FOUND);
+        assert_eq!(audit(&w).await?.0, [] as [Value; 0]);
         assert_eq!(w.post(&close("theirs")).await?.0, StatusCode::NOT_FOUND);
         assert_eq!(state("theirs").as_deref(), Some("open"));
+        assert_eq!(lacked(&w).await?, [compute_manage(id)]);
+        assert_eq!(
+            audit(&w).await?.0,
+            [json!([
+                "compute.session_close",
+                "denied",
+                "permission_denied"
+            ])]
+        );
         let (status, _, body) = w.post(&close("mine")).await?;
         assert!(status.is_success(), "{status}: {body}");
         assert_eq!(w.operation_state(&op_id(&body)?).await?, "succeeded");
@@ -4055,6 +4068,390 @@ mod engine_views {
         let (status, _, body) = w.post(&close("theirs")).await?;
         assert!(status.is_success(), "{status}: {body}");
         assert_eq!(state("theirs").as_deref(), Some("killed"));
+        Ok(())
+    }
+
+    /// The compute and the privilege of each refusal's record.
+    async fn lacked(w: &World) -> Result<Vec<(String, String)>, Box<dyn Error>> {
+        let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+        let rows = sqlx::query_as(
+            "SELECT object_id, privilege FROM audit_records \
+             WHERE org_id = $1 AND workspace_id = $2 AND outcome = 'denied' ORDER BY at",
+        )
+        .bind(w.org)
+        .bind(w.ws)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.rollback().await?;
+        Ok(rows)
+    }
+
+    fn compute_manage(id: Uuid) -> (String, String) {
+        (ComputeId::from_uuid(id).to_string(), "MANAGE".to_owned())
+    }
+
+    /// A query of `session`, running, as the fake engine lists it.
+    fn query(state: &mut fake::State, id: &str, session: &str, by: Uuid) {
+        // As a statement leaves it: the principal and its groups.
+        state
+            .owners
+            .insert(session.to_owned(), format!("{by}|analysts,ops"));
+        state.ops.insert(
+            id.to_owned(),
+            fake::Op {
+                text: "select 1".to_owned(),
+                responses: Vec::new(),
+                state: proto::OPERATION_STATE_RUNNING,
+                released: false,
+                error: None,
+                session: session.to_owned(),
+                detached: std::time::Instant::now(),
+                retry_buffer: None,
+                first: 0,
+                open: true,
+            },
+        );
+    }
+
+    #[tokio::test]
+    async fn a_cancel_stops_the_query_and_answers_its_operation() -> TestResult {
+        let w = World::new().await?;
+        let (id, fake) = running(&w).await?;
+        query(&mut fake.lock(), "mine", "s1", w.principal);
+        query(&mut fake.lock(), "theirs", "s2", AGENT);
+        let state = |of: &str| fake.lock().ops.get(of).map(|o| o.state);
+        let cancel = |session: &str, of: &str| {
+            format!("{}/etl/sessions/{session}/queries/{of}:cancel", w.base())
+        };
+        let running = Some(proto::OPERATION_STATE_RUNNING);
+        let cancelled = Some(proto::OPERATION_STATE_CANCELLED);
+
+        // With `RUN` alone another's query is one that is not there, and runs on.
+        w.access.set(id, vec![Privilege::Run, Privilege::Use]);
+        let (status, ..) = w.post(&cancel("s2", "theirs")).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(state("theirs"), running);
+        // The refusal is recorded, on the compute.
+        let (short, records) = audit(&w).await?;
+        assert_eq!(
+            short,
+            [json!([
+                "compute.query_cancel",
+                "denied",
+                "permission_denied"
+            ])]
+        );
+        assert_eq!(records.len(), 1, "{records:?}");
+        assert_eq!(lacked(&w).await?, [compute_manage(id)]);
+        // Nor is a query of another session than the one named; one that is not there leaves no record.
+        let (status, ..) = w.post(&cancel("s2", "mine")).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(audit(&w).await?.0.len(), 1);
+        let (status, _, body) = w.post(&cancel("s1", "mine")).await?;
+        assert!(status.is_success(), "{status}: {body}");
+        assert_eq!(w.operation_state(&op_id(&body)?).await?, "succeeded");
+        assert_eq!(state("mine"), cancelled);
+        // The accept and the end, each with its record.
+        assert_eq!(
+            audit(&w).await?.0[1..],
+            [
+                json!(["compute.query_cancel", "allowed", null]),
+                json!(["compute.query_cancel", "allowed", null]),
+            ]
+        );
+
+        w.access
+            .set(id, vec![Privilege::Manage, Privilege::Run, Privilege::Use]);
+        let (status, _, body) = w.post(&cancel("s2", "theirs")).await?;
+        assert!(status.is_success(), "{status}: {body}");
+        assert_eq!(state("theirs"), cancelled);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_queries_are_the_callers_own_without_manage_and_page_by_age() -> TestResult {
+        let w = World::new().await?;
+        let (id, fake) = running(&w).await?;
+        let at = |seconds| Some(proto::Timestamp { seconds, nanos: 0 });
+        let of = |id: &str, session: &str, principal: Uuid, submitted: i64| proto::AdminQuery {
+            query_id: id.to_owned(),
+            session_id: session.to_owned(),
+            principal: principal.to_string(),
+            state: "queued".to_owned(),
+            submitted: at(submitted),
+            ..Default::default()
+        };
+        let mut first = of("q1", "s1", w.principal, 1_766_000_100);
+        "running".clone_into(&mut first.state);
+        "READ".clone_into(&mut first.statement_class);
+        "SELECT * FROM t WHERE k = 'Ann' AND v > 10 -- Ann".clone_into(&mut first.text);
+        first.started = at(1_766_000_160);
+        let mut engines_own = of("q0", "s0", AGENT, 1);
+        "krishiv-platform".clone_into(&mut engines_own.principal);
+        fake.lock().admin_queries = vec![
+            of("q3", "s1", w.principal, 1_766_000_300),
+            engines_own,
+            first,
+            of("q2", "s2", AGENT, 1_766_000_200),
+        ];
+        let uri = format!("{}/etl/queries", w.base());
+        let (status, headers, body) = w.read(&uri).await?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+        assert_eq!(ids(&body, "id"), ["q1", "q2", "q3"], "{body}");
+        assert_eq!(
+            body["items"][0],
+            json!({
+                "id": "q1",
+                "session_id": "s1",
+                "principal": {"kind": "person", "id": PersonId::from_uuid(w.principal).to_string(),
+                              "name": "Asha", "agent": false},
+                "state": "running",
+                "statement_class": "READ",
+                "text": "SELECT * FROM t WHERE k = ? AND v > ?  ",
+                "submitted_at": "2025-12-17T19:35:00Z",
+                "started_at": "2025-12-17T19:36:00Z",
+            })
+        );
+        // One that waits has no start, and what the engine does not say is absent.
+        assert_eq!(body["items"][1]["principal"]["agent"], true, "{body}");
+        for absent in ["started_at", "statement_class", "text"] {
+            assert_eq!(body["items"][1].get(absent), None, "{absent}: {body}");
+        }
+
+        let (_, _, page) = w.read(&format!("{uri}?page_size=2")).await?;
+        assert_eq!(ids(&page, "id"), ["q1", "q2"]);
+        let token = page["next_page_token"].as_str().ok_or("a next page")?;
+        let (_, _, last) = w
+            .read(&format!("{uri}?page_size=2&page_token={token}"))
+            .await?;
+        assert_eq!(ids(&last, "id"), ["q3"], "{last}");
+        assert_eq!(last["next_page_token"], Value::Null);
+
+        w.access.set(id, vec![Privilege::Run, Privilege::Use]);
+        let (_, _, own) = w.read(&uri).await?;
+        assert_eq!(ids(&own, "id"), ["q1", "q3"], "{own}");
+        w.access.set(id, vec![Privilege::Use]);
+        assert_eq!(w.read(&uri).await?.0, StatusCode::FORBIDDEN);
+        Ok(())
+    }
+
+    /// An id is unique only within its session: the cancel stops the query of the session it names, and no other.
+    #[tokio::test]
+    async fn a_cancel_stops_the_query_of_the_session_it_names_alone() -> TestResult {
+        let w = World::new().await?;
+        let (_, fake) = running(&w).await?;
+        {
+            let mut state = fake.lock();
+            query(&mut state, "q", "s1", w.principal);
+            state.admin_queries = vec![listed("s2")];
+        }
+        let cancel =
+            |session: &str| format!("{}/etl/sessions/{session}/queries/q:cancel", w.base());
+        let state = || fake.lock().ops.get("q").map(|o| o.state);
+        let (_, _, body) = w.read(&format!("{}/etl/queries", w.base())).await?;
+        assert_eq!(ids(&body, "session_id"), ["s1", "s2"], "{body}");
+
+        // The engine has no such query in `s2`, and the one of `s1` runs on.
+        let (status, _, body) = w.post(&cancel("s2")).await?;
+        assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+        assert_eq!(w.operation_state(&op_id(&body)?).await?, "failed");
+        assert_eq!(state(), Some(proto::OPERATION_STATE_RUNNING));
+
+        let (status, _, body) = w.post(&cancel("s1")).await?;
+        assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+        assert_eq!(w.operation_state(&op_id(&body)?).await?, "succeeded");
+        assert_eq!(state(), Some(proto::OPERATION_STATE_CANCELLED));
+        Ok(())
+    }
+
+    /// The query ended after it was listed, and another session has its id: that session's query runs on.
+    #[tokio::test]
+    async fn a_query_that_ended_before_its_cancel_is_one_that_no_longer_runs() -> TestResult {
+        let w = World::new().await?;
+        let (_, fake) = running(&w).await?;
+        let cancel = format!("{}/etl/sessions/s1/queries/q:cancel", w.base());
+        {
+            let mut state = fake.lock();
+            state.admin_queries = vec![listed("s1")];
+            query(&mut state, "q", "s2", AGENT);
+            state.before_queries = Some(|state, answered| {
+                if answered == 1 {
+                    state.admin_queries.clear();
+                }
+            });
+        }
+        let (status, _, body) = w.post(&cancel).await?;
+        assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+        assert_eq!(w.operation_state(&op_id(&body)?).await?, "succeeded");
+        assert_eq!(fake.lock().queries_answered, 2);
+        assert_eq!(
+            fake.lock().ops.get("q").map(|o| o.state),
+            Some(proto::OPERATION_STATE_RUNNING)
+        );
+        Ok(())
+    }
+
+    /// The query `q` of `session`, which the engine lists and does not find to cancel.
+    fn listed(session: &str) -> proto::AdminQuery {
+        proto::AdminQuery {
+            query_id: "q".to_owned(),
+            session_id: session.to_owned(),
+            principal: AGENT.to_string(),
+            state: "running".to_owned(),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_query_the_engine_did_not_cancel_is_not_said_to_be() -> TestResult {
+        let w = World::new().await?;
+        let (_, fake) = running(&w).await?;
+        let cancel = format!("{}/etl/sessions/s1/queries/q:cancel", w.base());
+        fake.lock().admin_queries = vec![listed("s1")];
+        let (status, _, body) = w.post(&cancel).await?;
+        assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+        assert_eq!(w.operation_state(&op_id(&body)?).await?, "failed");
+        assert_eq!(
+            audit(&w).await?.0,
+            [
+                json!(["compute.query_cancel", "allowed", null]),
+                json!(["compute.query_cancel", "failed", "conflict"]),
+            ]
+        );
+        Ok(())
+    }
+
+    /// The engine's answer to the cancel is lost.
+    #[tokio::test]
+    async fn a_cancel_without_an_answer_is_looked_up_and_its_record_names_the_query() -> TestResult
+    {
+        let w = World::new().await?;
+        let (_, fake) = running(&w).await?;
+        let cancel = format!("{}/etl/sessions/s1/queries/q:cancel", w.base());
+        {
+            let mut state = fake.lock();
+            state.cancel_unanswered = true;
+            query(&mut state, "q", "s1", w.principal);
+        }
+        // The query is gone, so the engine did it.
+        let (status, _, body) = w.post(&cancel).await?;
+        assert!(status.is_success(), "{status}: {body}");
+        assert_eq!(w.operation_state(&op_id(&body)?).await?, "succeeded");
+
+        // It is still listed: nobody can say.
+        {
+            let mut state = fake.lock();
+            query(&mut state, "q", "s1", w.principal);
+            state.admin_queries = vec![listed("s1")];
+        }
+        let (status, _, body) = w.post(&cancel).await?;
+        assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+        let operation = op_id(&body)?;
+        assert_eq!(w.operation_state(&operation).await?, "failed");
+        let (short, records) = audit(&w).await?;
+        assert_eq!(
+            short,
+            [
+                json!(["compute.query_cancel", "allowed", null]),
+                json!(["compute.query_cancel", "allowed", null]),
+                json!(["compute.query_cancel", "allowed", null]),
+                json!(["compute.query_cancel", "failed", "unavailable"]),
+            ]
+        );
+        assert_eq!(
+            records[2]["details"],
+            json!({ "operation": operation, "session": "s1", "query": "q" })
+        );
+        Ok(())
+    }
+
+    /// The answer is the operation as it was accepted, and a repeat of the request is that answer again.
+    #[tokio::test]
+    async fn a_repeated_cancel_answers_the_first_one() -> TestResult {
+        let w = World::new().await?;
+        let (_, fake) = running(&w).await?;
+        query(&mut fake.lock(), "q", "s1", w.principal);
+        let uri = format!("{}/etl/sessions/s1/queries/q:cancel", w.base());
+        let again = Some(("idempotency-key", "k1"));
+        let (status, _, first) = w.call("POST", &uri, Some(w.principal), again).await?;
+        assert_eq!(status, StatusCode::ACCEPTED, "{first}");
+        assert_eq!(first["state"], "running", "{first}");
+        let (records, _) = audit(&w).await?;
+        // A second query with this id: the repeat does not reach it.
+        query(&mut fake.lock(), "q", "s1", w.principal);
+        let (status, _, second) = w.call("POST", &uri, Some(w.principal), again).await?;
+        assert_eq!((status, &second), (StatusCode::ACCEPTED, &first));
+        assert_eq!(
+            fake.lock().ops.get("q").map(|o| o.state),
+            Some(proto::OPERATION_STATE_RUNNING)
+        );
+        assert_eq!(audit(&w).await?.0, records);
+        Ok(())
+    }
+
+    /// The accept is committed before the engine is asked, so the end that a stopped process did not write is
+    /// written later, once and with its record; a cancel under way is left alone.
+    #[tokio::test]
+    async fn a_cancel_left_without_its_end_is_ended() -> TestResult {
+        let w = World::new().await?;
+        let id = w.compute("etl", "shared", 'e').await?;
+        let left = async |minutes: i64| -> Result<Uuid, Box<dyn Error>> {
+            let operation = Uuid::new_v4();
+            let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+            sqlx::query(
+                "INSERT INTO operations (org_id, workspace_id, id, kind, state, target_type, target_id, created_by, \
+                 created_at) VALUES ($1, $2, $3, 'compute.query_cancel', 'running', 'compute', $4, $5, \
+                 now() - $6 * interval '1 minute')",
+            )
+            .bind(w.org)
+            .bind(w.ws)
+            .bind(operation)
+            .bind(id)
+            .bind(w.principal)
+            .bind(minutes)
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            Ok(operation)
+        };
+        let old = OperationId::from_uuid(left(6).await?).to_string();
+        let fresh = OperationId::from_uuid(left(4).await?).to_string();
+        let work = compute_api::query_cancels_work(&w.db.store);
+        for _ in 0..2 {
+            let mut tx = w.db.store.cross_organization().await?;
+            let step = work.run(&mut tx, jiff::Timestamp::now()).await?;
+            tx.commit().await?;
+            assert_eq!(step, Step::Done);
+            assert_eq!(w.operation_state(&old).await?, "failed");
+            assert_eq!(w.operation_state(&fresh).await?, "running");
+            assert_eq!(
+                audit(&w).await?.0,
+                [json!(["compute.query_cancel", "failed", "unavailable"])]
+            );
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn another_lists_page_token_is_refused() -> TestResult {
+        let w = World::new().await?;
+        let (_id, _fake) = running(&w).await?;
+        let filters = page::filters_of(None);
+        let session = vec![json!(1), json!("s1")];
+        let query = vec![json!(1), json!("s1"), json!("q1")];
+        for (list, key) in [
+            ("queries", vec![json!("a name")]),
+            ("queries", session),
+            ("sessions", vec![json!("a name")]),
+            ("sessions", query),
+        ] {
+            let token = page::encode(key, &filters, jiff::Timestamp::now());
+            let uri = format!("{}/etl/{list}?page_token={}", w.base(), token.as_str());
+            let (status, _, body) = w.read(&uri).await?;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{list}: {body}");
+            assert!(body.to_string().contains("page_token"), "{list}: {body}");
+        }
         Ok(())
     }
 
@@ -4556,8 +4953,18 @@ impl StatementAccess for NoRun {
         _compute_id: Uuid,
         _rests: &'a RestsOn,
         _record: RefusalRecord,
-    ) -> BoxFuture<'a, Result<Option<ApiError>, ApiError>> {
+    ) -> BoxFuture<'a, Result<Option<RefusedAgain>, ApiError>> {
         Box::pin(async { Ok(None) })
+    }
+
+    fn record_refusal<'a>(
+        &'a self,
+        _owner: &'a krishiv_platform_computes::statements::Owner,
+        _compute_id: Uuid,
+        _reason: &'static str,
+        _chain: Option<&'a Value>,
+    ) -> BoxFuture<'a, Result<(), ApiError>> {
+        Box::pin(async { Ok(()) })
     }
 
     fn record_hidden<'a>(

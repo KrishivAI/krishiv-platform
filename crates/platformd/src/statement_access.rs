@@ -78,7 +78,7 @@ use krishiv_platform_catalog::names;
 use krishiv_platform_computes::compute_api::StatementsUnavailable;
 use krishiv_platform_computes::start::Outside;
 use krishiv_platform_computes::statement_api::{
-    RUN_ACTION, RefusalRecord, RestsOn, RunDecision, StatementAccess,
+    RUN_ACTION, RefusalRecord, RefusedAgain, RestsOn, RunDecision, StatementAccess,
 };
 use krishiv_platform_computes::statement_token::{capability, unavailable};
 use krishiv_platform_computes::statements::{Owner, compute_named};
@@ -732,8 +732,36 @@ impl StatementAccess for DecisionStatements {
         compute_id: Uuid,
         rests: &'a RestsOn,
         record: RefusalRecord,
-    ) -> BoxFuture<'a, Result<Option<ApiError>, ApiError>> {
+    ) -> BoxFuture<'a, Result<Option<RefusedAgain>, ApiError>> {
         Box::pin(self.refused_since(owner, compute_id, rests, record))
+    }
+
+    fn record_refusal<'a>(
+        &'a self,
+        owner: &'a Owner,
+        compute_id: Uuid,
+        reason: &'static str,
+        chain: Option<&'a serde_json::Value>,
+    ) -> BoxFuture<'a, Result<(), ApiError>> {
+        Box::pin(async move {
+            let mut tx = self
+                .store
+                .workspace(owner.org_id, owner.workspace_id)
+                .await
+                .map_err(|e| unrecorded(&e))?;
+            record_denial(
+                &mut tx,
+                owner.principal,
+                &Recorder::default(),
+                None,
+                reason,
+                Refused::Compute(compute_id),
+                chain,
+                self.denial_minute(),
+            )
+            .await?;
+            commit(tx, true).await
+        })
     }
 
     fn outside(&self, org_id: Uuid) -> BoxFuture<'_, Result<Outside, ApiError>> {
@@ -1122,6 +1150,29 @@ mod tests {
         .fetch_one(&mut admin)
         .await?;
         assert_eq!(refused, 1);
+
+        // A kept refusal is recorded as it was, with no role read again.
+        let chain = serde_json::json!([{"missing": "RUN"}]);
+        access
+            .record_refusal(&owner, compute, "kept", Some(&chain))
+            .await?;
+        let kept: Vec<(String, Option<serde_json::Value>)> = sqlx::query_as(
+            "SELECT outcome, chain FROM audit_records \
+             WHERE workspace_id = $1 AND action = 'compute.run' AND reason_class = 'kept'",
+        )
+        .bind(ws)
+        .fetch_all(&mut admin)
+        .await?;
+        assert_eq!(kept, [("denied".to_owned(), Some(chain))]);
+        // It names the person and the compute that the decision's own record names.
+        let named: i64 = sqlx::query_scalar(
+            "SELECT count(DISTINCT (principal_id, object_kind, object_id)) FROM audit_records \
+             WHERE workspace_id = $1 AND action = 'compute.run'",
+        )
+        .bind(ws)
+        .fetch_one(&mut admin)
+        .await?;
+        assert_eq!(named, 1);
         Ok(())
     }
 
