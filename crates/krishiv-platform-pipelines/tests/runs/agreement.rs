@@ -180,9 +180,27 @@ async fn whom_the_engine_names_later_counts_more_than_whom_it_was_asked_for() ->
     it.work.shop().misses = true;
     assert!(it.try_step(job_run).await.is_err());
     assert!(it.work.shop().stops.is_empty(), "it has not said it yet");
-    it.step(job_run).await?;
+    // What fails later in the same step takes nothing of it back.
+    it.work.says(0, "RUNNING", vec![committed()])?;
+    it.work.shop().no_lineage = Some(ErrorCode::Unavailable);
+    assert!(it.try_step(job_run).await.is_err(), "no lineage");
     assert_eq!(it.may_commit(token).await?, Err(RUN_STALE.to_owned()));
     assert_eq!(it.work.shop().stops, ["run-1"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_nobody_heard_the_owner_of_is_still_asked_for_when_its_compute_is_gone() -> Fallible {
+    let it = Running::new().await?;
+    it.owned().await?;
+    let job_run = it.started().await?;
+    it.sql(UNCOMPARED).await?;
+    it.sql(UNREAD).await?;
+    it.work.shop().stopped = true;
+    assert_eq!(it.step(job_run).await?, failed(COMPUTE_LOST));
+    let maker = it.case.maker.principal_id.to_string();
+    assert_eq!(it.texts("SELECT run_as FROM updates").await?, [maker]);
+    assert!(it.work.shop().stops.is_empty());
     Ok(())
 }
 

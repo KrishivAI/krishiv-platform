@@ -1177,25 +1177,32 @@ impl Pipelines {
                 other => other,
             }
         };
-        let (mut tx, mut pipeline, mut now) = self.relock(&run).await?;
+        // Every read says it again, because the answer to the start may not have, or nobody heard it.
+        let who = match &read {
+            Ok(Some(engine)) => engine.run_as.clone(),
+            // Its record still says whom it worked for, whatever became of it. Without an answer that stays unknown.
+            _ if lost && run.ran_as.is_none() => working
+                .runs
+                .read(subject, id)
+                .await
+                .ok()
+                .flatten()
+                .and_then(|engine| engine.run_as),
+            _ => None,
+        };
+        let mut asked = stop;
+        if let Some(who) = who.filter(|who| run.ran_as.as_ref() != Some(who))
+            && self.works_as(&run, subject, &who).await?
+            && !lost
+            && !asked
+        {
+            let _ = working.runs.stop(subject, id).await;
+            asked = true;
+        }
+        let (mut tx, pipeline, now) = self.relock(&run).await?;
         if now.over().is_some() || now.engine_run != run.engine_run {
             return Ok(now.progress());
         }
-        // Every read says it again, because the answer to the start may not have, or nobody heard it. All that follows
-        // goes by it: the stop, the lineage, and whose rights the checks are read with.
-        if let Ok(Some(engine)) = &read
-            && engine.run_as.is_some()
-            && engine.run_as != now.ran_as
-        {
-            sqlx::query("UPDATE updates SET run_as = $2 WHERE id = $1")
-                .bind(now.id)
-                .bind(&engine.run_as)
-                .execute(&mut *tx)
-                .await
-                .map_err(sql_error)?;
-            (pipeline, now) = self.locked(&mut tx, &run).await?;
-        }
-        let asked = stop;
         // The engine was asked without the lock, and the pipeline may have another owner since.
         let stop = stop
             || if matches!(read, Ok(Some(_))) {
@@ -1216,6 +1223,7 @@ impl Pipelines {
         let Some(engine) = engine else {
             if lost {
                 asks::close_run(&mut tx, now.id, id, Closed::Stopped).await?;
+                self.tell_lineage(&mut tx, &now, &pipeline).await?;
             }
             let ending = if lost && stop {
                 now.stopped()
@@ -1270,6 +1278,24 @@ impl Pipelines {
             ending_of(end, &engine)
         };
         over(tx, &now, &ending).await
+    }
+
+    /// Stores that the engine runs `run` as `who`, and says whether the run is to end now. In a transaction of its own:
+    /// commits, checks and lineage go by it, so nothing that fails later in the step may take it back.
+    async fn works_as(&self, run: &Run, subject: &Subject, who: &str) -> Result<bool, ApiError> {
+        let (mut tx, _, now) = self.relock(run).await?;
+        if now.over().is_some() || now.engine_run != run.engine_run {
+            return Ok(false);
+        }
+        sqlx::query("UPDATE updates SET run_as = $2 WHERE id = $1")
+            .bind(now.id)
+            .bind(who)
+            .execute(&mut *tx)
+            .await
+            .map_err(sql_error)?;
+        let (pipeline, now) = self.locked(&mut tx, run).await?;
+        tx.commit().await.map_err(store_error)?;
+        Ok(is_to_end(&now, &pipeline, subject))
     }
 
     /// Records what each dataset that committed read, unless that is recorded already.
