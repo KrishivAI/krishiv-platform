@@ -30,7 +30,8 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use super::fakes::{
-    FakeAgents, FakeBackend, FakeIdentities, FakeResults, FakeSettings, Object, World, running,
+    FakeAgents, FakeBackend, FakeIdentities, FakeResults, FakeSettings, Object, World, channel,
+    running,
 };
 use crate::credential::ControlKey;
 use crate::manager::{Config, Manager, Parts, invalid};
@@ -91,7 +92,10 @@ impl Bench {
             backends: vec![Arc::new(FakeBackend(self.world.clone()))],
             agents: Arc::new(FakeAgents(self.world.clone())),
             identities: Arc::new(FakeIdentities(self.world.clone())),
-            settings: Arc::new(FakeSettings(self.world.clone())),
+            settings: Arc::new(FakeSettings {
+                world: self.world.clone(),
+                clock: self.clock.clone(),
+            }),
             results: Some(Arc::new(FakeResults(self.world.clone()))),
             clock: self.clock.clone(),
             metrics: self.metrics.clone(),
@@ -328,6 +332,23 @@ fn unavailable() -> SandboxError {
     SandboxError::Unavailable {
         reason: "no answer".to_owned(),
     }
+}
+
+#[tokio::test]
+async fn the_deadline_counts_from_the_request_though_the_settings_take_long() -> TestResult {
+    let bench = Bench::new().await?;
+    let manager = bench.manager();
+    let asked = bench.now();
+    bench.world.state().settings_take = SignedDuration::from_secs(25);
+    let request = bench.task();
+    let key = request.key();
+    manager.create(request).await?;
+    assert_eq!(bench.now(), asked + SignedDuration::from_secs(25));
+    assert_eq!(
+        bench.row(key).await?.hard_limit_at,
+        asked + SignedDuration::from_secs(600)
+    );
+    Ok(())
 }
 
 #[tokio::test]

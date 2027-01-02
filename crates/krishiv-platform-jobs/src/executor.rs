@@ -21,6 +21,7 @@ use sqlx::Row as _;
 use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
+use crate::dbt::DbtDefinition;
 use crate::definition::{ITEM_PARAMETER, Items, split_item_key};
 use crate::dispatch::Claim;
 use crate::model::AttemptState;
@@ -94,6 +95,8 @@ pub(crate) struct Started {
     pub(crate) image: Option<String>,
     /// A `container` task's program and arguments.
     pub(crate) command: Vec<String>,
+    /// A `dbt` task's project and what dbt does with it.
+    pub(crate) dbt: Option<DbtDefinition>,
     /// A `run_job` task's job, by id or name.
     pub(crate) job: Option<String>,
     /// A `run_job` task's parameters for the run it starts.
@@ -304,7 +307,7 @@ impl Executor<'_> {
         tx.rollback().await?;
         let ended: i64 = row.try_get("ended")?;
         let deleted = task.is_none();
-        let (statements, file, image, command, timeout, capture_result, job, task_parameters) =
+        let (statements, file, image, command, timeout, capture_result, job, task_parameters, dbt) =
             task.map_or_else(Default::default, |t| {
                 (
                     t.statements,
@@ -315,6 +318,7 @@ impl Executor<'_> {
                     t.capture_result,
                     t.job,
                     t.parameters,
+                    t.dbt,
                 )
             });
         let mut parameters: BTreeMap<String, String> =
@@ -332,6 +336,7 @@ impl Executor<'_> {
             file,
             image,
             command,
+            dbt,
             job,
             task_parameters,
             capture_result,

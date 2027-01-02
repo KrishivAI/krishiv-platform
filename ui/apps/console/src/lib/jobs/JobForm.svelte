@@ -15,6 +15,7 @@
     DEFAULT_BACKOFF,
     emptyTask,
     emptyTrigger,
+    MAX_DBT_MINUTES,
     problemsUnder,
     removeTask,
     settleKeys,
@@ -22,6 +23,7 @@
     TASK_KINDS,
     type JobFormValues,
     type Problems,
+    type TaskKind,
     type TaskValues,
     unclaimed,
   } from "#lib/jobs/form.ts";
@@ -32,7 +34,6 @@
   import Loading from "#lib/states/Loading.svelte";
   import ComputeSelect from "./ComputeSelect.svelte";
   import MoreOptions from "./MoreOptions.svelte";
-  import JobSummary from "./JobSummary.svelte";
 
   let {
     values = $bindable(),
@@ -57,13 +58,17 @@
   const id = $props.id();
   // A job starts with no schedule: a schedule's fields load when there is one to show.
   const scheduleFields = () => import("./ScheduleFields.svelte");
+  const dbtFields = () => import("./DbtFields.svelte");
+  const jobSummary = () => import("./JobSummary.svelte");
   const KIND_LABEL = {
     sql: em.kindSql,
     python: em.kindPython,
     condition: em.kindCondition,
     run_job: em.kindRunJob,
     for_each: em.kindForEach,
+    container: em.kindContainer,
     ingest: em.kindIngest,
+    dbt: em.kindDbt,
   };
   /** The one text field of each task type that is not SQL: its name, label and help. */
   const ONE_FIELD = {
@@ -71,6 +76,25 @@
     condition: ["expression", em.formExpression, em.formExpressionHelp],
     run_job: ["job", em.formRunJob, em.formRunJobHelp],
   } as const;
+  /** What the form says of a task type that it sends back as it was saved. */
+  const KEPT: Partial<Record<TaskKind, () => string>> = {
+    ingest: em.formIngestKept,
+    container: em.formContainerKept,
+    for_each: em.formForEachHelp,
+  };
+  /** Whether the type `k` can be chosen for a task: SQL and dbt always, any other when the task holds what it needs. */
+  const offered = (t: TaskValues, k: TaskKind) =>
+    t.kind === k ||
+    {
+      sql: true,
+      dbt: true,
+      python: t.file,
+      condition: t.expression,
+      run_job: t.job,
+      for_each: t.saved?.items,
+      container: t.saved?.image,
+      ingest: t.saved?.ingest,
+    }[k];
   let tried = $state(false);
   const checked = $derived(check(values));
   const server = $derived<Problems>(
@@ -98,21 +122,18 @@
       .join(" ") || undefined;
   const invalid = (pointer: string) => (problemsUnder(problems, pointer).length > 0 ? "true" : undefined);
 
+  /** A field's line in a closed More options, unless it holds nothing or its default. */
+  const line = (label: () => string, value: string, usual = "") =>
+    ["", usual].includes(value.trim()) ? [] : [em.formSet({ label: label(), value: value.trim() })];
   /** What a task's closed More options hold, beyond the defaults. */
   const taskSet = (t: TaskValues) => [
-    ...(t.retries.trim() !== "0" ? [em.formSet({ label: em.formRetries(), value: t.retries.trim() })] : []),
-    ...(!["", String(DEFAULT_BACKOFF)].includes(t.backoff.trim())
-      ? [em.formSet({ label: em.formBackoff(), value: t.backoff.trim() })]
-      : []),
-    ...(t.timeoutMin.trim() !== "" ? [em.formSet({ label: em.formTimeLimit(), value: t.timeoutMin.trim() })] : []),
+    ...line(em.formRetries, t.retries, "0"),
+    ...line(em.formBackoff, t.backoff, String(DEFAULT_BACKOFF)),
+    ...line(em.formTimeLimit, t.timeoutMin),
   ];
   const jobSet = $derived([
-    ...(values.timeoutMin.trim() !== ""
-      ? [em.formSet({ label: em.formJobTimeLimit(), value: values.timeoutMin.trim() })]
-      : []),
-    ...(values.parameters.length > 0
-      ? [em.formSet({ label: em.formParameters(), value: String(values.parameters.length) })]
-      : []),
+    ...line(em.formJobTimeLimit, values.timeoutMin),
+    ...line(em.formParameters, String(values.parameters.length), "0"),
   ]);
 
   async function submit(e: SubmitEvent) {
@@ -165,6 +186,12 @@
   }
 </script>
 
+{#snippet problem(key: string, pointer: string)}
+  {#if invalid(pointer)}
+    <p class="k-field-msg" id="{id}-{key}-e">{problemsUnder(problems, pointer).join(" ")}</p>
+  {/if}
+{/snippet}
+
 <form class="stack jb-form k-measure--side" novalidate onsubmit={submit} bind:this={form}>
   {#if general}<ErrorState {error} />{/if}
   {#if tried && Object.keys(problems).length > 0}
@@ -191,7 +218,7 @@
               aria-invalid={invalid("/name")}
               aria-describedby={described("name", "/name")}
             />
-            {#if invalid("/name")}<p class="k-field-msg" id="{id}-name-e">{problems["/name"]}</p>{/if}
+            {@render problem("name", "/name")}
           </div>
         </div>
       </section>
@@ -229,15 +256,13 @@
                     aria-invalid={invalid(`${at}/key`)}
                     aria-describedby={described(`t${i}-key`, `${at}/key`)}
                   />
-                  {#if invalid(`${at}/key`)}
-                    <p class="k-field-msg" id="{id}-t{i}-key-e">{problems[`${at}/key`]}</p>
-                  {/if}
+                  {@render problem(`t${i}-key`, `${at}/key`)}
                 </div>
                 <div class="k-field" class:k-field--error={invalid(`${at}/kind`)}>
                   <label for="{id}-t{i}-kind">{em.formKind()}</label>
-                  <!-- The server does not run Python tasks yet, and the form cannot set the branches of a condition task:
+                  <!-- The form offers no new Python task yet, and it cannot set the branches of a condition task:
                        only a task saved as one of these (it has a file, an expression, a job or items) shows the type. An ingest
-                       task likewise, and the form sends its definition back as it was saved. -->
+                       or container task likewise, and the form sends what it says back as it was saved. -->
                   <select
                     id="{id}-t{i}-kind"
                     class="k-select"
@@ -245,15 +270,13 @@
                     aria-invalid={invalid(`${at}/kind`)}
                     aria-describedby={described(`t${i}-kind`, `${at}/kind`)}
                   >
-                    {#each TASK_KINDS.filter((k) => k === "sql" || task.kind === k || (k === "python" && task.file !== "") || (k === "condition" && task.expression !== "") || (k === "run_job" && task.job !== "") || (k === "for_each" && task.saved?.items !== undefined) || (k === "ingest" && task.saved?.ingest)) as k (k)}
+                    {#each TASK_KINDS.filter((k) => offered(task, k)) as k (k)}
                       <option value={k}>
                         {KIND_LABEL[k]()}
                       </option>
                     {/each}
                   </select>
-                  {#if invalid(`${at}/kind`)}
-                    <p class="k-field-msg" id="{id}-t{i}-kind-e">{problems[`${at}/kind`]}</p>
-                  {/if}
+                  {@render problem(`t${i}-kind`, `${at}/kind`)}
                 </div>
               </div>
               {#if task.kind === "sql"}
@@ -284,16 +307,24 @@
                   <button type="button" class="k-btn k-btn--sm jb-add" onclick={() => task.statements.push("")}>
                     {em.formAddStatement()}
                   </button>
-                  {#if invalid(sp)}
-                    <p class="k-field-msg" id="{id}-t{i}-st-e">{problemsUnder(problems, sp).join(" ")}</p>
-                  {/if}
+                  {@render problem(`t${i}-st`, sp)}
                 </div>
-              {:else if task.kind === "ingest"}
-                <p class="help">{em.formIngestKept()}</p>
-              {:else if task.kind === "for_each"}
-                <p class="help">{em.formForEachHelp()}</p>
+              {:else if task.kind === "dbt"}
+                <!-- Loaded with the first dbt task: most jobs have none (U6's page budget). -->
+                <Lazy load={dbtFields} loading={Loading}>
+                  {#snippet children(DbtFields)}
+                    <DbtFields
+                      id="{id}-t{i}-dbt"
+                      dbt={task.dbt}
+                      problem={(field) => problems[`${at}/dbt/${field}`]}
+                      onchange={(change) => Object.assign(task.dbt, change)}
+                    />
+                  {/snippet}
+                </Lazy>
+              {:else if KEPT[task.kind]}
+                <p class="help">{KEPT[task.kind]?.()}</p>
               {:else}
-                {@const [f, label, help] = ONE_FIELD[task.kind]}
+                {@const [f, label, help] = ONE_FIELD[task.kind as keyof typeof ONE_FIELD]}
                 {@const fp = `${at}/${f}`}
                 <div class="k-field" class:k-field--error={invalid(fp)}>
                   <label for="{id}-t{i}-{f}">{label()}</label>
@@ -307,7 +338,7 @@
                     aria-describedby={described(`t${i}-${f}`, fp, true)}
                   />
                   <p class="help" id="{id}-t{i}-{f}-h">{help()}</p>
-                  {#if invalid(fp)}<p class="k-field-msg" id="{id}-t{i}-{f}-e">{problems[fp]}</p>{/if}
+                  {@render problem(`t${i}-${f}`, fp)}
                 </div>
               {/if}
               {#if choices.length > 0 || task.after.length > 0}
@@ -329,9 +360,7 @@
                       </label>
                     {/each}
                   </div>
-                  {#if invalid(ap)}
-                    <p class="k-field-msg" id="{id}-t{i}-after-e">{problemsUnder(problems, ap).join(" ")}</p>
-                  {/if}
+                  {@render problem(`t${i}-after`, ap)}
                 </fieldset>
               {/if}
               <MoreOptions
@@ -339,7 +368,7 @@
                 problem={["retries", "retry_backoff_seconds", "timeout_seconds"].some((f) => invalid(`${at}/${f}`))}
               >
                 <div class="jb-grid jb-grid--3">
-                  {#each [["retries", "retries", em.formRetries(), ""], ["backoff", "retry_backoff_seconds", em.formBackoff(), em.formBackoffHelp()], ["timeoutMin", "timeout_seconds", em.formTimeLimit(), em.formTimeLimitHelp()]] as const as [field, name, label, help] (field)}
+                  {#each [["retries", "retries", em.formRetries(), ""], ["backoff", "retry_backoff_seconds", em.formBackoff(), em.formBackoffHelp()], ["timeoutMin", "timeout_seconds", em.formTimeLimit(), task.kind === "dbt" ? em.formDbtTimeLimitHelp( { max: MAX_DBT_MINUTES } ) : em.formTimeLimitHelp()]] as const as [field, name, label, help] (field)}
                     {@const p = `${at}/${name}`}
                     <div class="k-field" class:k-field--error={invalid(p)}>
                       <label for="{id}-t{i}-{field}">{label}</label>
@@ -352,7 +381,7 @@
                         aria-describedby={described(`t${i}-${field}`, p, help !== "")}
                       />
                       {#if help}<p class="help" id="{id}-t{i}-{field}-h">{help}</p>{/if}
-                      {#if invalid(p)}<p class="k-field-msg" id="{id}-t{i}-{field}-e">{problems[p]}</p>{/if}
+                      {@render problem(`t${i}-${field}`, p)}
                     </div>
                   {/each}
                 </div>
@@ -429,9 +458,7 @@
                 aria-describedby={described("timeout", "/definition/timeout_seconds", true)}
               />
               <p class="help" id="{id}-timeout-h">{em.formTimeLimitHelp()}</p>
-              {#if invalid("/definition/timeout_seconds")}
-                <p class="k-field-msg" id="{id}-timeout-e">{problems["/definition/timeout_seconds"]}</p>
-              {/if}
+              {@render problem("timeout", "/definition/timeout_seconds")}
             </div>
             <fieldset class="k-field stack">
               <legend class="k-label">{em.formParameters()}</legend>
@@ -461,7 +488,7 @@
                   >
                     {em.formRemoveParameter({ n: i + 1 })}
                   </button>
-                  {#if invalid(p)}<p class="k-field-msg" id="{id}-p{i}-e">{problems[p]}</p>{/if}
+                  {@render problem(`p${i}`, p)}
                 </div>
               {/each}
               <div>
@@ -478,7 +505,10 @@
         </div>
       </section>
     </fieldset>
-    <JobSummary {values} />
+    <!-- After the form: it repeats the fields, and only a wide window shows it (U6's page budget). -->
+    <Lazy load={jobSummary}>
+      {#snippet children(JobSummary)}<JobSummary {values} />{/snippet}
+    </Lazy>
   </div>
 
   <div class="row jb-actions">

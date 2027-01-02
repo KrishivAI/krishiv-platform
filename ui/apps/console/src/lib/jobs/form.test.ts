@@ -358,6 +358,35 @@ describe("an ingest task", () => {
   });
 });
 
+describe("a container task", () => {
+  const own = { image: `registry.example/tool@sha256:${"a".repeat(64)}`, command: ["/bin/tool", "--once"] };
+  const job: Job = { ...JOB, definition: { tasks: [{ key: "tool", kind: "container", ...own }] } };
+
+  it("keeps its type, image and command when another field changes", () => {
+    const v = jobForm(job);
+    expect(v.tasks[0]?.kind).toBe("container");
+    expect(check(v)).toEqual({});
+    expect(patchOf(v, job)).toEqual({});
+    const [task] = v.tasks;
+    if (task) task.retries = "2";
+    expect(patchOf(v, job).definition?.tasks[0]).toMatchObject({ kind: "container", retries: 2, ...own });
+  });
+
+  it("drops both when the task becomes another type", () => {
+    const v = jobForm(job);
+    const [task] = v.tasks;
+    if (task) Object.assign(task, { kind: "sql", statements: ["SELECT 1"] });
+    const sent = definitionOf(v).tasks[0];
+    expect(sent).not.toHaveProperty("image");
+    expect(sent).not.toHaveProperty("command");
+  });
+
+  it("leaves the server's problems with its image to be shown above the form", () => {
+    const p = { "/definition/tasks/0/image": "name the image by its digest" };
+    expect(unclaimed(p, jobForm(job))).toEqual(Object.entries(p));
+  });
+});
+
 describe("a saved for_each task", () => {
   it("is sent back with its items, concurrency and nested task", () => {
     const each = {
@@ -374,5 +403,104 @@ describe("a saved for_each task", () => {
     expect(definitionOf(v).tasks[1]).toMatchObject(each);
     expect(definitionOf(v).tasks[1]).not.toHaveProperty("statements");
     expect(check(v)).toEqual({});
+  });
+});
+
+describe("a dbt task", () => {
+  const dbt = {
+    project: "/Volumes/main/etl/shop",
+    command: "run",
+    select: "tag:daily",
+    exclude: "stg_old",
+    full_refresh: true,
+    target_catalog: "main",
+    target_schema: "marts",
+    vars: { day: "{{ day }}", limits: [1, null, { deep: true }] },
+    threads: 8,
+  };
+  const job: Job = { ...JOB, definition: { tasks: [{ key: "models", kind: "dbt", dbt }] } };
+  const edited = (edit: (t: JobFormValues["tasks"][number]) => void) => {
+    const v = jobForm(job);
+    edit(v.tasks[0]!);
+    return v;
+  };
+
+  it("reads and sends every field as saved, and an unchanged one is no edit", () => {
+    expect(definitionOf(jobForm(job)).tasks[0]).toMatchObject({ kind: "dbt", dbt });
+    expect(check(jobForm(job))).toEqual({});
+    expect(patchOf(jobForm(job), job)).toEqual({});
+  });
+  it("takes a project in both forms of a volume's path", () => {
+    const problem = (project: string) =>
+      check(edited((t) => (t.dbt.project = project)))["/definition/tasks/0/dbt/project"];
+    for (const path of [
+      "/Volumes/main/etl/shop",
+      "/Volumes/a/b/c/",
+      "/Volumes/a/b/c/x",
+      "/Volumes/a/b/c/.x/..y/",
+      "vol://main.etl.shop",
+      "vol://main.etl.shop/dbt",
+      "vol://a.b.c/\uE000",
+    ])
+      expect(problem(path)).toBeUndefined();
+    for (const path of [
+      "",
+      "/Volumes/a/b",
+      "vol://",
+      "vol://main",
+      "vol://a.b",
+      "vol://a..c",
+      "vol://a.b.c.d/x",
+      "/Volumes/a/b/c/../x",
+      "/Volumes/a/b/c/x/.",
+      "/Volumes/a/b/c//x",
+      "/Volumes/a/b/c//",
+      "/Volumes/a/b/c/x//",
+      "vol://a.b.c/..",
+      "vol://a.b.c/x\\y",
+      "vol://a.b.c/x\ny",
+      "vol://a.b.\uE000/shop",
+      "vol://a.b.\u0378/shop",
+      "/Volumes/a/\uE000/c",
+      "a.b.c",
+    ])
+      expect(problem(path)).toBeDefined();
+  });
+  it("sends only what was filled in", () => {
+    const v = emptyJobForm();
+    v.name = "shop";
+    const t = v.tasks[0]!;
+    t.kind = "dbt";
+    Object.assign(t.dbt, { project: " /Volumes/main/etl/shop ", target_schema: "marts" });
+    expect(check(v)).toEqual({});
+    const sent = definitionOf(v).tasks[0]!;
+    expect(sent.dbt).toEqual({
+      project: "/Volumes/main/etl/shop",
+      command: "build",
+      target_schema: "marts",
+      threads: 4,
+    });
+    expect(sent).not.toHaveProperty("statements");
+  });
+  it("sends no full refresh with a command that takes none, and none of it for another type", () => {
+    expect(definitionOf(edited((t) => (t.dbt.command = "test"))).tasks[0]?.dbt).not.toHaveProperty("full_refresh");
+    const other = edited((t) => Object.assign(t, { kind: "sql", statements: ["SELECT 1"] }));
+    expect(definitionOf(other).tasks[0]).not.toHaveProperty("dbt");
+  });
+  it("names each problem at the server's pointer, all of which the form has", () => {
+    const v = edited((t) => {
+      Object.assign(t.dbt, { project: "shop", target_schema: " ", vars: "[1]" });
+      t.timeoutMin = "16";
+    });
+    const p = check(v);
+    expect(Object.keys(p).sort()).toEqual([
+      "/definition/tasks/0/dbt/project",
+      "/definition/tasks/0/dbt/target_schema",
+      "/definition/tasks/0/dbt/vars",
+      "/definition/tasks/0/timeout_seconds",
+    ]);
+    expect(unclaimed({ ...p, "/definition/tasks/0/dbt/threads": "no" }, v)).toEqual([]);
+    expect(unclaimed({ "/definition/tasks/0/dbt": "missing" }, v)).toEqual([["/definition/tasks/0/dbt", "missing"]]);
+    expect(check(edited((t) => (t.timeoutMin = "15")))).toEqual({});
   });
 });

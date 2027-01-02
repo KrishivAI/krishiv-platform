@@ -13,6 +13,7 @@ import {
   JOB_RUNS,
   ME,
   NOW,
+  RUN_211_TASKS,
   RUN_212_TASKS,
   stubApi,
   type Overrides,
@@ -366,6 +367,71 @@ test("a task's output that is gone says why", async ({ page }) => {
   );
   await expect(page.getByText("There is no output: the attempt did not succeed")).toBeVisible();
   await expect(page.getByRole("button", { name: "Show rows" })).toHaveCount(0);
+});
+
+test("a dbt task's models: those that failed first, with what dbt said", async ({ page }) => {
+  const stubs = await open(page, "/w/acme/jobs/daily_device_stats/runs/run_211?task=extract", {
+    [`GET ${WS}/runs/run_211`]: { json: fullRun(211, "succeeded") },
+    // The attempt says what ran: the job's version has another task under this key.
+    [`GET ${WS}/runs/run_211/tasks`]: {
+      json: { items: RUN_211_TASKS.items.map((a) => (a.task_key === "extract" ? { ...a, task_kind: "dbt" } : a)) },
+    },
+    [`GET ${WS}/runs/run_211/tasks/extract/dbt-results`]: {
+      json: {
+        state: "available",
+        models_total: 2,
+        models_failed: 1,
+        first_failed_model: "orders",
+        nodes: [
+          { name: "stg_orders", kind: "model", state: "success", seconds: 1.4, rows: 1200 },
+          { name: "orders", kind: "model", state: "error", seconds: 0.2, message: "TABLE_OR_VIEW_NOT_FOUND: raw.x" },
+          { name: "not_null_orders_id", kind: "test", state: "skipped", seconds: 0 },
+        ],
+        repair_pass: 0,
+        attempt: 1,
+      },
+    },
+  });
+  const table = page.getByRole("region", { name: "dbt results of extract" });
+  await expect(table.getByRole("row")).toHaveCount(4);
+  await expect(page.getByText("2 models, 1 failed")).toBeVisible();
+  await expect(table.getByRole("row").nth(1)).toContainText("TABLE_OR_VIEW_NOT_FOUND");
+  await expect(table.getByRole("row").nth(2)).toContainText("stg_orders");
+  expect(stubs.sent.filter((s) => s.path.endsWith("/dbt-results"))).toHaveLength(1);
+  await fitsEverywhere(page, page.getByRole("main"));
+});
+
+test("an SQL task that a repair turned into dbt shows each attempt's own panel", async ({ page }) => {
+  const kept = keeping({ ...OUTPUT, repair_pass: 0 });
+  const first = RUN_211_TASKS.items.find((a) => a.task_key === "extract")!;
+  const second = { ...first, id: "ta_211_extract_dbt", task_kind: "dbt", repair_pass: 1 };
+  await open(page, "/w/acme/jobs/daily_device_stats/runs/run_211?task=extract", {
+    ...kept,
+    [`GET ${WS}/runs/run_211`]: {
+      json: fullRun(211, "succeeded", { job_version: 4, first_job_version: 3, repair_pass: 1 }),
+    },
+    [`GET ${WS}/runs/run_211/tasks`]: { json: { items: [...RUN_211_TASKS.items, second] } },
+    // The repair's version: the task is dbt and keeps no output.
+    [`GET ${WS}/jobs/job_daily_device_stats/versions`]: {
+      json: {
+        items: [
+          { number: 4, definition: DAILY.definition, created_at: "2026-11-27T10:00:00Z", created_by: ASHA },
+          { number: 3, definition: DAILY.definition, created_at: "2026-11-27T09:00:00Z", created_by: ASHA },
+        ],
+      },
+    },
+    [`GET ${WS}/runs/run_211/tasks/extract/dbt-results`]: {
+      json: { state: "available", models_total: 1, models_failed: 0, nodes: [], repair_pass: 1, attempt: 1 },
+    },
+  });
+  const dbt = page.getByRole("heading", { name: "dbt results of extract" });
+  const output = page.getByRole("heading", { name: "Output of extract" });
+  await expect(dbt).toBeVisible();
+  await expect(output).toHaveCount(0);
+  await page.goto("/w/acme/jobs/daily_device_stats/runs/run_211?task=extract&attempt=0.1");
+  await expect(output).toBeVisible();
+  await expect(page.getByText("2 rows, 2 KiB")).toBeVisible();
+  await expect(dbt).toHaveCount(0);
 });
 
 test("rows another principal's attempt kept are refused in words", async ({ page }) => {

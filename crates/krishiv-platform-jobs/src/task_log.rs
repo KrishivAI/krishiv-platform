@@ -18,9 +18,10 @@ use std::pin::{Pin, pin};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use krishiv_sandbox_protocol::FileName;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
-use tokio::time::{sleep, timeout};
+use tokio::time::{Instant, sleep, timeout};
 
 use crate::outcome::End;
 use crate::scheduler::{AttemptKey, Holder};
@@ -91,6 +92,17 @@ pub trait LogStore: fmt::Debug + Send + Sync + 'static {
 
     /// The attempt's stored output; `None` when none is.
     fn read_output<'a>(&'a self, key: &'a LogKey) -> LogFuture<'a, Option<Vec<u8>>>;
+
+    /// The file the attempt's sandbox left under `name`; `None` when none is kept or it has more than `most` bytes.
+    /// Only a file the sandbox manager recorded as kept counts: a write it gave up on can still land later.
+    fn read_result<'a>(
+        &'a self,
+        _key: &'a LogKey,
+        _name: &'a FileName,
+        _most: u64,
+    ) -> LogFuture<'a, Option<Vec<u8>>> {
+        Box::pin(async { Ok(None) })
+    }
 }
 
 /// The length of a log of these chunks.
@@ -274,7 +286,8 @@ impl<'a> TaskLog<'a> {
     /// line is the one that counts.
     ///
     /// The output of a sandbox can come behind the line of the earlier runner. With `again`, for a runner that took the
-    /// attempt over, the newest closing line counts then, however much output is behind it.
+    /// attempt over, the newest closing line counts then, however much output is behind it. The search for it has half of
+    /// the time that is left: when it fails or takes longer, the line is written, if need be a second time.
     pub(crate) async fn close(&self, end: &End, again: bool, within: Duration) {
         let (level, message, class) = match end {
             End::Succeeded => ("info", "the task succeeded", None),
@@ -291,11 +304,14 @@ impl<'a> TaskLog<'a> {
             ..Line::default()
         };
         let within = within.min(CLOSE_WITHIN);
+        let until = Instant::now() + within;
         let all = async {
-            let closed = match self.closed_with(&line).await? {
+            let closed = self.closed_with(&line).await?;
+            let search = until.saturating_duration_since(Instant::now()) / 2;
+            let closed = match closed {
                 Closed::Same => true,
-                Closed::At(start) if again => self.closed_in(start, &line).await?,
-                Closed::Open if again => self.closed_before(&line).await?,
+                Closed::At(start) if again => found(search, self.closed_in(start, &line)).await,
+                Closed::Open if again => found(search, self.closed_before(&line)).await,
                 _ => false,
             };
             if !closed {
@@ -449,6 +465,14 @@ impl<'a> TaskLog<'a> {
         };
         (!waiting.bytes.is_empty()).then(|| waiting.bytes.clone())
     }
+}
+
+/// Whether `search` found the line in time. One that failed found nothing.
+async fn found(
+    within: Duration,
+    search: impl Future<Output = Result<bool, LogStoreError>>,
+) -> bool {
+    matches!(timeout(within, search).await, Ok(Ok(true)))
 }
 
 #[cfg(test)]

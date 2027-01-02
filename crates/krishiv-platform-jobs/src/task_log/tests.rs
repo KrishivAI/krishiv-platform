@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use super::*;
 use crate::outcome::Failure;
-use crate::tests::log_memory::Memory;
+use crate::tests::log_memory::{Memory, Unread};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -204,29 +204,57 @@ async fn a_closing_line_is_stored_once_and_another_outcome_goes_behind_it() -> T
     Ok(())
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_closing_line_with_late_output_behind_it_is_not_written_again() -> TestResult {
+/// Puts a line of the task behind what is stored.
+async fn print(store: &Memory, text: &str, next: &str) -> TestResult {
     use krishiv_platform_sandbox_backend::{OutputLine, OutputPiece, OutputPlace};
 
+    let key = log(store).key;
+    let end = crate::sandbox_output::end_of(store, &key).await?;
+    let piece = OutputPiece {
+        lost: false,
+        lines: vec![OutputLine {
+            at: None,
+            text: text.into(),
+        }],
+        next: OutputPlace(next.to_owned()),
+    };
+    let kept = crate::sandbox_output::append(store, &key, &end, &piece).await?;
+    assert!(kept.is_some());
+    Ok(())
+}
+
+/// The closing line of the earlier runner is in a chunk that the store does not give: the log is closed all the same.
+#[tokio::test(start_paused = true)]
+async fn a_log_whose_older_part_is_not_read_gets_its_closing_line() -> TestResult {
+    for unread in [Unread::Fails, Unread::Hangs] {
+        let store = Memory::default();
+        log(&store)
+            .close(&End::Succeeded, false, CLOSE_WITHIN)
+            .await;
+        print(&store, "late", "1").await?;
+        store.lock().unread = Some((0, unread));
+        let asked = Instant::now();
+        log(&store).close(&End::Succeeded, true, CLOSE_WITHIN).await;
+        assert!(asked.elapsed() < CLOSE_WITHIN);
+        assert_eq!(
+            store.messages()?,
+            ["the task succeeded", "late", "the task succeeded"],
+            "{unread:?}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_closing_line_with_late_output_behind_it_is_not_written_again() -> TestResult {
     let store = Memory::default();
     log(&store)
         .close(&End::Succeeded, false, CLOSE_WITHIN)
         .await;
     for n in 0..100 {
-        let key = log(&store).key;
-        let end = crate::sandbox_output::end_of(&store, &key).await?;
         // What the task prints is never taken for the platform's line.
         let text = r#"{"source":"platform","level":"info","message":"late","closing":true}"#;
-        let piece = OutputPiece {
-            lost: false,
-            lines: vec![OutputLine {
-                at: None,
-                text: text.into(),
-            }],
-            next: OutputPlace(n.to_string()),
-        };
-        let kept = crate::sandbox_output::append(&store, &key, &end, &piece).await?;
-        assert!(kept.is_some());
+        print(&store, text, &n.to_string()).await?;
     }
     let count = store.messages()?.len();
     // To read all of it would take longer than the log's end may.

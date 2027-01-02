@@ -4,7 +4,8 @@
 //!
 //! The state goes one way: `Waiting` until the identity directory was written once, `Ready` while user code may run,
 //! `Ended` after the sandbox's own command. A stop can come in any of them; from then on nothing is started, and the
-//! agent exits when the stop was answered.
+//! agent exits when the stop was answered. After the deadline of a sandbox whose command had ended, the files it left can
+//! still be read for a short time.
 //!
 //! Everything here runs on one thread. Only the deadline has its own (see [`crate::deadline`]), so that nothing the
 //! agent does can hold it up.
@@ -51,6 +52,8 @@ const OPERATIONS: usize = 64;
 const TERM_GRACE: Duration = Duration::from_secs(5);
 /// How long a stop waits for the command's end to be recorded once everything is dead.
 const RECORDED: Duration = Duration::from_secs(5);
+/// How long the values of an ended command are waited for, by who asks for them and by a stop.
+const VALUES: Duration = Duration::from_secs(5);
 
 const LEFT: &str = "some processes do not end";
 const TRUST: &str = "trust.pem";
@@ -244,8 +247,8 @@ pub(crate) struct Agent {
     identity: tokio::sync::Mutex<()>,
     /// What `endpoints.json` holds. `None` without the file.
     endpoints: Mutex<Option<Endpoints>>,
-    /// What [`Self::values`] answers once the command has ended.
-    values: Mutex<Option<Result<Vec<u8>, Refusal>>>,
+    /// What [`Self::values`] answers; `None` until they were read, which is after the command's end is known.
+    values: watch::Sender<Option<Result<Vec<u8>, Refusal>>>,
     operations: Arc<Semaphore>,
 }
 
@@ -278,7 +281,7 @@ impl Agent {
             stops: watch::Sender::default(),
             identity: tokio::sync::Mutex::default(),
             endpoints: Mutex::default(),
-            values: Mutex::default(),
+            values: watch::Sender::default(),
             operations: Arc::new(Semaphore::new(OPERATIONS)),
         }
     }
@@ -355,8 +358,8 @@ impl Agent {
         }
     }
 
-    /// The values the command left, as they were when it ended.
-    pub(crate) fn values(&self) -> Result<Vec<u8>, Refusal> {
+    /// The values the command left, as they were when it ended. They are read right after the end, and waited for here.
+    pub(crate) async fn values(&self) -> Result<Vec<u8>, Refusal> {
         if self.config.values_file.is_none() || self.config.command.is_none() {
             return Err(refusal(
                 RefusalCode::NotFound,
@@ -366,8 +369,18 @@ impl Agent {
         if !matches!(self.state.borrow().phase, Phase::Ended { .. }) {
             return Err(refusal(RefusalCode::NotReady, "the command has not ended"));
         }
-        let values = lock(&self.values).clone();
-        values.unwrap_or_else(|| Err(refusal(RefusalCode::Internal, "the values were not read")))
+        let mut values = self.values.subscribe();
+        let read = values.wait_for(Option::is_some);
+        let read = match tokio::time::timeout(VALUES, read).await {
+            Ok(Ok(read)) => read.clone(),
+            _ => None,
+        };
+        read.unwrap_or_else(|| {
+            Err(refusal(
+                RefusalCode::NotReady,
+                "the values are still being read",
+            ))
+        })
     }
 
     /// Replaces files of the identity directory, and starts the command after the first time.
@@ -395,7 +408,7 @@ impl Agent {
         // Its output is the agent's: the launcher's log takes both.
         process.stdin(Stdio::null());
         let before = self.memory_kills();
-        let (_, running) = self.spawn(&mut process)?;
+        let (_, running) = self.spawn(&mut process, false)?;
         self.state.send_modify(|s| {
             s.phase = Phase::Ready;
             s.last_activity_ms = Some(now_ms());
@@ -405,7 +418,8 @@ impl Agent {
         Ok(())
     }
 
-    /// Waits for the end of the command and records it, with the values it left.
+    /// Waits for the end of the command and records it, then reads the values it left: the end is known at once, however
+    /// long the values take.
     async fn watch(self: Arc<Self>, mut running: Running, before: Option<u64>) {
         let end = match running.ended().await {
             Ok(status) => self.end(status, before),
@@ -415,15 +429,29 @@ impl Agent {
         if let Err(e) = self.record.send(end, at_ms) {
             note(format_args!("the record of the end was not sent: {e}"));
         }
-        if let Some(file) = &self.config.values_file {
-            let read = match self.not_stopping() {
-                Ok(()) => files::values(&self, file).await,
-                Err(r) => Err(r),
-            };
-            *lock(&self.values) = Some(read);
-        }
         self.state
             .send_modify(|s| s.phase = Phase::Ended { end, at_ms });
+        if let Some(file) = &self.config.values_file {
+            let read = self.left_values(file).await;
+            self.values.send_replace(Some(read));
+        }
+    }
+
+    /// Reads the values the command left.
+    async fn left_values(&self, file: &Path) -> Result<Vec<u8>, Refusal> {
+        self.not_stopping()?;
+        let read = files::values(self, file).await;
+        if read.is_ok() || !self.registry.closed() {
+            return read;
+        }
+        // The deadline passed and ended the helper, or refused it: files can be read again once all is ended.
+        while self.registry.clearing() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        if self.is_stopping() {
+            return read;
+        }
+        files::values(self, file).await
     }
 
     /// How a process ended. `before` is [`Self::memory_kills`] from before its start.
@@ -432,7 +460,7 @@ impl Agent {
         match (status.code(), status.signal()) {
             (Some(code), _) => End::Exited(code),
             (None, Some(9)) if self.memory_kills() > before => End::OutOfMemory,
-            // Only the deadline closes the registry without a stop, and then the agent exits too.
+            // Only the deadline closes the registry without a stop.
             (None, Some(9)) if self.registry.closed() && !self.is_stopping() => End::Deadline,
             (None, Some(signal)) => End::Signalled(signal),
             (None, None) => End::Unknown,
@@ -490,6 +518,11 @@ impl Agent {
             let mut state = self.state.subscribe();
             let recorded = state.wait_for(|s| s.phase != Phase::Ready);
             let _ = tokio::time::timeout(RECORDED, recorded).await;
+        }
+        let ended = matches!(self.state.borrow().phase, Phase::Ended { .. });
+        if ended && self.config.values_file.is_some() {
+            let mut values = self.values.subscribe();
+            let _ = tokio::time::timeout(VALUES, values.wait_for(Option::is_some)).await;
         }
     }
 
@@ -577,11 +610,13 @@ impl Agent {
         Ok(command)
     }
 
+    /// Starts a process. `reads` as in [`Registry::spawn`].
     pub(crate) fn spawn(
         &self,
         command: &mut Command,
+        reads: bool,
     ) -> Result<(std::process::Child, Running), Refusal> {
-        self.registry.spawn(command).map_err(|e| {
+        self.registry.spawn(command, reads).map_err(|e| {
             if self.registry.closed() {
                 stopping()
             } else if e.kind() == std::io::ErrorKind::ArgumentListTooLong {
@@ -720,6 +755,76 @@ mod tests {
                 .collect(),
             remove: remove.iter().map(|r| r.parse().unwrap()).collect(),
         }
+    }
+
+    /// The agent of a task that leaves values. Its command is not started.
+    fn with_values() -> Agent {
+        let config = AgentConfig {
+            version: VERSION,
+            sandbox: "a".into(),
+            bootstrap: Sensitive::new("b"),
+            endpoint: krishiv_sandbox_protocol::Endpoint::Unix {
+                path: "/nowhere/agent.sock".into(),
+                peers: Vec::new(),
+            },
+            identity_dir: "/nowhere/identity".into(),
+            home: "/nowhere/home".into(),
+            values_file: Some("/nowhere/home/values".into()),
+            user: None,
+            command: Some(krishiv_sandbox_protocol::SandboxCommand {
+                argv: vec!["true".into()],
+                is_work: true,
+            }),
+            env: BTreeMap::new(),
+            deadline_ms: now_ms() + 3_600_000,
+            limits: SandboxLimits {
+                inet: false,
+                read: Vec::new(),
+                write: Vec::new(),
+                landlock: krishiv_sandbox_protocol::Landlock::BestEffort,
+            },
+            helper: "/nowhere/helper".into(),
+            cgroup: None,
+            end_on_stdin: false,
+            end_file: None,
+            start_mark: None,
+        };
+        let registry = Arc::new(Registry::new(None));
+        let record = Arc::new(Record::new(&config).unwrap());
+        let deadline = Deadline::start(
+            config.deadline_ms,
+            Arc::clone(&registry),
+            Arc::clone(&record),
+        )
+        .unwrap();
+        Agent::new(config, "/nowhere/exe".into(), registry, deadline, record)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_end_is_known_while_the_values_are_read() {
+        let agent = with_values();
+        let code = |read: Result<Vec<u8>, Refusal>| read.map_err(|refused| refused.code);
+        assert_eq!(code(agent.values().await), Err(RefusalCode::NotReady));
+        let (end, at_ms) = (End::Exited(0), now_ms());
+        agent
+            .state
+            .send_modify(|s| s.phase = Phase::Ended { end, at_ms });
+        let status = agent.status();
+        assert_eq!(
+            (status.state, status.end, status.ended_at_ms, status.busy),
+            (UserState::Ended, Some(end), Some(at_ms), false)
+        );
+
+        // Who asks for them too early waits, and for no longer than a while.
+        let asked = Instant::now();
+        assert_eq!(code(agent.values().await), Err(RefusalCode::NotReady));
+        assert_eq!(asked.elapsed(), VALUES);
+        let (values, ()) = tokio::join!(agent.values(), async {
+            tokio::time::sleep(VALUES / 2).await;
+            agent.values.send_replace(Some(Ok(b"1".to_vec())));
+        });
+        assert_eq!(code(values), Ok(b"1".to_vec()));
+        assert_eq!(code(agent.values().await), Ok(b"1".to_vec()));
     }
 
     #[test]

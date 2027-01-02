@@ -539,6 +539,60 @@ impl<B: StorageBackend> Files<B> {
         Ok(entry(found.file, &found.writers))
     }
 
+    /// The bytes of one file, at most `max` of them, for code of the platform that needs them itself, with the record
+    /// a download leaves. It works on a store that gives no URLs too. The caller of this has already checked that
+    /// `caller` may read the volume's files: this does not.
+    ///
+    /// # Errors
+    /// `not_found` for a volume or a file that is not there, `invalid_request` for a path that is not one and for a
+    /// file larger than `max`; the store's own refusals as every read's.
+    pub async fn content(
+        &self,
+        caller: Caller,
+        workspace_id: Uuid,
+        volume_id: Uuid,
+        path: &str,
+        max: u64,
+        recorder: &Recorder,
+    ) -> Result<Vec<u8>, ApiError> {
+        let path = FilePath::new(path).map_err(|e| path_refusal(&e))?;
+        let mut waits = COPY_WAITS.into_iter();
+        let (found, bytes) = loop {
+            let found = self.to_read(caller, workspace_id, volume_id, &path).await?;
+            let key = Prefix::key(&found.file.head_object).map_err(|e| storage_refusal(&e))?;
+            match self.backend.read(&key, max).await {
+                Ok(bytes) => break (found, bytes),
+                // The copy worker moved the object between the look at the row and the read: look again.
+                Err(e @ StorageError::NotFound { .. }) => match waits.next() {
+                    Some(wait) => tokio::time::sleep(wait).await,
+                    None => return Err(storage_refusal(&e)),
+                },
+                Err(StorageError::TooLargeToRead { .. }) => {
+                    return Err(ApiError::new(
+                        ErrorCode::InvalidRequest,
+                        format!("The file is larger than {max} bytes."),
+                    ));
+                }
+                Err(e) => return Err(storage_refusal(&e)),
+            }
+        };
+        let of = records::Of {
+            volume_id,
+            file_id: Some(found.file.file_id),
+            path: Some(path.as_str()),
+        };
+        records::read(
+            &self.store,
+            (caller.org_id, workspace_id),
+            recorder,
+            READ_ACTION,
+            (caller.principal_id, &found.reader_kind),
+            of,
+        )
+        .await?;
+        Ok(bytes)
+    }
+
     async fn read(
         &self,
         caller: Caller,

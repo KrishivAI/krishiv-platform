@@ -119,6 +119,23 @@ export const taskOutputQuery = (of: LogOf, rows: boolean) => ({
   staleTime: Infinity,
 });
 
+/** How each model, test, seed and snapshot of an ended attempt of a dbt task ended. The answer does not change, so it
+ *  is read once. */
+export const taskDbtResultsQuery = (of: LogOf) => ({
+  queryKey: jobKeys.taskDbtResults(of.ws, of.run, { task: of.task, pass: of.pass, attempt: of.attempt }),
+  queryFn: async () =>
+    body(
+      await api.GET("/api/v1/w/{ws}/runs/{run}/tasks/{task_key}/dbt-results", {
+        params: {
+          path: { ws: of.ws, run: of.run, task_key: of.task },
+          query: { pass: String(of.pass), attempt: String(of.attempt) },
+        },
+      }),
+    ),
+  retry: false,
+  staleTime: Infinity,
+});
+
 /** The farthest the server lists fires ahead (`KRISHIV_JOB_FIRES_RANGE_INVALID` past it). */
 export const FIRES_DAYS = 31;
 

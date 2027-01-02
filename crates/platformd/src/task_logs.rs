@@ -25,8 +25,8 @@ use krishiv_platform_jobs::task_log::{Chunk, LogFuture, LogKey, LogStore, LogSto
 use krishiv_platform_sandbox_backend::{KeptOutput, OutputPiece};
 use krishiv_platform_sandboxes::seams::{Results, ResultsUnavailable, SeamFuture};
 use krishiv_platform_store::{Store, StoreError};
-use krishiv_platform_types::PlatformId as _;
 use krishiv_platform_types::log::Cause;
+use krishiv_platform_types::{PlatformId as _, SandboxId};
 use krishiv_sandbox_protocol::FileName;
 
 use crate::log_text::log_error;
@@ -265,9 +265,82 @@ impl LogStore for VolumeLogs {
             }
         })
     }
+
+    fn read_result<'a>(
+        &'a self,
+        key: &'a LogKey,
+        name: &'a FileName,
+        most: u64,
+    ) -> LogFuture<'a, Option<Vec<u8>>> {
+        Box::pin(async move {
+            let recorded = self
+                .recorded(key, name)
+                .await
+                .map_err(|e| failed("task_result_read", key, &e))?;
+            if !recorded {
+                return Ok(None);
+            }
+            let Some(folder) = self.folder(key).await? else {
+                return Ok(None);
+            };
+            let at = format!("{folder}{RESULT}{}", name.as_str());
+            match self.get(&at, most).await {
+                Ok(body) => Ok(Some(body)),
+                Err(StorageError::NotFound { .. } | StorageError::TooLargeToRead { .. }) => {
+                    Ok(None)
+                }
+                Err(e) => Err(failed("task_result_read", key, &e)),
+            }
+        })
+    }
 }
 
 impl VolumeLogs {
+    /// Whether the sandbox of the attempt of `key` is recorded to have left the file `name`. A file in the store alone
+    /// says nothing: a write that was given up on can land there later.
+    async fn recorded(&self, key: &LogKey, name: &FileName) -> Result<bool, StoreError> {
+        let Holder {
+            org_id,
+            workspace_id,
+        } = key.holder;
+        let attempt = &key.attempt;
+        let (Ok(repair_pass), Ok(number)) = (
+            i32::try_from(attempt.repair_pass),
+            i32::try_from(attempt.attempt),
+        ) else {
+            return Ok(false);
+        };
+        let mut tx = self.store.workspace(org_id, workspace_id).await?;
+        let reference: Option<Option<String>> = sqlx::query_scalar(
+            "SELECT executor_ref FROM task_attempts WHERE org_id = $1 AND workspace_id = $2 \
+             AND run_id = $3 AND task_key = $4 AND repair_pass = $5 AND attempt = $6",
+        )
+        .bind(org_id)
+        .bind(workspace_id)
+        .bind(attempt.run_id)
+        .bind(&attempt.task_key)
+        .bind(repair_pass)
+        .bind(number)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(sandbox) = reference
+            .flatten()
+            .and_then(|r| r.parse::<SandboxId>().ok())
+        else {
+            return Ok(false);
+        };
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM sandboxes WHERE org_id = $1 AND workspace_id = $2 \
+             AND id = $3 AND $4 = ANY (results_kept))",
+        )
+        .bind(org_id)
+        .bind(workspace_id)
+        .bind(sandbox.as_uuid())
+        .bind(name.as_str())
+        .fetch_one(&mut *tx)
+        .await?)
+    }
+
     /// Keeps [`retention`] from the run of `key` for the next hour; `false` when its logs are deleted already, or the
     /// run is.
     ///

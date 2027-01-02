@@ -41,6 +41,9 @@ migration `jobs_core`.
   lease renewed next to every engine call (boot-time clock), the session closed after the outcome. The engine is
   `krishiv_platform_api::task_session::TaskSessions`; no implementation yet (it needs the engine's explicit session open
   and a close that refuses for good). `SqlRunner` is the loops' way to it.
+- `src/dbt.rs`: the `dbt` task: its fields and checks, dbt's arguments, what is read of `run_results.json` (untrusted),
+  the error of a failed attempt. The runner and the project's files are `platformd`'s (`job_dbt.rs`, `run_dbt.py`).
+- `src/dbt_results.rs`: `GET /runs/{run}/tasks/{task_key}/dbt-results`, from the file kept beside the attempt's log.
 - `src/loops.rs`: `Loops::serve`: the Trigger task (its tick, and the relay's `STAMPED`: an event cannot be read before
   it has a position, so a notification at the run's end would come too early), one task for Dispatch and the Reaper (they share the executor slots),
   a task per held attempt with the `TaskRunner` of its kind, and the stop, which gives the leases back

@@ -150,7 +150,7 @@ async fn run(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let before = agent.memory_kills();
-    let (mut child, mut running) = agent.spawn(&mut command)?;
+    let (mut child, mut running) = agent.spawn(&mut command, false)?;
     let mut input = Input::new(child.stdin.take().map(OwnedFd::from))?;
     let stdout = receiver(child.stdout.take().map(OwnedFd::from))?;
     let stderr = receiver(child.stderr.take().map(OwnedFd::from))?;

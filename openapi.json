@@ -7428,6 +7428,149 @@
         ],
         "type": "object"
       },
+      "DbtNode": {
+        "description": "One model, test, seed or snapshot of a dbt run.",
+        "properties": {
+          "kind": {
+            "description": "`model`, `test`, `seed`, `snapshot` or another of dbt's words.",
+            "type": "string"
+          },
+          "message": {
+            "description": "What dbt says about its end; the engine's error is in it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "Its name in the project.",
+            "type": "string"
+          },
+          "rows": {
+            "description": "The rows it wrote, when the engine said so.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "seconds": {
+            "description": "How long it ran, in seconds.",
+            "format": "double",
+            "type": "number"
+          },
+          "state": {
+            "$ref": "#/components/schemas/DbtNodeState",
+            "description": "How it ended."
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "state",
+          "seconds"
+        ],
+        "type": "object"
+      },
+      "DbtNodeState": {
+        "anyOf": [
+          {
+            "enum": [
+              "success",
+              "error",
+              "skipped",
+              "warn",
+              "fail"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "How one model, test, seed or snapshot ended.",
+        "x-krishiv-open": true
+      },
+      "DbtResults": {
+        "description": "The results of one attempt of a `dbt` task.",
+        "properties": {
+          "attempt": {
+            "description": "The attempt in the pass.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "first_failed_model": {
+            "description": "The first model that failed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "models_failed": {
+            "description": "How many of them failed.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "models_total": {
+            "description": "How many models dbt had to run.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "nodes": {
+            "description": "Every model, test, seed and snapshot, in dbt's order.",
+            "items": {
+              "$ref": "#/components/schemas/DbtNode"
+            },
+            "type": "array"
+          },
+          "reason": {
+            "description": "Why there are none, when `state` is `unavailable`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "repair_pass": {
+            "description": "The repair pass of the attempt that is answered.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/DbtResultsState",
+            "description": "Whether results are there."
+          }
+        },
+        "required": [
+          "state",
+          "models_total",
+          "models_failed",
+          "nodes",
+          "repair_pass",
+          "attempt"
+        ],
+        "type": "object"
+      },
+      "DbtResultsState": {
+        "anyOf": [
+          {
+            "enum": [
+              "available",
+              "unavailable"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Whether results are there.",
+        "x-krishiv-open": true
+      },
       "Deactivate": {
         "additionalProperties": false,
         "description": "`POST /api/v1/org/people/{person}:deactivate`; the body is optional (no `Content-Type` and no content: no\n`reassign_to`).",
@@ -56589,6 +56732,103 @@
           }
         },
         "summary": "A run's task attempts by repair pass, task and attempt.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/runs/{run}/tasks/{task_key}/dbt-results": {
+      "get": {
+        "operationId": "get_task_dbt_results",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "run",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "task_key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The repair pass; the newest that fits without it.",
+            "in": "query",
+            "name": "pass",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The attempt in the pass; the newest that fits without it.",
+            "in": "query",
+            "name": "attempt",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DbtResults"
+                }
+              }
+            },
+            "description": "The attempt's results.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "How each model, test, seed and snapshot of a `dbt` task's attempt ended, from dbt's own results. An attempt without them answers `unavailable` and why.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"

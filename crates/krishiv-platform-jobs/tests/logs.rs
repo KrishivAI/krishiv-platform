@@ -16,6 +16,7 @@ use futures_util::StreamExt as _;
 use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFuture};
 use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
+use krishiv_platform_jobs::dbt::RESULTS_NAME;
 use krishiv_platform_jobs::jobs::Jobs;
 use krishiv_platform_jobs::logs::{
     FollowLimits, KRISHIV_JOB_ATTEMPT_NOT_FOUND, KRISHIV_JOB_LOG_TASK_REQUIRED, RunLogs,
@@ -27,6 +28,7 @@ use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{PlatformId, RunId, WorkspaceId};
+use krishiv_sandbox_protocol::FileName;
 use serde_json::{Value, json};
 use tokio::sync::Notify;
 use tower::ServiceExt;
@@ -80,6 +82,15 @@ impl LogStore for Logs {
 
     fn read_output<'a>(&'a self, key: &'a LogKey) -> LogFuture<'a, Option<Vec<u8>>> {
         self.memory.read_output(key)
+    }
+
+    fn read_result<'a>(
+        &'a self,
+        key: &'a LogKey,
+        name: &'a FileName,
+        most: u64,
+    ) -> LogFuture<'a, Option<Vec<u8>>> {
+        self.memory.read_result(key, name, most)
     }
 
     fn write<'a>(&'a self, key: &'a LogKey, start: u64, body: Vec<u8>) -> LogFuture<'a, Wrote> {
@@ -289,9 +300,19 @@ impl Fixture {
         ws: Uuid,
         query: &str,
     ) -> Result<(StatusCode, Value), Box<dyn Error>> {
+        self.of_task(app, ws, &format!("output{query}")).await
+    }
+
+    /// `GET .../tasks/t/{rest}`.
+    async fn of_task(
+        &self,
+        app: &Router,
+        ws: Uuid,
+        rest: &str,
+    ) -> Result<(StatusCode, Value), Box<dyn Error>> {
         let ws = WorkspaceId::from_uuid(ws);
         let run = RunId::from_uuid(self.run);
-        let path = format!("/api/v1/w/{ws}/runs/{run}/tasks/t/output{query}");
+        let path = format!("/api/v1/w/{ws}/runs/{run}/tasks/t/{rest}");
         let request = Request::get(path).body(Body::empty())?;
         let response = app.clone().oneshot(request).await?;
         let status = response.status();
@@ -797,5 +818,65 @@ async fn rows_are_read_by_who_the_attempt_ran_as_not_who_the_run_is_now() -> Tes
     let (status, body) = f.output(&then, f.w.ws, "").await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["rows"], stored["rows"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_dbt_tasks_results_are_answered_and_their_absence_is_explained() -> TestResult {
+    let f = fixture_of(json!({
+        "key": "t",
+        "kind": "dbt",
+        "dbt": {"project": "/Volumes/c/s/v/shop", "target_schema": "shop"},
+    }))
+    .await?;
+    let app = f.app()?;
+    for (state, says) in [("running", "has not ended"), ("failed", "left no results")] {
+        f.set(state).await?;
+        let (status, body) = f.of_task(&app, f.w.ws, "dbt-results").await?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["state"], "unavailable");
+        let reason = body["reason"].as_str().unwrap_or_default();
+        assert!(reason.contains(says), "{body}");
+    }
+    let results = json!({"results": [
+        {"unique_id": "model.shop.a", "status": "success", "execution_time": 2.0,
+         "adapter_response": {"rows_affected": 3}},
+        {"unique_id": "model.shop.b", "status": "error", "message": "[X] no"},
+    ]});
+    let keep = |body: Vec<u8>| f.logs.memory.keep_result(&f.key(0, 1), RESULTS_NAME, body);
+    keep(serde_json::to_vec(&results)?);
+    let (status, body) = f
+        .of_task(&app, f.w.ws, "dbt-results?pass=0&attempt=1")
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        json!({
+            "state": "available",
+            "models_total": 2,
+            "models_failed": 1,
+            "first_failed_model": "b",
+            "nodes": [
+                {"name": "a", "kind": "model", "state": "success", "seconds": 2.0, "rows": 3},
+                {"name": "b", "kind": "model", "state": "error", "seconds": 0.0, "message": "[X] no"},
+            ],
+            "repair_pass": 0,
+            "attempt": 1,
+        })
+    );
+    // The task's code can write anything there.
+    for hostile in [b"not json".to_vec(), vec![b' '; (10 << 20) + 1]] {
+        keep(hostile);
+        let (status, body) = f.of_task(&app, f.w.ws, "dbt-results").await?;
+        assert_eq!(
+            (status, &body["state"]),
+            (StatusCode::OK, &json!("unavailable"))
+        );
+    }
+    let (status, _) = f.of_task(&app, Uuid::now_v7(), "dbt-results").await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (without, _) = f.routes(&f.owner, None, FollowLimits::default())?;
+    let (status, _) = f.of_task(&without, f.w.ws, "dbt-results").await?;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     Ok(())
 }

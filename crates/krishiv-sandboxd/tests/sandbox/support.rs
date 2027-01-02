@@ -45,13 +45,18 @@ pub(crate) fn kernel_scopes_signals() -> bool {
 }
 
 /// Waits until `what` answers.
-pub(crate) fn until<T>(mut what: impl FnMut() -> Option<T>) -> T {
+pub(crate) fn until<T>(what: impl FnMut() -> Option<T>) -> T {
+    within(PATIENCE, what)
+}
+
+/// Waits until `what` answers, at most this long.
+fn within<T>(limit: Duration, mut what: impl FnMut() -> Option<T>) -> T {
     let begun = Instant::now();
     loop {
         if let Some(value) = what() {
             return value;
         }
-        assert!(begun.elapsed() < PATIENCE, "it did not happen in time");
+        assert!(begun.elapsed() < limit, "it did not happen in time");
         std::thread::sleep(Duration::from_millis(10));
     }
 }
@@ -352,7 +357,11 @@ impl Sandbox {
 
     /// Waits for the agent's own end.
     pub(crate) fn exit(&mut self) -> ExitStatus {
-        until(|| self.agent.try_wait().unwrap())
+        self.exit_within(PATIENCE)
+    }
+
+    pub(crate) fn exit_within(&mut self, limit: Duration) -> ExitStatus {
+        within(limit, || self.agent.try_wait().unwrap())
     }
 }
 

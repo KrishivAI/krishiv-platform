@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::condition::{Expression, Reference};
 use crate::cron::{CronError, Schedule};
+use crate::dbt::{DbtDefinition, MAX_TIMEOUT};
 use crate::model::{OverlapPolicy, RunIf, RunState, TaskKind};
 use krishiv_platform_loads::definition::IngestDefinition;
 
@@ -89,7 +90,7 @@ pub struct TaskDefinition {
     /// into the text.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub statements: Vec<String>,
-    /// A `python` task's file in the workspace (a volume or a Git folder).
+    /// A `python` task's file in a volume, `/Volumes/<catalog>/<schema>/<volume>/<path>`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
     /// A `container` task's image, `<name>@sha256:<64 lower-case hex digits>`: the digest says what runs, whatever
@@ -105,6 +106,9 @@ pub struct TaskDefinition {
     /// An `ingest` task's connection, target and streams.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ingest: Option<IngestDefinition>,
+    /// A `dbt` task's project, what dbt does with it and where it writes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dbt: Option<DbtDefinition>,
     /// A `run_job` task's job, its id or its name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub job: Option<String>,
@@ -206,6 +210,7 @@ impl NestedTask {
             command: Vec::new(),
             expression: None,
             ingest: None,
+            dbt: None,
             job: self.job,
             parameters: self.parameters,
             items: None,
@@ -295,7 +300,7 @@ pub struct Problem {
 }
 
 impl Problem {
-    fn at(pointer: String, message: impl Into<String>) -> Self {
+    pub(crate) fn at(pointer: String, message: impl Into<String>) -> Self {
         Self {
             pointer,
             message: message.into(),
@@ -366,7 +371,8 @@ fn check_for_each(i: usize, task: &TaskDefinition, problems: &mut Vec<Problem>) 
         | TaskKind::ForEach
         | TaskKind::Container
         | TaskKind::PipelineRefresh
-        | TaskKind::Ingest => {
+        | TaskKind::Ingest
+        | TaskKind::Dbt => {
             at(
                 "task/kind",
                 String::from("the nested task is `sql` or `run_job`"),
@@ -469,6 +475,29 @@ fn image_name(name: &str) -> bool {
         _ => repository,
     };
     tag_ok && path.split('/').all(part_ok)
+}
+
+/// Whether `path` is written as a file in a volume: the volume's three names, and a path in it. Whether it is there is
+/// known only when it is read.
+fn file_in_volume(path: &str) -> bool {
+    let (names, file): (Vec<&str>, &str) = if let Some(body) = path.strip_prefix("/Volumes/") {
+        let mut parts = body.splitn(4, '/');
+        (
+            parts.by_ref().take(3).collect(),
+            parts.next().unwrap_or_default(),
+        )
+    } else if let Some((head, file)) = path
+        .strip_prefix("vol://")
+        .and_then(|body| body.split_once('/'))
+    {
+        (head.split('.').collect(), file)
+    } else {
+        return false;
+    };
+    names.len() == 3
+        && names.iter().all(|name| !name.is_empty())
+        && !file.is_empty()
+        && !file.ends_with('/')
 }
 
 /// The problems of a `container` task's `image` and `command`, and of `command` on any other kind. A missing
@@ -626,10 +655,28 @@ impl JobDefinition {
                     "a timeout is at least 1 second",
                 ));
             }
-            if matches!(task.kind, TaskKind::Python | TaskKind::Container) {
+            if task.kind == TaskKind::Dbt
+                && task
+                    .timeout_seconds
+                    .is_some_and(|s| u64::from(s) > MAX_TIMEOUT.as_secs())
+            {
                 problems.push(Problem::at(
-                    format!("/tasks/{i}/kind"),
-                    format!("`{}` tasks are not run yet", task.kind.as_str()),
+                    format!("/tasks/{i}/timeout_seconds"),
+                    format!(
+                        "at most {} seconds for a `dbt` task: dbt's sign-in to the compute lasts that long",
+                        MAX_TIMEOUT.as_secs()
+                    ),
+                ));
+            }
+            if task.kind == TaskKind::Python
+                && task
+                    .file
+                    .as_deref()
+                    .is_some_and(|file| !file_in_volume(file))
+            {
+                problems.push(Problem::at(
+                    format!("/tasks/{i}/file"),
+                    "a file in a volume (`/Volumes/…`); files of a Git folder are not run yet",
                 ));
             }
             if task.kind == TaskKind::Ingest {
@@ -644,6 +691,13 @@ impl JobDefinition {
                         .check()
                         .into_iter()
                         .map(|p| Problem::at(format!("/tasks/{i}/ingest{}", p.pointer), p.message)),
+                );
+            }
+            if let Some(dbt) = &task.dbt {
+                problems.extend(
+                    dbt.check()
+                        .into_iter()
+                        .map(|p| Problem::at(format!("/tasks/{i}/dbt{}", p.pointer), p.message)),
                 );
             }
             if task.after.is_empty() && task.run_if != RunIf::default() {
@@ -667,6 +721,7 @@ impl JobDefinition {
                 TaskKind::RunJob => "job",
                 TaskKind::ForEach => "items",
                 TaskKind::Container => "image",
+                TaskKind::Dbt => "dbt",
             };
             for (field, given) in [
                 ("statements", !task.statements.is_empty()),
@@ -674,6 +729,7 @@ impl JobDefinition {
                 ("image", task.image.is_some()),
                 ("expression", task.expression.is_some()),
                 ("ingest", task.ingest.is_some()),
+                ("dbt", task.dbt.is_some()),
                 ("job", task.job.is_some()),
                 ("items", task.items.is_some()),
             ] {
@@ -964,6 +1020,7 @@ mod tests {
             command: Vec::new(),
             expression: None,
             ingest: None,
+            dbt: None,
             job: None,
             parameters: BTreeMap::new(),
             items: None,
@@ -1009,6 +1066,36 @@ mod tests {
             problem_pointers(job(vec![task])),
             ["/tasks/0/kind", "/tasks/0/ingest"]
         );
+    }
+
+    #[test]
+    fn only_a_dbt_task_has_dbt_and_it_is_checked() {
+        let mut task = sql("models", &[]);
+        task.dbt = serde_json::from_value(serde_json::json!({
+            "project": "/Volumes/main/analytics/shop",
+            "target_schema": "shop",
+            "threads": 99,
+        }))
+        .ok();
+        assert_eq!(
+            problem_pointers(job(vec![task.clone()])),
+            ["/tasks/0/dbt/threads", "/tasks/0/dbt"]
+        );
+        task.kind = TaskKind::Dbt;
+        task.statements.clear();
+        if let Some(dbt) = &mut task.dbt {
+            dbt.threads = 4;
+        }
+        assert!(problem_pointers(job(vec![task.clone()])).is_empty());
+        task.timeout_seconds = Some(901);
+        assert_eq!(
+            problem_pointers(job(vec![task.clone()])),
+            ["/tasks/0/timeout_seconds"]
+        );
+        task.timeout_seconds = Some(900);
+        assert!(problem_pointers(job(vec![task.clone()])).is_empty());
+        task.dbt = None;
+        assert_eq!(problem_pointers(job(vec![task])), ["/tasks/0/dbt"]);
     }
 
     fn job(tasks: Vec<TaskDefinition>) -> JobDefinition {
@@ -1247,12 +1334,45 @@ mod tests {
                 "/tasks/0/retries",
                 "/tasks/1/statements",
                 "/tasks/1/file",
-                "/tasks/2/kind",
                 "/tasks/2/statements",
                 "/tasks/2/file",
                 "/tasks/3/after/0",
             ]
         );
+    }
+
+    #[test]
+    fn a_python_task_needs_a_file_in_a_volume() {
+        let python = |file: &str| {
+            let mut task = sql("a", &[]);
+            task.kind = TaskKind::Python;
+            task.statements.clear();
+            task.file = Some(String::from(file));
+            job(vec![task])
+                .check()
+                .into_iter()
+                .map(|p| p.pointer)
+                .collect::<Vec<_>>()
+        };
+        for file in ["/Volumes/c/s/v/etl.py", "vol://c.s.v/etl.py"] {
+            assert!(python(file).is_empty(), "{file}");
+        }
+        for file in [
+            "",
+            "etl.py",
+            "/Repos/me/etl.py",
+            "s3://bucket/etl.py",
+            "vol://main",
+            "vol://c.s/etl.py",
+            "vol://c..v/etl.py",
+            "vol://c.s.v.w/etl.py",
+            "vol://c.s.v",
+            "/Volumes/c/s/etl.py",
+            "/Volumes/c//v/etl.py",
+            "/Volumes/c/s/v/",
+        ] {
+            assert_eq!(python(file), ["/tasks/0/file"], "{file}");
+        }
     }
 
     #[test]
@@ -1271,11 +1391,7 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let pinned = format!("registry.example/tool:1.0@{digest}");
-        // Well formed: only the kind, which no executor runs yet.
-        assert_eq!(
-            container(Some(pinned.clone()), &["run", ""]),
-            ["/tasks/0/kind"]
-        );
+        assert!(container(Some(pinned.clone()), &["run", ""]).is_empty());
         for image in [
             String::from("registry.example/tool:1.0"),
             format!("@{digest}"),
@@ -1286,18 +1402,15 @@ mod tests {
         ] {
             assert_eq!(
                 container(Some(image.clone()), &["run"]),
-                ["/tasks/0/kind", "/tasks/0/image"],
+                ["/tasks/0/image"],
                 "{image}"
             );
         }
-        assert_eq!(
-            container(None, &["run"]),
-            ["/tasks/0/kind", "/tasks/0/image"]
-        );
+        assert_eq!(container(None, &["run"]), ["/tasks/0/image"]);
         for command in [&[][..], &[""], &["run", "a\0b"]] {
             assert_eq!(
                 container(Some(pinned.clone()), command),
-                ["/tasks/0/kind", "/tasks/0/command"]
+                ["/tasks/0/command"]
             );
         }
 

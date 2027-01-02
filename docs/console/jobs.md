@@ -41,11 +41,11 @@ Choose **New job**. A job has a name, which no other job of the workspace has, a
 | Field of a task | What to enter |
 |---|---|
 | Key | The task's short name: a lowercase letter, then lowercase letters, digits or `_`, 64 characters at most. |
-| Type | **SQL**, with one statement in each box. **Python** and **container** tasks are not run yet, and a job with one is not saved. |
+| Type | **SQL**, with one statement in each box, or **dbt**, with a project of a volume: see [dbt tasks](../reference/jobs/dbt-tasks.md). **Python** and **container** tasks are created through the API: see [Python tasks](../reference/jobs/python-tasks.md) and [Bring your own connector image](../reference/jobs/own-connector-image.md). |
 | Runs after | The tasks that end before this one starts. The lists cannot make a loop. |
 | Retries | 0 to 10. |
 | Wait before a retry | 30 seconds when empty. Each later retry waits twice as long, up to 15 minutes. |
-| Time limit | In minutes, for one attempt. 1 hour when empty. |
+| Time limit | In minutes, for one attempt. 1 hour when empty. For a dbt task 15 minutes, which is also the most. |
 
 A **For each** task runs one SQL or Run job task once for each item of a list. It is created through the API: the
 list (`items`, at most 1,000 strings, or a task value of a task that runs before it), how many run at once
@@ -119,6 +119,9 @@ same log.
 A SQL task whose definition has `"capture_result": true` keeps the first rows of its last statement. Below the log, its
 **output** gives the number of rows and their size. **Show rows** reads the rows: only the principal the attempt ran as
 can do this, and each read is in the audit log.
+
+Below the log of a dbt task that has ended, a table lists its models, tests, seeds and snapshots, those that failed first,
+with dbt's message.
 
 For a job with more than one task, the **Runs** tab shows each task in the last 20 runs, or the last 8 on a phone. A cell
 opens that run on that task.

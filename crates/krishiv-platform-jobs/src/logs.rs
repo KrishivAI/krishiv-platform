@@ -40,6 +40,7 @@ use tokio::time::{Instant, sleep_until, timeout};
 use uuid::Uuid;
 
 use crate::api::{LogLine, LogPage};
+use crate::dbt_results::{GET_TASK_DBT_RESULTS, mount_dbt_results};
 use crate::jobs::{Jobs, WORKSPACE_USE, bad_field, internal, signed_in, sql_error, workspace_of};
 use crate::model::AttemptState;
 use crate::output::{GET_TASK_OUTPUT, mount_output};
@@ -97,7 +98,7 @@ pub static GET_RUN_LOGS: RouteEntry = RouteEntry::new(
 /// Every route of this module.
 #[must_use]
 pub fn log_entries() -> Vec<&'static RouteEntry> {
-    vec![&GET_RUN_LOGS, &GET_TASK_OUTPUT]
+    vec![&GET_RUN_LOGS, &GET_TASK_OUTPUT, &GET_TASK_DBT_RESULTS]
 }
 
 /// How many streams a copy serves at once.
@@ -748,6 +749,7 @@ where
     S: Clone + Send + Sync + 'static,
 {
     let router = mount_output(router, logs)?;
+    let router = mount_dbt_results(router, logs)?;
     let logs = logs.clone();
     router.mount(
         &GET_RUN_LOGS,

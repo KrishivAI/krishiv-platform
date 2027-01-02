@@ -12,7 +12,7 @@ use std::io;
 use std::os::fd::AsFd;
 use std::os::unix::fs::{FileExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use krishiv_sandbox_protocol::{AgentConfig, End, EndRecord};
 use rustix::fs::{FileType, OFlags};
@@ -22,6 +22,8 @@ use rustix::fs::{FileType, OFlags};
 pub(crate) struct Record {
     /// Where a record is still to go.
     owed: Mutex<Option<To>>,
+    /// The end that came first, also where no place takes a record.
+    first: OnceLock<End>,
 }
 
 #[derive(Debug)]
@@ -51,12 +53,14 @@ impl Record {
         };
         Ok(Self {
             owed: Mutex::new(to),
+            first: OnceLock::new(),
         })
     }
 
     /// Sends the record, the first time only: what ended first is how the sandbox ended.
     pub(crate) fn send(&self, end: End, at_ms: i64) -> io::Result<()> {
         let mut owed = self.owed.lock().unwrap_or_else(PoisonError::into_inner);
+        self.first.get_or_init(|| end);
         let record = EndRecord { end, at_ms }.encode();
         match owed.take() {
             None => Ok(()),
@@ -68,6 +72,11 @@ impl Record {
                 std::fs::rename(made, path)
             }
         }
+    }
+
+    /// How the sandbox ended, once something did.
+    pub(crate) fn first(&self) -> Option<End> {
+        self.first.get().copied()
     }
 }
 
@@ -128,10 +137,12 @@ mod tests {
         let path = dir.path().join("end");
         let record = Record {
             owed: Mutex::new(Some(prepare(&path).unwrap())),
+            first: OnceLock::new(),
         };
         assert!(!path.exists());
         record.send(End::Exited(3), 5).unwrap();
         record.send(End::Deadline, 6).unwrap();
+        assert_eq!(record.first(), Some(End::Exited(3)));
         let read = EndRecord::decode(&std::fs::read(&path).unwrap().try_into().unwrap());
         assert_eq!(
             read,

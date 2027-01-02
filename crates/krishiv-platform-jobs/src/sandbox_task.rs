@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The Python and container tasks: one attempt, run by one sandbox of profile `task`.
+//! The Python, container and dbt tasks: one attempt, run by one sandbox of profile `task`.
 //!
 //! [`SandboxTask::run`] takes a claim of Dispatch or a take-over of the Reaper and goes on until the attempt ended or
 //! this copy must let go of it:
@@ -11,6 +11,12 @@
 //!   keeps ends by its own lease.
 //! - **The end.** Exit 0 is success. A sandbox that never started is [`End::Lost`], repeated for free. One that ran and
 //!   left no exit code is a failure: what the code did is not known.
+//! - **The timeout.** The manager looks at a sandbox only now and then, so code may have ended in time without anyone
+//!   having seen it when the timeout passes. The sandbox has the same deadline, and one whose code had ended by then
+//!   stays readable for a while, so the manager's next look says which it was: it is waited for, at most
+//!   [`Timing::close`], before the sandbox is stopped, since a stopped one keeps no files. One that is starting is waited
+//!   for as well, since its code may have run without anyone having seen it; one that was only asked for is stopped at
+//!   once. An end before the timeout is the attempt's, whichever copy finds it and however late.
 //! - **No two runners.** Before an end that a retry may follow, and before a cancel is recorded, the sandbox is stopped
 //!   and waited for, at most [`Timing::close`].
 //! - **The log.** The sandbox manager puts what the code prints into the attempt's log ([`crate::sandbox_output`]) and
@@ -18,10 +24,12 @@
 //!   then this copy writes how the attempt ended as the log's last line.
 //!
 //! What runs in the sandbox is given by a [`TaskLaunch`] of the composition: its size, environment, mounts and the
-//! run-as token, and for a `python` task its image and command. A `container` task's image and command are its
+//! run-as token, and for a `python` or `dbt` task its image and command. A `container` task's image and command are its
 //! definition's.
+//!
+//! A `dbt` task's failure names the first model that failed, from the results dbt left ([`crate::dbt`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 use std::fmt;
 use std::sync::Arc;
@@ -29,8 +37,9 @@ use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::sandboxes::{
-    CreateSandbox, HomePath, InputFile, KEEP_EVERY, RequestedBy, ResultFile, SandboxFuture,
-    SandboxKey, SandboxOwner, SandboxService, SandboxState, SandboxView, StopReason,
+    ComputeRoute, CreateSandbox, HomePath, InputFile, KEEP_EVERY, RequestedBy, ResultFile,
+    SandboxFuture, SandboxKey, SandboxOwner, SandboxService, SandboxState, SandboxView, StopReason,
+    TaskAttempt,
 };
 use krishiv_platform_sandbox_backend::{Image, Mount, Profile, SandboxSize};
 use krishiv_platform_store::Store;
@@ -43,6 +52,8 @@ use krishiv_sandbox_protocol::{End as ProcessEnd, FileName};
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
+use crate::dbt::{self, DbtDefinition};
+use crate::dbt_results;
 use crate::definition::pinned_image;
 use crate::dispatch::Claim;
 use crate::executor::{Asked, Ended, Executor, Started};
@@ -98,6 +109,8 @@ pub enum TaskWork {
         /// The program and its arguments.
         command: Vec<String>,
     },
+    /// A `dbt` task.
+    Dbt(DbtDefinition),
 }
 
 impl TaskWork {
@@ -114,6 +127,7 @@ impl TaskWork {
                 })
             }
             TaskKind::Python => started.file.clone().map(|file| Self::Python { file }),
+            TaskKind::Dbt => started.dbt.clone().map(Self::Dbt),
             _ => None,
         }
     }
@@ -183,6 +197,7 @@ impl SandboxTask<'_> {
             claim,
             held: Held::new(self.executor, claim, self.timing),
             sandbox: None,
+            exit: None,
             taken_over: false,
             limit: None,
         };
@@ -191,14 +206,14 @@ impl SandboxTask<'_> {
             Err(Stop::End(end, _)) => end,
             Err(Stop::Left(left)) => return left,
         };
-        attempt.end(&end).await
+        attempt.end(end).await
     }
 }
 
 /// Runs the attempts of one sandbox task kind that the loops hand to one copy.
 #[derive(Clone)]
 pub struct SandboxRunner {
-    /// The kind it runs: `python` or `container`.
+    /// The kind it runs: `python`, `container` or `dbt`.
     pub kind: TaskKind,
     /// The store.
     pub store: Store,
@@ -326,9 +341,12 @@ struct Attempt<'a> {
     held: Held<'a>,
     /// The sandbox stored on the attempt.
     sandbox: Option<SandboxId>,
+    /// What its command exited with, once it has.
+    exit: Option<i32>,
     /// An earlier holder stored it, and may have closed the log.
     taken_over: bool,
-    /// Known once the attempt was read.
+    /// The attempt's timeout, known once the attempt was read. [`Held::deadline`] is never before this copy took the
+    /// attempt, and says only how long it goes on.
     limit: Option<Limit>,
 }
 
@@ -348,16 +366,19 @@ impl Attempt<'_> {
         if started.deleted {
             return Err(End::Cancelled.into());
         }
-        let timeout = started.timeout.unwrap_or(DEFAULT_TIMEOUT);
-        let time_left = timeout.saturating_sub(started.running_for);
-        let deadline = started.asked + time_left;
+        let limit = started.timeout.unwrap_or(if claim.kind == TaskKind::Dbt {
+            dbt::MAX_TIMEOUT
+        } else {
+            DEFAULT_TIMEOUT
+        });
+        let deadline = started.asked + limit.saturating_sub(started.running_for);
         self.held.deadline = Some(deadline);
         let asked = Asked {
             running_for: started.running_for,
             sent: started.asked,
             answered: started.answered,
         };
-        self.limit = Some(Limit::new(&asked, timeout));
+        self.limit = Some(Limit::new(&asked, limit));
         let id = match stored {
             Some(id) => id,
             None => {
@@ -403,7 +424,7 @@ impl Attempt<'_> {
         // A sandbox taken over may be near the end of its own lease: it is kept at once.
         let mut kept = stored.map_or_else(now, |_| Duration::ZERO);
         loop {
-            if let Some(end) = outcome(&view) {
+            if let Some(end) = self.end_of(&view) {
                 return Err(end.into());
             }
             let retry = self.task.timing.retry;
@@ -436,6 +457,11 @@ impl Attempt<'_> {
         Ok(self.limit.is_some_and(|limit| limit.late(view)))
     }
 
+    /// Whether the code is known to have ended by itself before the timeout.
+    fn ended_in_time(&self, view: &SandboxView) -> bool {
+        self.limit.is_some_and(|limit| limit.in_time(view))
+    }
+
     /// The sandbox as it is; `None` when there is none. Asked again while the manager cannot answer.
     async fn look(&mut self, key: SandboxKey) -> Result<Option<SandboxView>, Stop> {
         loop {
@@ -453,7 +479,8 @@ impl Attempt<'_> {
             error.code(),
             ErrorCode::Unavailable | ErrorCode::Internal | ErrorCode::RateLimited
         ) {
-            return Err(failed(SANDBOX_REFUSED, error.message()).into());
+            let class = dbt::refusal(error).unwrap_or(SANDBOX_REFUSED);
+            return Err(failed(class, error.message()).into());
         }
         let retry = self.task.timing.retry;
         self.held.renewing(sleep(retry)).await
@@ -495,7 +522,7 @@ impl Attempt<'_> {
                 TaskWork::Container { image, command } => {
                     (Some(image.clone()), Some(command.clone()))
                 }
-                TaskWork::Python { .. } => (launch.image, launch.command),
+                TaskWork::Python { .. } | TaskWork::Dbt(_) => (launch.image, launch.command),
             };
             let create = CreateSandbox {
                 id: key.id,
@@ -507,13 +534,7 @@ impl Attempt<'_> {
                     SandboxOwner::Person(PersonId::from_uuid(started.run_as))
                 },
                 compute: Some(ComputeId::from_uuid(claim.compute_id)),
-                requested_by: RequestedBy::Run {
-                    job: JobId::from_uuid(started.job_id),
-                    run: RunId::from_uuid(claim.attempt.run_id),
-                    task: claim.attempt.task_key.clone(),
-                    repair_pass: claim.attempt.repair_pass,
-                    attempt: claim.attempt.attempt,
-                },
+                requested_by: requested_by(claim, started),
                 profile: Profile::Task,
                 size: launch.size,
                 image,
@@ -559,6 +580,62 @@ impl Attempt<'_> {
         }
     }
 
+    /// How the code ended, when it did so before the timeout and nobody had seen it: the manager is asked until it has
+    /// looked again, for at most [`Timing::close`]. `None` when it did not, or that is not known by then.
+    async fn in_time(&mut self, key: SandboxKey) -> Result<Option<End>, Left> {
+        self.held.deadline = None;
+        let until = now() + self.task.timing.close;
+        let rest = || until.checked_sub(now()).filter(|left| !left.is_zero());
+        while let Some(left) = rest() {
+            let call = timeout(left, self.task.sandboxes.get(key));
+            let call = self.held.renewing(call).await;
+            match call.map(|answer| answer.map(|view| view.map(seen))) {
+                Ok(Ok(Ok(view))) if self.ended_in_time(&view) => return Ok(self.end_of(&view)),
+                Ok(Ok(Ok(view)))
+                    if view.end.is_some() || view.stop.is_some() || view.state.is_final() =>
+                {
+                    return Ok(None);
+                }
+                // Not made yet, so no code of it can have ended. One that is starting may have run already.
+                Ok(Ok(Ok(view))) if view.state == SandboxState::Requested => return Ok(None),
+                Ok(Ok(Err(e))) if e.code() == ErrorCode::NotFound => return Ok(None),
+                Err(Stop::Left(left)) => return Err(left),
+                // Cancelled: nothing more is waited for.
+                Err(Stop::End(..)) => return Ok(None),
+                Ok(_) => {}
+            }
+            let pause = rest().unwrap_or_default().min(self.task.timing.retry);
+            match self.held.renewing(sleep(pause)).await {
+                Ok(()) => {}
+                Err(Stop::Left(left)) => return Err(left),
+                Err(Stop::End(..)) => return Ok(None),
+            }
+        }
+        Ok(None)
+    }
+
+    /// The end `view` says, its exit code remembered.
+    fn end_of(&mut self, view: &SandboxView) -> Option<End> {
+        if let Some(ProcessEnd::Exited(code)) = view.end {
+            self.exit = Some(code);
+        }
+        outcome(view, self.limit)
+    }
+
+    /// The sandbox that has ended, asked for until the manager answers; `None` when there is none.
+    async fn last(&mut self, key: SandboxKey) -> Result<Option<SandboxView>, Left> {
+        loop {
+            let call = timeout(self.task.timing.close, self.task.sandboxes.get(key));
+            match self.held.renewing_through_cancel(call).await? {
+                Ok(Ok(view)) => return Ok(Some(seen(view))),
+                Ok(Err(e)) if e.code() == ErrorCode::NotFound => return Ok(None),
+                _ => {}
+            }
+            let retry = self.task.timing.retry;
+            self.held.renewing_through_cancel(sleep(retry)).await?;
+        }
+    }
+
     /// Waits until the sandbox of a task that succeeded is gone, and with it until its output and files are kept; for
     /// at most [`Timing::close`]. What is not gone then ends by its own lease.
     async fn settle(&mut self, key: SandboxKey) -> Result<(), Stop> {
@@ -581,12 +658,40 @@ impl Attempt<'_> {
         Ok(())
     }
 
+    /// `end` with the model that failed, for a `dbt` task whose results say it. Results that cannot be read in
+    /// [`Timing::close`] leave it as it is.
+    async fn named(&mut self, end: &End, log: &LogKey) -> Result<End, Left> {
+        let (End::Failed(failure), Some(code), TaskKind::Dbt) = (end, self.exit, self.claim.kind)
+        else {
+            return Ok(end.clone());
+        };
+        if failure.class != TASK_FAILED {
+            return Ok(end.clone());
+        }
+        let results = match self.task.logs {
+            Some(logs) => {
+                let read = timeout(self.task.timing.close, dbt_results::kept(logs, log));
+                let read = self.held.renewing_through_cancel(read).await?;
+                read.ok().and_then(Result::ok).flatten()
+            }
+            None => None,
+        };
+        Ok(dbt::failure(code, results.as_ref())
+            .map_or_else(|| end.clone(), |(class, message)| failed(class, &message)))
+    }
+
     /// Stops what still runs, ends the log and writes the attempt's end.
-    async fn end(&mut self, end: &End) -> Left {
+    async fn end(&mut self, mut end: End) -> Left {
         let (executor, claim) = (self.task.executor, self.claim);
         let key = self.sandbox.map(|id| key(&claim.holder, id));
         if let Some(key) = key {
-            let over = match end {
+            if matches!(end, End::TimedOut(_)) {
+                match self.in_time(key).await {
+                    Ok(seen) => end = seen.unwrap_or(end),
+                    Err(left) => return left,
+                }
+            }
+            let over = match &end {
                 End::Succeeded => self.settle(key).await,
                 End::TimedOut(_) => self.destroy(key, StopReason::Deadline).await,
                 _ => self.destroy(key, StopReason::Owner).await,
@@ -594,19 +699,65 @@ impl Attempt<'_> {
             if let Err(Stop::Left(left)) = over {
                 return left;
             }
+            if matches!(end, End::TimedOut(_)) {
+                match self.last(key).await {
+                    Ok(Some(view)) if self.ended_in_time(&view) => {
+                        end = self.end_of(&view).unwrap_or(end);
+                    }
+                    Ok(_) => {}
+                    Err(left) => return left,
+                }
+            }
         }
         let log = LogKey {
             holder: claim.holder,
             attempt: claim.attempt.clone(),
         };
+        let end = match self.named(&end, &log).await {
+            Ok(end) => end,
+            Err(left) => return left,
+        };
         let log = TaskLog::new(self.task.logs, log);
-        log.close(end, self.taken_over, self.task.timing.lease / 4)
+        log.close(&end, self.taken_over, self.task.timing.lease / 4)
             .await;
-        match self.held.stored(|| executor.finish(claim, end, None)).await {
+        match self
+            .held
+            .stored(|| executor.finish(claim, &end, None))
+            .await
+        {
             Ok(Ended::Written) => Left::Ended,
             Ok(Ended::TakenOver) => Left::TakenOver,
             Err(_) => Left::NotRenewed,
         }
+    }
+}
+
+/// Who asks for the attempt's sandbox. dbt reaches the compute through the router, and the workspace's package hosts;
+/// any other task has the sandbox's own endpoint.
+fn requested_by(claim: &Claim, started: &Started) -> RequestedBy {
+    let job = JobId::from_uuid(started.job_id);
+    let run = RunId::from_uuid(claim.attempt.run_id);
+    let task = claim.attempt.task_key.clone();
+    let (repair_pass, attempt) = (claim.attempt.repair_pass, claim.attempt.attempt);
+    if claim.kind == TaskKind::Dbt {
+        return RequestedBy::Route {
+            attempt: TaskAttempt {
+                job,
+                run,
+                task,
+                repair_pass,
+                attempt,
+            },
+            routes: BTreeSet::from([ComputeRoute::FlightSql, ComputeRoute::SparkConnect]),
+            packages: true,
+        };
+    }
+    RequestedBy::Run {
+        job,
+        run,
+        task,
+        repair_pass,
+        attempt,
     }
 }
 
@@ -624,6 +775,10 @@ fn timed_out() -> End {
     })
 }
 
+fn signed(duration: Duration) -> SignedDuration {
+    SignedDuration::try_from(duration).unwrap_or(SignedDuration::MAX)
+}
+
 /// `view`, as it just came. Code that ended at a time that nobody noted had ended by now: however long the rest takes
 /// from here on, it does not make the end later.
 fn seen(mut view: SandboxView) -> SandboxView {
@@ -633,17 +788,16 @@ fn seen(mut view: SandboxView) -> SandboxView {
     view
 }
 
-/// Whether the sandbox's code ended by itself at least `ago` ago.
-fn ended_before(view: &SandboxView, ago: Duration) -> bool {
+/// Whether the sandbox's code ended by itself before a timeout that passed `over` ago, or passes in `-over`.
+fn ended_in_time(view: &SandboxView, over: SignedDuration) -> bool {
     let itself = matches!(
         view.end,
         Some(ProcessEnd::Exited(_) | ProcessEnd::Signalled(_) | ProcessEnd::OutOfMemory)
     );
-    let ago = SignedDuration::try_from(ago);
-    itself
-        && view.finished_at.is_some_and(|finished| {
-            ago.is_ok_and(|ago| Timestamp::now().duration_since(finished) >= ago)
-        })
+    let ago = view
+        .finished_at
+        .map(|finished| Timestamp::now().duration_since(finished));
+    itself && ago.is_some_and(|ago| ago >= over)
 }
 
 /// How often the database is asked again how long an attempt runs, when its first answer came too slowly to tell.
@@ -710,33 +864,57 @@ impl Limit {
     /// start one of the database. Say an answer took 100 ms. An end at 60.05 s by clocks that agree, and one at 59.95 s
     /// with the database's clock 100 ms behind, then give the same numbers. So one of the two is judged wrongly, and a
     /// repeat of work that ended in time does more harm than a success that came late by less than an answer took.
+    ///
+    /// A sandbox that never ran has no such work. Its attempt is over once the timeout may have passed, and is not
+    /// repeated for free then.
     fn late(self, view: &SandboxView) -> bool {
+        if lost(view) {
+            return self.over(self.most) > SignedDuration::ZERO;
+        }
         ended_late(view, self.passed())
     }
 
-    /// How long ago the timeout passed, at least. Not from the attempt's deadline: that is never before the question,
-    /// however long the timeout has passed.
-    fn passed(self) -> Duration {
-        self.least.until(now()).saturating_sub(self.timeout)
+    /// Whether the code ended by itself before the timeout. As in [`Limit::late`], what is open counts for the task.
+    fn in_time(self, view: &SandboxView) -> bool {
+        ended_in_time(view, self.passed())
     }
 
-    /// Whether the code ended in the time between the least and the most, so that either answer may be wrong.
+    /// How long ago the timeout passed, at least; negative before it. Not from the attempt's deadline: that is never
+    /// before the question, however long the timeout has passed.
+    fn passed(self) -> SignedDuration {
+        self.over(self.least)
+    }
+
+    fn over(self, ran: Ran) -> SignedDuration {
+        signed(ran.until(now())).saturating_sub(signed(self.timeout))
+    }
+
+    /// Whether the code ended in the time between the least and the most, so that either answer may be wrong. For a
+    /// sandbox that never ran: whether the timeout passed in that time.
     fn leaves_open(self, view: &SandboxView) -> bool {
-        let most = self.most.until(now()).saturating_sub(self.timeout);
-        ended_late(view, most) && !ended_late(view, self.passed())
+        if lost(view) {
+            return self.over(self.most) > SignedDuration::ZERO
+                && self.passed() <= SignedDuration::ZERO;
+        }
+        ended_late(view, self.over(self.most)) && !ended_late(view, self.passed())
     }
 }
 
 /// Whether the code ran on past a timeout that passed `over` ago, while nobody held the attempt. An end at an unknown
 /// time counts from when it was [`seen`]; how code ended that nobody knows the end of stays unknown.
-fn ended_late(view: &SandboxView, over: Duration) -> bool {
-    !over.is_zero()
+fn ended_late(view: &SandboxView, over: SignedDuration) -> bool {
+    over > SignedDuration::ZERO
         && view.end.is_some_and(|end| end != ProcessEnd::Unknown)
-        && !ended_before(view, over)
+        && !ended_in_time(view, over)
 }
 
-/// How the attempt ended, when the sandbox says it.
-fn outcome(view: &SandboxView) -> Option<End> {
+/// Whether the sandbox never ran, so that its attempt would be repeated for free.
+fn lost(view: &SandboxView) -> bool {
+    matches!(outcome(view, None), Some(End::Lost(_)))
+}
+
+/// How the attempt with the timeout `limit` ended, when the sandbox says it.
+fn outcome(view: &SandboxView, limit: Option<Limit>) -> Option<End> {
     let problem = view.problem.as_ref().map(|p| p.message.as_str());
     if view.state == SandboxState::Refused {
         return Some(failed(
@@ -744,7 +922,7 @@ fn outcome(view: &SandboxView) -> Option<End> {
             problem.unwrap_or("the task's sandbox may not run"),
         ));
     }
-    if view.stop == Some(StopReason::Deadline) {
+    if view.stop == Some(StopReason::Deadline) && !limit.is_some_and(|limit| limit.in_time(view)) {
         return Some(timed_out());
     }
     if let Some(end) = view.end {
@@ -779,6 +957,8 @@ fn outcome(view: &SandboxView) -> Option<End> {
 
 #[cfg(test)]
 mod tests {
+    use krishiv_platform_api::sandboxes::SandboxProblem;
+
     use super::*;
 
     const fn seconds(seconds: u64) -> Duration {
@@ -875,6 +1055,36 @@ mod tests {
             let view = exited(Some(started + SignedDuration::from_millis(millis)));
             assert!(limit.leaves_open(&view), "{millis}");
             assert!(!limit.late(&view), "{millis}");
+        }
+    }
+
+    #[test]
+    fn a_sandbox_that_never_ran_is_late_once_the_timeout_may_have_passed() {
+        let view = SandboxView {
+            end: None,
+            problem: Some(SandboxProblem {
+                class: "KRISHIV_SANDBOX_START",
+                message: "no host".to_owned(),
+            }),
+            ..exited(None)
+        };
+        let time = now();
+        for (least, most, late, open) in [
+            (30, 40, false, false),
+            (50, 70, true, true),
+            (70, 80, true, false),
+        ] {
+            let ran = |running_for| Ran {
+                running_for: seconds(running_for),
+                at: time,
+            };
+            let limit = Limit {
+                least: ran(least),
+                most: ran(most),
+                timeout: seconds(60),
+            };
+            assert_eq!(limit.late(&view), late, "{least}");
+            assert_eq!(limit.leaves_open(&view), open, "{least}");
         }
     }
 

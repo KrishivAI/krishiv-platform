@@ -15,6 +15,7 @@ use krishiv_platform_sandbox_backend::{
     ObservedState, Output, OutputLine, OutputPiece, OutputPlace, SandboxBackend, SandboxCaps,
     SandboxError, SandboxRef, SandboxSpec,
 };
+use krishiv_platform_testkit::ManualClock;
 use krishiv_platform_types::{OrgId, SandboxId, WorkspaceId};
 use krishiv_sandbox_protocol::{
     Credential, FileName, FileNameError, PutIdentity, Sensitive, Status, UserState,
@@ -76,6 +77,8 @@ pub(super) struct State {
     pub log_asked: usize,
     /// No agent answers.
     pub agent_down: bool,
+    /// No agent answers once one has said its status.
+    pub last_status: bool,
     /// The agent never answers.
     pub agent_hangs: bool,
     pub status: Status,
@@ -98,6 +101,8 @@ pub(super) struct State {
     /// How long the identity files are good.
     pub renew_after: SignedDuration,
     pub settings: Result<WorkspaceSettings, SettingsUnavailable>,
+    /// How much time passes while the settings are read, the next time.
+    pub settings_take: SignedDuration,
     pub now: Timestamp,
 }
 
@@ -139,6 +144,7 @@ impl World {
             log_full: usize::MAX,
             log_asked: 0,
             agent_down: false,
+            last_status: false,
             agent_hangs: false,
             status: Status {
                 state: UserState::Ready,
@@ -167,6 +173,7 @@ impl World {
                     workspace: 100,
                 },
             }),
+            settings_take: SignedDuration::ZERO,
             now,
         })))
     }
@@ -183,7 +190,7 @@ impl World {
 }
 
 /// Where a sandbox's agent listens.
-fn channel(id: SandboxId) -> PathBuf {
+pub(super) fn channel(id: SandboxId) -> PathBuf {
     PathBuf::from(format!("/run/fake/{id}"))
 }
 
@@ -554,7 +561,11 @@ impl Agent for FakeAgent {
     }
 
     fn status(&mut self) -> SeamFuture<'_, Status, AgentError> {
-        Box::pin(async move { Ok(self.0.state().status.clone()) })
+        Box::pin(async move {
+            let mut state = self.0.state();
+            state.agent_down |= state.last_status;
+            Ok(state.status.clone())
+        })
     }
 
     fn stop(&mut self, _: Duration) -> SeamFuture<'_, Status, AgentError> {
@@ -603,7 +614,10 @@ impl Identities for FakeIdentities {
 
 /// The workspaces' settings.
 #[derive(Debug)]
-pub(super) struct FakeSettings(pub World);
+pub(super) struct FakeSettings {
+    pub world: World,
+    pub clock: Arc<ManualClock>,
+}
 
 impl Settings for FakeSettings {
     fn workspace<'a>(
@@ -613,8 +627,11 @@ impl Settings for FakeSettings {
         _: &'a RequestedBy,
     ) -> SeamFuture<'a, WorkspaceSettings, SettingsUnavailable> {
         Box::pin(async move {
-            self.0
-                .state()
+            let mut state = self.world.state();
+            let takes = std::mem::take(&mut state.settings_take);
+            self.clock.advance(takes);
+            state.now += takes;
+            state
                 .settings
                 .as_ref()
                 .cloned()

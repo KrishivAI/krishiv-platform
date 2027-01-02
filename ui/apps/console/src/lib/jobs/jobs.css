@@ -16,6 +16,12 @@
   font-weight: 600;
   margin-right: 8px;
 }
+/* What dbt says of a model that went wrong: several lines, as it wrote them. */
+.jb-dbt-message {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .jb-strip {
   display: inline-flex;
   gap: 3px;

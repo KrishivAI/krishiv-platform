@@ -28,6 +28,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 mod common;
+#[expect(dead_code, reason = "helpers shared by the test binaries")]
 #[path = "common/logs.rs"]
 mod logs;
 #[path = "common/run.rs"]

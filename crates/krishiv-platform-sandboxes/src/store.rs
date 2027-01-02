@@ -163,6 +163,7 @@ pub async fn insert(
             key,
             owner: new.manager,
             epoch: 1,
+            lapsed: false,
         },
         Box::new(row),
     ))
@@ -413,6 +414,8 @@ pub struct Claim {
     pub key: SandboxKey,
     owner: Uuid,
     epoch: i64,
+    /// The claim before it ran out: its manager was cut short.
+    pub lapsed: bool,
 }
 
 /// Claims one due sandbox for `manager`, if there is one that no other manager is at work on.
@@ -443,16 +446,17 @@ pub async fn claim(
         };
         hold(&mut tx, Some(&key)).await?;
         // The conditions again, under the row's lock: another manager may have had it since.
-        let epoch = sqlx::query_scalar!(
-            "UPDATE sandboxes SET claim_owner = $4, claim_epoch = claim_epoch + 1,
+        let claimed = sqlx::query!(
+            "UPDATE sandboxes s SET claim_owner = $4, claim_epoch = s.claim_epoch + 1,
                  claim_until = to_timestamp(($5::bigint + $6::bigint) / 1000000.0)
-             WHERE (org_id, workspace_id, id) IN (
-                 SELECT org_id, workspace_id, id FROM sandboxes
+             FROM (
+                 SELECT org_id, workspace_id, id, claim_until IS NOT NULL AS lapsed FROM sandboxes
                  WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND state NOT IN ('destroyed', 'refused')
                      AND check_at <= to_timestamp($5::bigint / 1000000.0)
                      AND (claim_until IS NULL OR claim_until <= to_timestamp($5::bigint / 1000000.0))
-                 FOR UPDATE SKIP LOCKED)
-             RETURNING claim_epoch",
+                 FOR UPDATE SKIP LOCKED) due
+             WHERE (s.org_id, s.workspace_id, s.id) = (due.org_id, due.workspace_id, due.id)
+             RETURNING s.claim_epoch, due.lapsed AS \"lapsed!\"",
             d.org_id,
             d.workspace_id,
             d.id,
@@ -462,12 +466,13 @@ pub async fn claim(
         )
         .fetch_optional(&mut *tx)
         .await?;
-        if let Some(epoch) = epoch {
+        if let Some(claimed) = claimed {
             tx.commit().await?;
             return Ok(Some(Claim {
                 key,
                 owner: manager,
-                epoch,
+                epoch: claimed.claim_epoch,
+                lapsed: claimed.lapsed,
             }));
         }
     }

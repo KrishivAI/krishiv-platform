@@ -285,7 +285,7 @@ async fn scheduled_jobs_succeed_fail_after_a_retry_and_are_cancelled() -> TestRe
         engine,
         crate::job_loops::Runners {
             logs: None,
-            containers: None,
+            sandboxes: None,
             pipelines,
         },
     );

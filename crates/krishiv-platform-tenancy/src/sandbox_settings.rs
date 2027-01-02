@@ -26,6 +26,8 @@ pub struct SandboxSettings {
     pub internet: bool,
     /// `kernel_internet.hosts`: what they reach when `internet` is off.
     pub hosts: BTreeSet<AllowedHost>,
+    /// `package_hosts`: what a task that installs packages may reach, as far as the two above allow it.
+    pub package_hosts: BTreeSet<AllowedHost>,
     /// `sandbox.min_isolation`: the least class, on top of the install's own.
     pub min_isolation: Option<Isolation>,
     /// `sandbox.idle_limits`: how long a session may idle.
@@ -80,7 +82,8 @@ pub async fn sandbox_settings(
     let mut tx = store.workspace(org, workspace).await?;
     let rows = sqlx::query!(
         "SELECT key, value FROM workspace_settings WHERE org_id = $1 AND workspace_id = $2 AND key IN \
-         ('kernel_internet', 'kernel_internet.hosts', 'sandbox.min_isolation', 'sandbox.idle_limits')",
+         ('kernel_internet', 'kernel_internet.hosts', 'package_hosts', 'sandbox.min_isolation', \
+          'sandbox.idle_limits')",
         org,
         workspace,
     )
@@ -103,6 +106,8 @@ pub async fn sandbox_settings(
             .ok_or(SandboxSettingsError::Value("kernel_internet"))?,
         hosts: hosts_of(&value("kernel_internet.hosts")?)
             .ok_or(SandboxSettingsError::Value("kernel_internet.hosts"))?,
+        package_hosts: AllowedHost::list(&value("package_hosts")?)
+            .map_err(|_| SandboxSettingsError::Value("package_hosts"))?,
         min_isolation: if least.is_null() {
             None
         } else {

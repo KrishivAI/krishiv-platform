@@ -142,7 +142,12 @@ pub(crate) async fn claim_at(db: &TestDb, now: Timestamp) -> Result<Vec<Claim>, 
     let pass = Dispatch {
         store: &db.store,
         copy: COPY,
-        kinds: &[TaskKind::Sql, TaskKind::Python, TaskKind::Container],
+        kinds: &[
+            TaskKind::Sql,
+            TaskKind::Python,
+            TaskKind::Container,
+            TaskKind::Dbt,
+        ],
         placement: &OneCompute,
         workspace_running: WORKSPACE_RUNNING,
         metrics: uncounted(),

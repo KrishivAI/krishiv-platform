@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE sandboxes s SET claim_owner = $4, claim_epoch = s.claim_epoch + 1,\n                 claim_until = to_timestamp(($5::bigint + $6::bigint) / 1000000.0)\n             FROM (\n                 SELECT org_id, workspace_id, id, claim_until IS NOT NULL AS lapsed FROM sandboxes\n                 WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND state NOT IN ('destroyed', 'refused')\n                     AND check_at <= to_timestamp($5::bigint / 1000000.0)\n                     AND (claim_until IS NULL OR claim_until <= to_timestamp($5::bigint / 1000000.0))\n                 FOR UPDATE SKIP LOCKED) due\n             WHERE (s.org_id, s.workspace_id, s.id) = (due.org_id, due.workspace_id, due.id)\n             RETURNING s.claim_epoch, due.lapsed AS \"lapsed!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "claim_epoch",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "sandboxes",
+            "name": "claim_epoch"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "lapsed!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "8a8bc9d052d3b1fa0536c8ddecc2a3fa89bfc761069ddaa146a75ccfa28bbb93"
+}

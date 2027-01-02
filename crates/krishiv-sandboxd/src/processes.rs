@@ -20,7 +20,7 @@ use std::io;
 use std::os::unix::process::ExitStatusExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
@@ -168,6 +168,15 @@ impl Drop for NoNewProcesses {
     }
 }
 
+/// What may still be started. It only goes up.
+const OPEN: u8 = 0;
+/// Nothing: the deadline passed, and everything is being ended.
+const CLEARING: u8 = 1;
+/// Only what reads the sandbox's files.
+const FILES: u8 = 2;
+/// Nothing, for good.
+const CLOSED: u8 = 3;
+
 type Waiting = HashMap<i32, oneshot::Sender<ExitStatus>>;
 
 /// Collects the children that ended, the ones the agent only inherited too. Whether the agent has no child left.
@@ -193,7 +202,8 @@ fn collect(waiting: &mut Waiting) -> bool {
 #[derive(Debug, Default)]
 pub(crate) struct Registry {
     waiting: Mutex<Waiting>,
-    closed: AtomicBool,
+    /// [`OPEN`], [`CLEARING`], [`FILES`] or [`CLOSED`].
+    state: AtomicU8,
     cgroup: Option<PathBuf>,
 }
 
@@ -211,11 +221,17 @@ impl Registry {
     }
 
     /// Starts a process. From here on [`Self::reap`] collects it, not the [`Child`].
-    pub(crate) fn spawn(self: &Arc<Self>, command: &mut Command) -> io::Result<(Child, Running)> {
+    /// `reads` is a helper that only reads files: it starts after [`Self::open_files`], too.
+    pub(crate) fn spawn(
+        self: &Arc<Self>,
+        command: &mut Command,
+        reads: bool,
+    ) -> io::Result<(Child, Running)> {
         // Held over the start: when `exec` fails the standard library collects the child itself, and `reap` must not
         // take it first.
         let mut waiting = self.lock();
-        if self.closed() {
+        let state = self.state.load(Ordering::SeqCst);
+        if state != OPEN && !(reads && state == FILES) {
             return Err(io::Error::other("the sandbox is stopping"));
         }
         let child = command.spawn()?;
@@ -235,7 +251,24 @@ impl Registry {
 
     /// From here on nothing is started.
     pub(crate) fn close(&self) {
-        self.closed.store(true, Ordering::SeqCst);
+        self.raise(CLOSED);
+    }
+
+    /// The deadline: nothing is started, unless [`Self::open_files`] follows.
+    pub(crate) fn clear(&self) {
+        self.raise(CLEARING);
+    }
+
+    /// After [`Self::clear`] and [`Self::kill_all`]: what reads files may be started until [`Self::close`]. `false`
+    /// when that came first.
+    pub(crate) fn open_files(&self) -> bool {
+        self.state
+            .compare_exchange(CLEARING, FILES, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+    }
+
+    fn raise(&self, to: u8) {
+        self.state.fetch_max(to, Ordering::SeqCst);
         // A start that did not see it is over once the lock is free. Not for ever: the deadline calls this, and it
         // waits for nobody.
         for _ in 0..100 {
@@ -248,8 +281,14 @@ impl Registry {
         }
     }
 
+    /// Whether no user code is started any more.
     pub(crate) fn closed(&self) -> bool {
-        self.closed.load(Ordering::SeqCst)
+        self.state.load(Ordering::SeqCst) != OPEN
+    }
+
+    /// Whether the deadline is ending everything now.
+    pub(crate) fn clearing(&self) -> bool {
+        self.state.load(Ordering::SeqCst) == CLEARING
     }
 
     /// Collects every ended child. Runs as long as the agent.
@@ -263,7 +302,7 @@ impl Registry {
         }
     }
 
-    /// Ends everything in the sandbox, after [`Self::close`]. `false` when something is left after [`KILL_LIMIT`].
+    /// Ends everything in the sandbox, after [`Self::close`] or [`Self::clear`]. `false` when something is left after [`KILL_LIMIT`].
     ///
     /// It writes no message: the deadline calls it, and user code can have a write to the agent's log wait for ever.
     #[must_use]

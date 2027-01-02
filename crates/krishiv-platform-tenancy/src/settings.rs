@@ -6,8 +6,7 @@
 //!
 //! **The keys** are a closed list ([`KEYS`]); any other is `404`. A value is stored as JSON text in
 //! `workspace_settings` (the workspace's own transaction); a `PUT` of another shape is `400` with the field
-//! `value`. A key is on the list only when something reads it, so a setting that is stored is one that holds
-//! (`package_hosts` alone is stored ahead of its reader):
+//! `value`. A key is on the list only when something reads it, so a setting that is stored is one that holds:
 //!
 //! | Key | Value | Default |
 //! |---|---|---|
@@ -33,7 +32,7 @@
 //! is stored and changes nothing.
 //!
 //! `package_hosts` are the hosts a task that installs packages may reach. [`AllowedHost::list`] checks the list here
-//! and is what its reader uses (no sandbox reads it yet): an exact lower-case host name each, with one port over
+//! and is what its reader uses: an exact lower-case host name each, with one port over
 //! TLS, or without a port for HTTP on 80 and HTTPS on 443. A host with a port is for that port only. It
 //! holds no credentials. The workspace's network still limits the list: an allowlist can narrow it, and a trial
 //! network leaves none of it.

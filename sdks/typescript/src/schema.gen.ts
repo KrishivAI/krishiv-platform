@@ -4932,6 +4932,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/runs/{run}/tasks/{task_key}/dbt-results": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How each model, test, seed and snapshot of a `dbt` task's attempt ended, from dbt's own results. An attempt without them answers `unavailable` and why. */
+        get: operations["get_task_dbt_results"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/runs/{run}/tasks/{task_key}/output": {
         parameters: {
             query?: never;
@@ -9008,6 +9025,62 @@ export interface components {
              */
             refresh_compute_ms?: number;
         };
+        /** @description One model, test, seed or snapshot of a dbt run. */
+        DbtNode: {
+            /** @description `model`, `test`, `seed`, `snapshot` or another of dbt's words. */
+            kind: string;
+            /** @description What dbt says about its end; the engine's error is in it. */
+            message?: string | null;
+            /** @description Its name in the project. */
+            name: string;
+            /**
+             * Format: int64
+             * @description The rows it wrote, when the engine said so.
+             */
+            rows?: number | null;
+            /**
+             * Format: double
+             * @description How long it ran, in seconds.
+             */
+            seconds: number;
+            /** @description How it ended. */
+            state: components["schemas"]["DbtNodeState"];
+        };
+        /** @description How one model, test, seed or snapshot ended. */
+        DbtNodeState: ("success" | "error" | "skipped" | "warn" | "fail") | string;
+        /** @description The results of one attempt of a `dbt` task. */
+        DbtResults: {
+            /**
+             * Format: int32
+             * @description The attempt in the pass.
+             */
+            attempt: number;
+            /** @description The first model that failed. */
+            first_failed_model?: string | null;
+            /**
+             * Format: int64
+             * @description How many of them failed.
+             */
+            models_failed: number;
+            /**
+             * Format: int64
+             * @description How many models dbt had to run.
+             */
+            models_total: number;
+            /** @description Every model, test, seed and snapshot, in dbt's order. */
+            nodes: components["schemas"]["DbtNode"][];
+            /** @description Why there are none, when `state` is `unavailable`. */
+            reason?: string | null;
+            /**
+             * Format: int32
+             * @description The repair pass of the attempt that is answered.
+             */
+            repair_pass: number;
+            /** @description Whether results are there. */
+            state: components["schemas"]["DbtResultsState"];
+        };
+        /** @description Whether results are there. */
+        DbtResultsState: ("available" | "unavailable") | string;
         /**
          * @description `POST /api/v1/org/people/{person}:deactivate`; the body is optional (no `Content-Type` and no content: no
          *     `reassign_to`).
@@ -32086,6 +32159,51 @@ export interface operations {
                         /** @description The token for the next page; absent on the last. */
                         next_page_token?: components["schemas"]["PageToken"];
                     };
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_task_dbt_results: {
+        parameters: {
+            query?: {
+                /** @description The repair pass; the newest that fits without it. */
+                pass?: string;
+                /** @description The attempt in the pass; the newest that fits without it. */
+                attempt?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                run: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                task_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The attempt's results. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DbtResults"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */

@@ -1619,6 +1619,30 @@ class DatasetUsageDay(TypedDict):
     refresh_compute_ms: NotRequired[int]
 
 
+class DbtNode(TypedDict):
+    """One model, test, seed or snapshot of a dbt run."""
+
+    kind: Required[str]
+    message: NotRequired[Union[str, None]]
+    name: Required[str]
+    rows: NotRequired[Union[int, None]]
+    seconds: Required[float]
+    state: Required["DbtNodeState"]
+
+
+class DbtResults(TypedDict):
+    """The results of one attempt of a `dbt` task."""
+
+    attempt: Required[int]
+    first_failed_model: NotRequired[Union[str, None]]
+    models_failed: Required[int]
+    models_total: Required[int]
+    nodes: Required[list["DbtNode"]]
+    reason: NotRequired[Union[str, None]]
+    repair_pass: Required[int]
+    state: Required["DbtResultsState"]
+
+
 class Deactivate(TypedDict):
     """`POST /api/v1/org/people/{person}:deactivate`; the body is optional (no `Content-Type` and no content: no
     `reassign_to`)."""
@@ -5181,6 +5205,10 @@ DatasetClass: TypeAlias = Union[Literal["unchanged", "options_changed", "format_
 
 DatasetKind: TypeAlias = Union[Literal["materialized_view", "streaming_table", "sink", "temporary_view"], str]
 
+DbtNodeState: TypeAlias = Union[Literal["success", "error", "skipped", "warn", "fail"], str]
+
+DbtResultsState: TypeAlias = Union[Literal["available", "unavailable"], str]
+
 Decision: TypeAlias = Union[Literal["keep", "full_refresh"], str]
 
 Edition: TypeAlias = Union[Literal["open", "enterprise", "cloud"], str]
@@ -5604,6 +5632,10 @@ __all__ = [
     "DatasetState",
     "DatasetUsage",
     "DatasetUsageDay",
+    "DbtNode",
+    "DbtNodeState",
+    "DbtResults",
+    "DbtResultsState",
     "Deactivate",
     "Decision",
     "DefinitionProblems",
@@ -6315,6 +6347,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_table_maintenance": ("GET", "/api/v1/w/{ws}/tables/{id}/maintenance"),
     "get_table_stats": ("GET", "/api/v1/w/{ws}/tables/{id}/stats"),
     "get_tag": ("GET", "/api/v1/w/{ws}/tags/{tag}"),
+    "get_task_dbt_results": ("GET", "/api/v1/w/{ws}/runs/{run}/tasks/{task_key}/dbt-results"),
     "get_task_output": ("GET", "/api/v1/w/{ws}/runs/{run}/tasks/{task_key}/output"),
     "get_team": ("GET", "/api/v1/org/teams/{team}"),
     "get_trust_roots": ("GET", "/api/v1/w/{ws}/trust-roots.pem"),

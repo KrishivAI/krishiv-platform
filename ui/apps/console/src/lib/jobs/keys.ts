@@ -29,4 +29,5 @@ export const jobKeys = {
   run: (ws: string, run: string) => ["w", ws, "run", "one", run] as const,
   runTasks: (ws: string, run: string) => ["w", ws, "run", "one", run, "tasks"] as const,
   taskOutput: (ws: string, run: string, of: unknown) => ["w", ws, "run", "one", run, "output", of] as const,
+  taskDbtResults: (ws: string, run: string, of: unknown) => ["w", ws, "run", "one", run, "dbt-results", of] as const,
 };

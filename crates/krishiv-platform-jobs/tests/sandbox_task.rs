@@ -9,9 +9,13 @@ use std::error::Error;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use jiff::Timestamp;
 use krishiv_platform_api::sandboxes::{
     CreateSandbox, RequestedBy, SandboxFuture, SandboxKey, SandboxOwner, SandboxProblem,
     SandboxService, SandboxState, SandboxView, StopReason,
+};
+use krishiv_platform_jobs::dbt::{
+    ARGUMENT_REFUSED, MAX_TIMEOUT, MODEL_FAILED, PACKAGES_FAILED, PROJECT_INVALID, RESULTS_NAME,
 };
 use krishiv_platform_jobs::dispatch::Claim;
 use krishiv_platform_jobs::loops::TaskRunner as _;
@@ -27,7 +31,7 @@ use krishiv_platform_sandbox_backend::{Image, Profile, SandboxSize};
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, PlatformId as _, SandboxId};
-use krishiv_sandbox_protocol::End;
+use krishiv_sandbox_protocol::{End, FileName};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -52,6 +56,12 @@ enum Fate {
     Ending(End, u32),
     /// Runs until it is stopped.
     Runs,
+    /// Waits for a place until it is stopped.
+    Waits,
+    /// Ends with this end so long after it was made, which nobody sees before it is stopped.
+    Unseen(End, Duration),
+    /// Ends with this end as soon as it is made, which a look finds only so long after that.
+    SeenLate(End, Duration),
     /// Destroyed, never started.
     NeverStarts,
     /// May not run.
@@ -66,10 +76,14 @@ struct Manager {
     fate: Fate,
     sandboxes: HashMap<SandboxId, SandboxView>,
     created: Vec<CreateSandbox>,
+    /// When the last sandbox was made.
+    made: Option<Timestamp>,
     stops: Vec<(SandboxId, StopReason)>,
     keeps: u32,
     /// Looks at a sandbox before its fate shows.
     looks: u32,
+    /// The sandbox is still starting, as far as the manager has seen.
+    starting: bool,
     /// The next creates that find the manager unavailable.
     busy: u32,
     /// Stops fail and leave the sandbox running.
@@ -78,6 +92,8 @@ struct Manager {
     gone: bool,
     /// What was written into the log, and whether the sandbox was gone by then.
     logged: Vec<(String, bool)>,
+    /// What dbt left as its results.
+    results: Option<Vec<u8>>,
 }
 
 struct Fake(Mutex<Manager>);
@@ -111,13 +127,16 @@ impl Fake {
             fate,
             sandboxes: HashMap::new(),
             created: Vec::new(),
+            made: None,
             stops: Vec::new(),
             keeps: 0,
             looks: 3,
+            starting: false,
             busy: 0,
             stuck: false,
             gone: false,
             logged: Vec::new(),
+            results: None,
         }))
     }
 
@@ -140,7 +159,13 @@ impl SandboxService for Fake {
             }
             let id = create.id;
             manager.created.push(create);
-            let view = view(id, SandboxState::Running);
+            manager.made = Some(Timestamp::now());
+            let state = match manager.fate {
+                Fate::Waits => SandboxState::Requested,
+                _ if manager.starting => SandboxState::Starting,
+                _ => SandboxState::Running,
+            };
+            let view = view(id, state);
             manager.sandboxes.insert(id, view.clone());
             Ok(view)
         })
@@ -157,7 +182,7 @@ impl SandboxService for Fake {
         Box::pin(async move {
             let mut manager = self.lock();
             let manager = &mut *manager;
-            let (fate, looks) = (manager.fate, manager.looks);
+            let (fate, looks, made) = (manager.fate, manager.looks, manager.made);
             manager.looks = looks.saturating_sub(1);
             if looks == 0 && matches!(fate, Fate::Vanishes) {
                 manager.sandboxes.remove(&key.id);
@@ -178,6 +203,17 @@ impl SandboxService for Fake {
                         };
                         manager.fate = Fate::Ending(end, more.saturating_sub(1));
                     }
+                    Fate::SeenLate(end, after) => {
+                        if sandbox.end.is_some() {
+                            sandbox.state = SandboxState::Destroyed;
+                        } else if made.is_some_and(|made| {
+                            Timestamp::now().duration_since(made).unsigned_abs() >= after
+                        }) {
+                            sandbox.state = SandboxState::Stopping;
+                            sandbox.end = Some(end);
+                            sandbox.finished_at = made;
+                        }
+                    }
                     Fate::NeverStarts => {
                         sandbox.state = SandboxState::Destroyed;
                         sandbox.problem = Some(SandboxProblem {
@@ -190,7 +226,7 @@ impl SandboxService for Fake {
                         sandbox.state = SandboxState::Destroyed;
                         sandbox.stop = Some(StopReason::Deadline);
                     }
-                    Fate::Runs | Fate::Vanishes => {}
+                    Fate::Runs | Fate::Waits | Fate::Unseen(..) | Fate::Vanishes => {}
                 }
             }
             let sandbox = sandbox.clone();
@@ -212,7 +248,12 @@ impl SandboxService for Fake {
             if manager.stuck {
                 return Err(ApiError::new(ErrorCode::Unavailable, "no answer"));
             }
+            let (fate, made) = (manager.fate, manager.made);
             let sandbox = manager.sandboxes.get_mut(&key.id).ok_or_else(missing)?;
+            if let (Fate::Unseen(end, after), Some(made)) = (fate, made) {
+                sandbox.end = Some(end);
+                sandbox.finished_at = made.checked_add(after).ok();
+            }
             // One that is ending already goes on as it does.
             if sandbox.state != SandboxState::Stopping {
                 sandbox.state = SandboxState::Destroyed;
@@ -251,6 +292,20 @@ impl LogStore for Fake {
     fn read_output<'a>(&'a self, _: &'a LogKey) -> LogFuture<'a, Option<Vec<u8>>> {
         Box::pin(async { Ok(None) })
     }
+
+    /// Files are kept only once the sandbox is gone.
+    fn read_result<'a>(
+        &'a self,
+        _: &'a LogKey,
+        name: &'a FileName,
+        _: u64,
+    ) -> LogFuture<'a, Option<Vec<u8>>> {
+        Box::pin(async move {
+            let manager = self.lock();
+            let kept = manager.gone && name.as_str() == RESULTS_NAME;
+            Ok(manager.results.clone().filter(|_| kept))
+        })
+    }
 }
 
 impl TaskLaunch for Fake {
@@ -263,7 +318,7 @@ impl TaskLaunch for Fake {
                     disk_bytes: 1 << 30,
                 },
                 image: match &request.work {
-                    TaskWork::Python { .. } => None,
+                    TaskWork::Python { .. } | TaskWork::Dbt(_) => None,
                     TaskWork::Container { .. } => Some(Image::Pinned {
                         reference: "launch.example/other".to_owned(),
                         digest: format!("sha256:{}", "b".repeat(64)),
@@ -272,6 +327,12 @@ impl TaskLaunch for Fake {
                 command: match &request.work {
                     TaskWork::Python { file } => Some(vec!["python".to_owned(), file.clone()]),
                     TaskWork::Container { .. } => Some(vec!["launch-command".to_owned()]),
+                    TaskWork::Dbt(dbt) => {
+                        Some(dbt.arguments(&request.parameters).map_err(|m| {
+                            ApiError::new(ErrorCode::InvalidRequest, m)
+                                .with_class(ARGUMENT_REFUSED, None)
+                        })?)
+                    }
                 },
                 env: std::collections::BTreeMap::new(),
                 mounts: Vec::new(),
@@ -386,6 +447,93 @@ async fn the_log_ends_once_the_sandbox_is_gone_or_the_wait_for_it_is_over() -> T
     Ok(())
 }
 
+async fn dbt_ended(
+    exit: i32,
+    results: Option<Value>,
+    vars: Value,
+) -> Result<(String, Fake), Box<dyn Error>> {
+    let (db, w) = run(json!([{
+        "key": "a",
+        "kind": "dbt",
+        "dbt": {"project": "/Volumes/c/s/v/shop", "target_schema": "shop", "vars": vars},
+    }]))
+    .await?;
+    let fake = Fake::new(Fate::Ending(End::Exited(exit), 2));
+    fake.lock().results = results.map(|r| r.to_string().into_bytes());
+    let claim = claim_one(&db).await?;
+    let task = SandboxTask {
+        executor: executor(&db),
+        sandboxes: &fake,
+        launch: &fake,
+        timing: timing(),
+        keep_every: Duration::from_millis(1),
+        logs: Some(&fake),
+    };
+    assert_eq!(task.run(&claim).await, Left::Ended);
+    let state = first(&db, w).await?;
+    Ok((state, fake))
+}
+
+#[tokio::test]
+async fn a_dbt_task_fails_with_the_model_that_failed() -> TestResult {
+    let failed = json!({"results": [
+        {"unique_id": "model.shop.ok", "status": "success"},
+        {"unique_id": "model.shop.daily", "status": "error", "message": "[X] no"},
+    ]});
+    for (exit, results, class, says) in [
+        (
+            1,
+            Some(failed),
+            MODEL_FAILED,
+            "model daily failed (1 of 2 failed): [X] no",
+        ),
+        (1, None, "KRISHIV_JOB_TASK_FAILED", "the task exited with 1"),
+        (65, None, PROJECT_INVALID, "could not read the project"),
+        (66, None, PACKAGES_FAILED, "packages could not be installed"),
+    ] {
+        let (state, fake) = dbt_ended(exit, results, json!({})).await?;
+        assert!(
+            state.starts_with("a 1 failed") && state.contains(class),
+            "{state}"
+        );
+        let manager = fake.lock();
+        let [(line, true)] = manager.logged.as_slice() else {
+            return Err("not one line after the sandbox".into());
+        };
+        assert!(line.contains(says), "{line}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_dbt_tasks_sandbox_reaches_the_compute_by_its_router_and_has_a_short_life() -> TestResult
+{
+    let (state, fake) = dbt_ended(0, None, json!({})).await?;
+    assert_eq!(state, "a 1 succeeded");
+    let manager = fake.lock();
+    let created = manager.created.first().ok_or("no sandbox")?;
+    let RequestedBy::Route {
+        attempt,
+        routes,
+        packages,
+    } = &created.requested_by
+    else {
+        return Err("not a routed sandbox".into());
+    };
+    assert_eq!((attempt.task.as_str(), attempt.attempt), ("a", 1));
+    assert_eq!((routes.len(), packages), (2, &true));
+    assert!(created.deadline.is_some_and(|d| d <= MAX_TIMEOUT));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_dbt_variable_without_its_parameter_starts_no_sandbox() -> TestResult {
+    let (state, fake) = dbt_ended(0, None, json!({"day": "{{ run.date }}"})).await?;
+    assert!(state.contains(ARGUMENT_REFUSED), "{state}");
+    assert!(fake.lock().created.is_empty());
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_container_task_runs_its_definitions_image_and_command() -> TestResult {
     let digest = format!("sha256:{}", "a1".repeat(32));
@@ -447,6 +595,132 @@ async fn each_end_of_a_sandbox_is_recorded() -> TestResult {
     Ok(())
 }
 
+/// The manager's first look comes later than a short timeout: the end it finds when it stops the sandbox counts when
+/// the code had ended by then, and an exit that only answers the stop does not.
+#[tokio::test]
+async fn an_end_before_the_timeout_counts_though_it_is_seen_after() -> TestResult {
+    let timed_out = "a 1 timed_out KRISHIV_JOB_TASK_TIMEOUT".to_owned();
+    for (end, after, expected) in [
+        (End::Exited(0), 0, "a 1 succeeded".to_owned()),
+        (End::Exited(3), 0, format!("a 1 failed {TASK_FAILED}")),
+        (End::Exited(0), 1100, timed_out.clone()),
+        (End::Deadline, 0, timed_out.clone()),
+        (End::Unknown, 0, timed_out),
+    ] {
+        let mut task = python("a");
+        task["timeout_seconds"] = json!(1);
+        let (db, w) = run(json!([task])).await?;
+        let fake = Fake::new(Fate::Unseen(end, Duration::from_millis(after)));
+        let claim = claim_one(&db).await?;
+        assert_eq!(drive(&db, &fake, &claim).await, Left::Ended);
+        assert_eq!(fake.stops(), [StopReason::Deadline]);
+        assert_eq!(first(&db, w).await?, expected, "{end:?} after {after} ms");
+    }
+    Ok(())
+}
+
+/// Nothing has run in it, so there is no end to wait for.
+#[tokio::test]
+async fn a_sandbox_that_is_not_made_yet_at_the_timeout_is_stopped_at_once() -> TestResult {
+    let mut a = python("a");
+    a["timeout_seconds"] = json!(1);
+    let (db, w) = run(json!([a])).await?;
+    let fake = Fake::new(Fate::Waits);
+    let claim = claim_one(&db).await?;
+    let task = SandboxTask {
+        executor: executor(&db),
+        sandboxes: &fake,
+        launch: &fake,
+        timing: Timing {
+            close: Duration::from_secs(60),
+            ..timing()
+        },
+        keep_every: Duration::from_millis(1),
+        logs: None,
+    };
+    let left = tokio::time::timeout(Duration::from_secs(30), task.run(&claim)).await?;
+    assert_eq!(left, Left::Ended);
+    assert_eq!(fake.stops(), [StopReason::Deadline]);
+    assert_eq!(
+        first(&db, w).await?,
+        "a 1 timed_out KRISHIV_JOB_TASK_TIMEOUT"
+    );
+    Ok(())
+}
+
+/// The manager's look after the timeout finds an end before it: the sandbox is not stopped for its deadline, so what it
+/// left is kept and names the model. So it is for one whose start the manager has not seen to its end.
+#[tokio::test]
+async fn an_end_before_the_timeout_keeps_its_results_though_it_is_seen_after() -> TestResult {
+    for (starting, exit, expected) in [
+        (false, 0, "a 1 succeeded".to_owned()),
+        (false, 1, format!("a 1 failed {MODEL_FAILED}")),
+        (true, 0, "a 1 succeeded".to_owned()),
+        (true, 1, format!("a 1 failed {MODEL_FAILED}")),
+    ] {
+        let (db, w) = run(json!([{
+            "key": "a",
+            "kind": "dbt",
+            "timeout_seconds": 1,
+            "dbt": {"project": "/Volumes/c/s/v/shop", "target_schema": "shop"},
+        }]))
+        .await?;
+        let fake = Fake::new(Fate::SeenLate(
+            End::Exited(exit),
+            Duration::from_millis(1500),
+        ));
+        let results = json!({"results": [
+            {"unique_id": "model.shop.daily", "status": "error", "message": "[X] no"},
+        ]});
+        fake.lock().results = Some(results.to_string().into_bytes());
+        fake.lock().starting = starting;
+        let claim = claim_one(&db).await?;
+        let task = SandboxTask {
+            executor: executor(&db),
+            sandboxes: &fake,
+            launch: &fake,
+            timing: Timing {
+                close: Duration::from_secs(20),
+                ..timing()
+            },
+            keep_every: Duration::from_millis(1),
+            logs: Some(&fake),
+        };
+        assert_eq!(task.run(&claim).await, Left::Ended);
+        assert!(!fake.stops().contains(&StopReason::Deadline));
+        assert_eq!(first(&db, w).await?, expected);
+    }
+    Ok(())
+}
+
+/// A copy that takes the attempt over after its timeout compares the end with the timeout, not with the take-over.
+#[tokio::test]
+async fn an_end_found_after_a_late_take_over_is_compared_with_the_timeout() -> TestResult {
+    for (ago, expected) in [
+        (45, "a 1 succeeded"),
+        (15, "a 1 timed_out KRISHIV_JOB_TASK_TIMEOUT"),
+    ] {
+        let mut task = python("a");
+        task["timeout_seconds"] = json!(30);
+        let (db, w) = run(json!([task])).await?;
+        let fake = Fake::new(Fate::Runs);
+        let claim = claim_one(&db).await?;
+        let id = new_id();
+        // The timeout passed 30 s ago.
+        let taken = format!(
+            "UPDATE task_attempts SET executor_ref = '{id}', started_at = now() - interval '60 s'"
+        );
+        exec(&db, w, &taken).await?;
+        let mut over = view(id, SandboxState::Destroyed);
+        over.end = Some(End::Exited(0));
+        over.finished_at = Some(Timestamp::now().checked_sub(Duration::from_secs(ago))?);
+        fake.lock().sandboxes.insert(id, over);
+        assert_eq!(drive(&db, &fake, &claim).await, Left::Ended);
+        assert_eq!(first(&db, w).await?, expected, "ended {ago} s ago");
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn an_unavailable_manager_is_asked_again() -> TestResult {
     let (db, w) = run(json!([python("a")])).await?;
@@ -504,6 +778,8 @@ async fn a_task_that_ended_before_it_was_taken_over_keeps_its_outcome_after_the_
         (ends, 0, Some(30), timed_out.to_owned()),
         (ends, 0, None, timed_out.to_owned()),
         (Fate::Runs, 3, None, timed_out.to_owned()),
+        // It is not repeated for free once its time is over.
+        (Fate::NeverStarts, 0, None, timed_out.to_owned()),
     ] {
         let mut a = python("a");
         a["timeout_seconds"] = json!(60);
@@ -534,43 +810,59 @@ async fn a_task_that_ended_before_it_was_taken_over_keeps_its_outcome_after_the_
 }
 
 /// The read of the attempt waits for a lock, so how long the attempt runs is known to some seconds only, and the task
-/// ended within them: the database is asked once more.
+/// ended, or its timeout passed, within them: the database is asked once more.
 #[tokio::test]
 async fn a_slow_answer_of_the_database_does_not_decide_whether_a_task_was_late() -> TestResult {
-    let mut a = python("a");
-    a["timeout_seconds"] = json!(60);
-    let (db, w) = run(json!([a])).await?;
-    let fake = Fake::new(Fate::Ends(End::Exited(0)));
-    let claim = claim_one(&db).await?;
-    let id = new_id();
-    exec(
-        &db,
-        w,
-        &format!(
-            "UPDATE task_attempts SET executor_ref = '{id}', started_at = now() - interval '70 seconds'"
+    // A second and a half before the timeout the code ended, or the sandbox that never ran is looked at.
+    for (fate, started, ended, expected) in [
+        (
+            Fate::Ends(End::Exited(0)),
+            70_000,
+            Some(11_500),
+            "a 1 succeeded",
         ),
-    )
-    .await?;
-    {
-        let mut manager = fake.lock();
-        manager.looks = 0;
-        // A second and a half before the timeout.
-        let mut left = view(id, SandboxState::Running);
-        left.finished_at = Some(jiff::Timestamp::now() - jiff::SignedDuration::from_millis(11_500));
-        manager.sandboxes.insert(id, left);
-    }
-    let mut admin = db.connect_admin().await?;
-    sqlx::raw_sql("BEGIN; LOCK TABLE job_run_events IN ACCESS EXCLUSIVE MODE")
-        .execute(&mut admin)
+        (
+            Fate::NeverStarts,
+            58_500,
+            None,
+            "a 1 timed_out KRISHIV_JOB_TASK_TIMEOUT",
+        ),
+    ] {
+        let mut a = python("a");
+        a["timeout_seconds"] = json!(60);
+        let (db, w) = run(json!([a])).await?;
+        let fake = Fake::new(fate);
+        let claim = claim_one(&db).await?;
+        let id = new_id();
+        exec(
+            &db,
+            w,
+            &format!(
+                "UPDATE task_attempts SET executor_ref = '{id}', started_at = now() - interval '{started} milliseconds'"
+            ),
+        )
         .await?;
-    let release = async {
-        tokio::time::sleep(Duration::from_secs(3)).await;
-        sqlx::raw_sql("COMMIT").execute(&mut admin).await
-    };
-    let (left, released) = tokio::join!(drive(&db, &fake, &claim), release);
-    released?;
-    assert_eq!(left, Left::Ended);
-    assert_eq!(first(&db, w).await?, "a 1 succeeded");
+        {
+            let mut manager = fake.lock();
+            manager.looks = 0;
+            let mut left = view(id, SandboxState::Running);
+            left.finished_at =
+                ended.map(|ms| jiff::Timestamp::now() - jiff::SignedDuration::from_millis(ms));
+            manager.sandboxes.insert(id, left);
+        }
+        let mut admin = db.connect_admin().await?;
+        sqlx::raw_sql("BEGIN; LOCK TABLE job_run_events IN ACCESS EXCLUSIVE MODE")
+            .execute(&mut admin)
+            .await?;
+        let release = async {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            sqlx::raw_sql("COMMIT").execute(&mut admin).await
+        };
+        let (left, released) = tokio::join!(drive(&db, &fake, &claim), release);
+        released?;
+        assert_eq!(left, Left::Ended);
+        assert_eq!(first(&db, w).await?, expected);
+    }
     Ok(())
 }
 

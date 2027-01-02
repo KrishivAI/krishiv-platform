@@ -14499,6 +14499,103 @@
         }
       }
     },
+    "/api/v1/w/{ws}/runs/{run}/tasks/{task_key}/dbt-results": {
+      "get": {
+        "operationId": "get_task_dbt_results",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "run",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "task_key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The repair pass; the newest that fits without it.",
+            "in": "query",
+            "name": "pass",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The attempt in the pass; the newest that fits without it.",
+            "in": "query",
+            "name": "attempt",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DbtResults"
+                }
+              }
+            },
+            "description": "The attempt's results.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "How each model, test, seed and snapshot of a `dbt` task's attempt ended, from dbt's own results. An attempt without them answers `unavailable` and why.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
     "/api/v1/w/{ws}/runs/{run}/tasks/{task_key}/output": {
       "get": {
         "operationId": "get_task_output",
@@ -36560,6 +36657,175 @@
         "required": ["state", "row_count", "bytes", "truncated", "repair_pass", "attempt"],
         "type": "object"
       },
+      "DbtCommand": {
+        "anyOf": [
+          {
+            "enum": ["build", "run", "test", "seed", "snapshot"],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "What dbt is asked to do.",
+        "x-krishiv-open": true
+      },
+      "DbtDefinition": {
+        "type": "object",
+        "description": "What a `dbt` task runs.",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "The folder of a volume with `dbt_project.yml`, `/Volumes/<catalog>/<schema>/<volume>[/<folder>]`."
+          },
+          "command": {
+            "$ref": "#/components/schemas/DbtCommand",
+            "description": "What dbt does; `build` when absent."
+          },
+          "select": {
+            "type": ["string", "null"],
+            "description": "dbt's `--select`; everything when absent."
+          },
+          "exclude": {
+            "type": ["string", "null"],
+            "description": "dbt's `--exclude`."
+          },
+          "full_refresh": {
+            "type": "boolean",
+            "description": "Builds incremental models and seeds anew; for `build`, `run` and `seed`."
+          },
+          "target_catalog": {
+            "type": ["string", "null"],
+            "description": "The catalog of what the project does not place itself; the compute's default when absent."
+          },
+          "target_schema": {
+            "type": "string",
+            "description": "The schema of what the project does not place itself. A default and not a boundary: a project may name others, and the run-as identity's grants decide."
+          },
+          "vars": {
+            "type": "object",
+            "description": "dbt's variables. `{{ name }}` in a string is the run's parameter of that name. Never a secret.",
+            "additionalProperties": true
+          },
+          "threads": {
+            "type": "integer",
+            "description": "How many models run at once, 1 to 16; 4 when absent.",
+            "minimum": 1,
+            "maximum": 16
+          }
+        },
+        "required": ["project", "target_schema"]
+      },
+      "DbtNodeState": {
+        "anyOf": [
+          {
+            "enum": ["success", "error", "skipped", "warn", "fail"],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "How a node ended.",
+        "x-krishiv-open": true
+      },
+      "DbtNode": {
+        "type": "object",
+        "description": "How one model, test, seed or snapshot ended.",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Its name in the project."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`model`, `test`, `seed`, `snapshot` or another of dbt's words."
+          },
+          "state": {
+            "$ref": "#/components/schemas/DbtNodeState",
+            "description": "How it ended."
+          },
+          "seconds": {
+            "type": "number",
+            "description": "How long it ran, in seconds.",
+            "format": "double"
+          },
+          "rows": {
+            "type": ["integer", "null"],
+            "description": "The rows it wrote, when the engine said so.",
+            "format": "int64",
+            "minimum": 0
+          },
+          "message": {
+            "type": ["string", "null"],
+            "description": "What dbt says about its end; the engine's error is in it."
+          }
+        },
+        "required": ["name", "kind", "state", "seconds"]
+      },
+      "DbtResultsState": {
+        "anyOf": [
+          {
+            "enum": ["available", "unavailable"],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Whether results are there.",
+        "x-krishiv-open": true
+      },
+      "DbtResults": {
+        "type": "object",
+        "description": "The results of one attempt of a `dbt` task.",
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/DbtResultsState",
+            "description": "Whether results are there."
+          },
+          "reason": {
+            "type": ["string", "null"],
+            "description": "Why there are none, when `state` is `unavailable`."
+          },
+          "models_total": {
+            "type": "integer",
+            "description": "How many models dbt had to run.",
+            "format": "int64",
+            "minimum": 0
+          },
+          "models_failed": {
+            "type": "integer",
+            "description": "How many of them failed.",
+            "format": "int64",
+            "minimum": 0
+          },
+          "first_failed_model": {
+            "type": ["string", "null"],
+            "description": "The first model that failed."
+          },
+          "nodes": {
+            "type": "array",
+            "description": "Every model, test, seed and snapshot, in dbt's order.",
+            "items": {
+              "$ref": "#/components/schemas/DbtNode"
+            }
+          },
+          "repair_pass": {
+            "type": "integer",
+            "description": "The repair pass of the attempt that is answered.",
+            "format": "int32",
+            "minimum": 0
+          },
+          "attempt": {
+            "type": "integer",
+            "description": "The attempt in the pass.",
+            "format": "int32",
+            "minimum": 0
+          }
+        },
+        "required": ["state", "models_total", "models_failed", "nodes", "repair_pass", "attempt"]
+      },
       "TaskDefinition": {
         "type": "object",
         "description": "One task of a job definition.",
@@ -36570,7 +36836,7 @@
           },
           "kind": {
             "type": "string",
-            "enum": ["sql", "python", "condition", "run_job", "for_each", "container", "ingest"],
+            "enum": ["sql", "python", "condition", "run_job", "for_each", "container", "ingest", "dbt"],
             "x-krishiv-open": true
           },
           "statements": {
@@ -36618,6 +36884,17 @@
             "type": ["object", "null"],
             "additionalProperties": true,
             "description": "An ingest task's source, target and streams."
+          },
+          "dbt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DbtDefinition"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A dbt task's project, what dbt does with it and where it writes."
           },
           "items": {
             "description": "A for_each task's items: a list of strings, or `{task, value}`, the task value of a task in `after`."

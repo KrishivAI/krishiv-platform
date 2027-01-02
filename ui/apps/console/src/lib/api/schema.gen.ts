@@ -2472,6 +2472,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/runs/{run}/tasks/{task_key}/dbt-results": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** How each model, test, seed and snapshot of a `dbt` task's attempt ended, from dbt's own results. An attempt without them answers `unavailable` and why. */
+    get: operations["get_task_dbt_results"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/w/{ws}/runs/{run}/tasks/{task_key}/output": {
     parameters: {
       query?: never;
@@ -8146,12 +8163,93 @@ export interface components {
       /** @description The result had more rows than were kept. */
       truncated: boolean;
     };
+    /** @description What dbt is asked to do. */
+    DbtCommand: ("build" | "run" | "test" | "seed" | "snapshot") | string;
+    /** @description What a `dbt` task runs. */
+    DbtDefinition: {
+      /** @description The folder of a volume with `dbt_project.yml`, `/Volumes/<catalog>/<schema>/<volume>[/<folder>]`. */
+      project: string;
+      /** @description What dbt does; `build` when absent. */
+      command?: components["schemas"]["DbtCommand"];
+      /** @description dbt's `--select`; everything when absent. */
+      select?: string | null;
+      /** @description dbt's `--exclude`. */
+      exclude?: string | null;
+      /** @description Builds incremental models and seeds anew; for `build`, `run` and `seed`. */
+      full_refresh?: boolean;
+      /** @description The catalog of what the project does not place itself; the compute's default when absent. */
+      target_catalog?: string | null;
+      /** @description The schema of what the project does not place itself. A default and not a boundary: a project may name others, and the run-as identity's grants decide. */
+      target_schema: string;
+      /** @description dbt's variables. `{{ name }}` in a string is the run's parameter of that name. Never a secret. */
+      vars?: {
+        [key: string]: unknown;
+      };
+      /** @description How many models run at once, 1 to 16; 4 when absent. */
+      threads?: number;
+    };
+    /** @description How a node ended. */
+    DbtNodeState: ("success" | "error" | "skipped" | "warn" | "fail") | string;
+    /** @description How one model, test, seed or snapshot ended. */
+    DbtNode: {
+      /** @description Its name in the project. */
+      name: string;
+      /** @description `model`, `test`, `seed`, `snapshot` or another of dbt's words. */
+      kind: string;
+      /** @description How it ended. */
+      state: components["schemas"]["DbtNodeState"];
+      /**
+       * Format: double
+       * @description How long it ran, in seconds.
+       */
+      seconds: number;
+      /**
+       * Format: int64
+       * @description The rows it wrote, when the engine said so.
+       */
+      rows?: number | null;
+      /** @description What dbt says about its end; the engine's error is in it. */
+      message?: string | null;
+    };
+    /** @description Whether results are there. */
+    DbtResultsState: ("available" | "unavailable") | string;
+    /** @description The results of one attempt of a `dbt` task. */
+    DbtResults: {
+      /** @description Whether results are there. */
+      state: components["schemas"]["DbtResultsState"];
+      /** @description Why there are none, when `state` is `unavailable`. */
+      reason?: string | null;
+      /**
+       * Format: int64
+       * @description How many models dbt had to run.
+       */
+      models_total: number;
+      /**
+       * Format: int64
+       * @description How many of them failed.
+       */
+      models_failed: number;
+      /** @description The first model that failed. */
+      first_failed_model?: string | null;
+      /** @description Every model, test, seed and snapshot, in dbt's order. */
+      nodes: components["schemas"]["DbtNode"][];
+      /**
+       * Format: int32
+       * @description The repair pass of the attempt that is answered.
+       */
+      repair_pass: number;
+      /**
+       * Format: int32
+       * @description The attempt in the pass.
+       */
+      attempt: number;
+    };
     /** @description One task of a job definition. */
     TaskDefinition: {
       /** @description Unique in the job. */
       key: string;
       /** @enum {string} */
-      kind: "sql" | "python" | "condition" | "run_job" | "for_each" | "container" | "ingest";
+      kind: "sql" | "python" | "condition" | "run_job" | "for_each" | "container" | "ingest" | "dbt";
       /** @description A SQL task's statements, in order. */
       statements?: string[];
       /** @description A Python task's file. */
@@ -8174,6 +8272,8 @@ export interface components {
       ingest?: {
         [key: string]: unknown;
       } | null;
+      /** @description A dbt task's project, what dbt does with it and where it writes. */
+      dbt?: components["schemas"]["DbtDefinition"] | null;
       /** @description A for_each task's items: a list of strings, or `{task, value}`, the task value of a task in `after`. */
       items?: unknown;
       /** @description A for_each task's items at once, 1 by default. */
@@ -20619,6 +20719,51 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_task_dbt_results: {
+    parameters: {
+      query?: {
+        /** @description The repair pass; the newest that fits without it. */
+        pass?: string;
+        /** @description The attempt in the pass; the newest that fits without it. */
+        attempt?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        run: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        task_key: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The attempt's results. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DbtResults"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };

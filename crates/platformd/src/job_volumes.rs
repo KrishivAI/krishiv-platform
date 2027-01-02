@@ -175,14 +175,74 @@ impl VolumeReader for JobVolumes {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use std::path::Path;
+
+    use krishiv_platform_catalog::volumes::FilePath;
+    use krishiv_platform_catalog::volumes::handles::{self, Cut, MAX_LIFETIME, Staged};
     use krishiv_platform_testkit::TestDb;
 
     use super::*;
 
-    #[tokio::test]
-    async fn the_owner_reads_the_volume_and_nobody_else_learns_that_it_is_there()
-    -> Result<(), Box<dyn std::error::Error>> {
+    /// The volume `c.s.v` of `owner`; `outsider` is a member of its workspace without a right on it.
+    pub(crate) struct Owned {
+        pub(crate) db: TestDb,
+        pub(crate) org: Uuid,
+        pub(crate) ws: Uuid,
+        pub(crate) volume: Uuid,
+        pub(crate) owner: Uuid,
+        pub(crate) outsider: Uuid,
+    }
+
+    /// Writes files into the volume, once per volume, as uploads whose copies have not run yet. `root` is the store's
+    /// folder.
+    pub(crate) async fn put(
+        v: &Owned,
+        root: &Path,
+        files: &[(&str, &[u8])],
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let mut tx = v.db.store.workspace(v.org, v.ws).await?;
+        sqlx::query(
+            "INSERT INTO volumes (org_id, workspace_id, object_id, kind, location, versions, created_by) \
+             VALUES ($1, $2, $3, 'managed', 'w/v/1/', true, $4)",
+        )
+        .bind(v.org)
+        .bind(v.ws)
+        .bind(v.volume)
+        .bind(v.owner)
+        .execute(&mut *tx)
+        .await?;
+        for (path, body) in files {
+            let path = FilePath::new(path)?;
+            let cut = Cut {
+                volume_id: v.volume,
+                path: &path,
+                principal_id: v.owner,
+                if_version: None,
+                replace_head: false,
+                lifetime: MAX_LIFETIME,
+            };
+            let handle = handles::cut(&mut tx, &cut).await?;
+            let staged = Staged {
+                etag: "e1",
+                size: i64::try_from(body.len())?,
+                checksum: Some("sha"),
+            };
+            handles::commit(&mut tx, handle.file_id, handle.id, &staged).await?;
+            let head: String =
+                sqlx::query_scalar("SELECT head_object FROM volume_files WHERE id = $1")
+                    .bind(handle.file_id)
+                    .fetch_one(&mut *tx)
+                    .await?;
+            let at = root.join(head);
+            std::fs::create_dir_all(at.parent().ok_or("no folder")?)?;
+            std::fs::write(at, body)?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub(crate) async fn volume() -> Result<Owned, Box<dyn std::error::Error>> {
         let db = TestDb::new().await?;
         let (org, ws, volume) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
         let (owner, outsider) = (Uuid::new_v4(), Uuid::new_v4());
@@ -241,7 +301,27 @@ mod tests {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
+        Ok(Owned {
+            db,
+            org,
+            ws,
+            volume,
+            owner,
+            outsider,
+        })
+    }
 
+    #[tokio::test]
+    async fn the_owner_reads_the_volume_and_nobody_else_learns_that_it_is_there()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let Owned {
+            db,
+            org,
+            ws,
+            volume,
+            owner,
+            outsider,
+        } = volume().await?;
         let volumes = JobVolumes::new(db.store.clone());
         let caller = |principal_id| Caller {
             org_id: org,

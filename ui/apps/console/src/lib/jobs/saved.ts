@@ -2,12 +2,32 @@
 // Copyright 2026 Krishiv AI
 // A saved job as the editor's form, and the edit as a `PATCH`. Apart from `form.ts`, so that the new-job route, which
 // needs neither, does not load them.
-import { definitionOf, OVERLAPS, TASK_KINDS, type JobDefinition, type JobFormValues, type Overlap } from "./form.ts";
+import {
+  definitionOf,
+  emptyDbt,
+  OVERLAPS,
+  TASK_KINDS,
+  type DbtValues,
+  type JobDefinition,
+  type JobFormValues,
+  type Overlap,
+} from "./form.ts";
 import type { Job } from "./model";
 
 /** Seconds as the minutes a field shows (up to 3 decimals), or "" for none. */
 function minutes(seconds: number | null | undefined): string {
   return seconds == null ? "" : String(Math.round((seconds / 60) * 1000) / 1000);
+}
+
+type SavedDbt = JobDefinition["tasks"][number]["dbt"];
+
+/** A saved dbt task's fields; those of a new one for a task of another type. */
+function dbtForm(d: SavedDbt): DbtValues {
+  if (!d) return emptyDbt();
+  const { vars, ...fields } = d;
+  const set = Object.fromEntries(Object.entries(fields).filter(([, v]) => v != null));
+  const text = vars && Object.keys(vars).length > 0 ? JSON.stringify(vars, null, 2) : "";
+  return { ...emptyDbt(), ...set, vars: text };
 }
 
 /** The form of a saved job, as its current version reads. */
@@ -23,12 +43,21 @@ export function jobForm(job: Job): JobFormValues {
       file: t.file ?? "",
       expression: t.expression ?? "",
       job: t.job ?? "",
+      dbt: dbtForm(t.dbt),
       ...(t.when && Object.keys(t.when).length > 0 ? { when: { ...t.when } } : {}),
       after: [...(t.after ?? [])],
       retries: String(t.retries ?? 0),
       backoff: t.retry_backoff_seconds == null ? "" : String(t.retry_backoff_seconds),
       timeoutMin: minutes(t.timeout_seconds),
-      ...(t.run_if || t.capture_result || t.parameters || t.items || t.concurrency || t.task || t.ingest
+      ...(t.run_if ||
+      t.capture_result ||
+      t.parameters ||
+      t.items ||
+      t.concurrency ||
+      t.task ||
+      t.ingest ||
+      t.image ||
+      t.command
         ? {
             saved: {
               run_if: t.run_if,
@@ -38,6 +67,8 @@ export function jobForm(job: Job): JobFormValues {
               ...(t.items ? { items: t.items } : {}),
               ...(t.concurrency ? { concurrency: t.concurrency } : {}),
               ...(t.task ? { task: t.task } : {}),
+              ...(t.image ? { image: t.image } : {}),
+              ...(t.command ? { command: [...t.command] } : {}),
             },
           }
         : {}),

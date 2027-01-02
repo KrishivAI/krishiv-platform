@@ -11,6 +11,12 @@ use tokio::time::sleep;
 
 use crate::task_log::{Chunk, LogFuture, LogKey, LogStore, LogStoreError, Wrote};
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Unread {
+    Fails,
+    Hangs,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Stored {
     pub(crate) chunks: BTreeMap<u64, Vec<u8>>,
@@ -25,6 +31,8 @@ pub(crate) struct Stored {
     pub(crate) hangs: bool,
     /// How long a read takes.
     pub(crate) slow: Duration,
+    /// The chunk at this start is not read: the store fails, or does not answer.
+    pub(crate) unread: Option<(u64, Unread)>,
     pub(crate) lists: u32,
 }
 
@@ -95,6 +103,12 @@ impl LogStore for Memory {
         Box::pin(async move {
             let slow = self.lock().slow;
             sleep(slow).await;
+            let unread = self.lock().unread;
+            match unread.filter(|(at, _)| *at == start) {
+                Some((_, Unread::Fails)) => return Err(LogStoreError("not read".to_owned())),
+                Some((_, Unread::Hangs)) => std::future::pending::<()>().await,
+                None => {}
+            }
             Ok(self.call()?.chunks.get(&start).cloned().unwrap_or_default())
         })
     }

@@ -4,6 +4,10 @@
 //! fault there cannot hold it up. It goes by the wall clock and looks again every second, because a machine that
 //! slept or a corrected clock moves the time under a longer wait.
 //!
+//! Where the command had ended before the deadline, its files stay readable for [`READABLE`]: the manager looks at a
+//! sandbox only now and then, and has yet to learn of that end and to fetch what the command left. Nothing else runs
+//! in that time.
+//!
 //! The thread writes no message: the agent's standard error is also the command's, and user code can fill it or close
 //! its other end. The exit code says what happened.
 
@@ -17,6 +21,10 @@ use crate::record::Record;
 
 /// Exit code: the deadline passed, and everything in the sandbox was ended.
 pub const DEADLINE: u8 = 124;
+
+/// How long the files of a command that ended before the deadline can be read after it: the manager's pause between two
+/// looks, and the time it goes on asking for a file.
+const READABLE: Duration = Duration::from_secs(30);
 
 /// Milliseconds since 1970-01-01 UTC.
 pub(crate) fn now_ms() -> i64 {
@@ -49,11 +57,18 @@ impl Deadline {
             .name("deadline".to_owned())
             .spawn(move || {
                 watched.wait();
-                registry.close();
+                registry.clear();
                 // What is left after its limit cannot be ended. The launcher ends the cgroup or the container.
-                let _ = registry.kill_all();
+                let cleared = registry.kill_all();
                 // Without a record the launcher goes by the exit code.
                 let _ = record.send(End::Deadline, now_ms());
+                let ended_before = record.first().is_some_and(|end| end != End::Deadline);
+                // Not when a stop is at it: then the manager has what it wants.
+                if cleared && ended_before && registry.open_files() {
+                    std::thread::sleep(READABLE);
+                    registry.close();
+                    let _ = registry.kill_all();
+                }
                 std::process::exit(i32::from(DEADLINE));
             })?;
         Ok(deadline)

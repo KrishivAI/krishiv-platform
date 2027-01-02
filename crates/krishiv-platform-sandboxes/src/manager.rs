@@ -235,6 +235,8 @@ impl Manager {
     async fn take_request(&self, request: CreateSandbox) -> Result<SandboxView, ApiError> {
         let inner = &self.0;
         check(&request)?;
+        // The limit counts from the request, as the caller's own does, however long the settings take.
+        let asked = inner.now();
         let settings = inner
             .parts
             .settings
@@ -273,7 +275,7 @@ impl Manager {
                 ));
             }
         };
-        let (spec, deadline) = match inner.spec(&request, &settings, egress, now) {
+        let (spec, deadline) = match inner.spec(&request, &settings, egress, asked) {
             Ok(made) => made,
             Err(refused) => {
                 // Here too: the install may have lost an endpoint since.

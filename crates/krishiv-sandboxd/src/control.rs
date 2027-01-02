@@ -85,7 +85,7 @@ pub(crate) async fn serve(
             }
             ControlRequest::Status => (Ok(ControlReply::Status(agent.status())), false),
             ControlRequest::Values => (
-                agent.values().map(|v| ControlReply::Values(Bytes(v))),
+                agent.values().await.map(|v| ControlReply::Values(Bytes(v))),
                 false,
             ),
             ControlRequest::Stop(stop) => {

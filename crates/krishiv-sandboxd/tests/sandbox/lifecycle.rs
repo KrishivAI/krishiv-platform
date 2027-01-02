@@ -7,12 +7,13 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use krishiv_sandbox_protocol::{
-    Bytes, ControlReply, ControlRequest, End, EndRecord, RefusalCode, SandboxCommand, SetDeadline,
-    Stop, UserState, start_note,
+    Bytes, ControlReply, ControlRequest, DataReply, DataRequest, End, EndRecord, GetFile, PutFile,
+    RefusalCode, SandboxCommand, SetDeadline, Stop, UserState, start_note,
 };
 
 use crate::support::{
-    Connection, Sandbox, exec, identity, marked, now_ms, python, refused_control, runs, sh, until,
+    CONTROL, Connection, Sandbox, exec, identity, marked, now_ms, python, refused_control, runs,
+    sh, until,
 };
 
 fn stop(grace_ms: u32) -> ControlRequest {
@@ -283,10 +284,9 @@ fn the_end_is_recorded_on_the_pipe_once() {
     let input = std::fs::read_to_string(sandbox.path("home/input")).unwrap();
     assert_eq!(input, "/dev/null\n");
     // The deadline passes after the command's end: the record stays the command's.
-    let at_ms = now_ms();
-    // No reply is awaited: the agent may exit before it writes one.
-    control.send(&ControlRequest::SetDeadline(SetDeadline { at_ms }));
-    assert_eq!(sandbox.exit().code(), Some(124));
+    pass_the_deadline_after_the_end(&sandbox, &mut control);
+    stopped(control.ask(&stop(0)));
+    assert!(sandbox.exit().success());
     let records = records(pipe);
     assert_eq!(records.len(), 1, "{records:?}");
     assert_eq!(records[0].end, End::Exited(7));
@@ -320,10 +320,9 @@ fn the_record_goes_to_a_file_of_the_agents_folder() {
     let record = std::fs::read(&file).unwrap().try_into().unwrap();
     assert_eq!(EndRecord::decode(&record).unwrap().end, End::Exited(7));
     // The deadline passes after that: the record stays the command's.
-    let at_ms = now_ms();
-    // No reply is awaited: the agent may exit before it writes one.
-    control.send(&ControlRequest::SetDeadline(SetDeadline { at_ms }));
-    assert_eq!(sandbox.exit().code(), Some(124));
+    pass_the_deadline_after_the_end(&sandbox, &mut control);
+    stopped(control.ask(&stop(0)));
+    assert!(sandbox.exit().success());
     assert_eq!(std::fs::read(&file).unwrap(), record);
 }
 
@@ -340,6 +339,72 @@ fn pass_the_deadline(sandbox: &mut Sandbox, control: &mut Connection) {
     // No reply is awaited: a slow machine may pass the deadline before the agent writes one.
     control.send(&ControlRequest::SetDeadline(SetDeadline { at_ms }));
     assert_eq!(sandbox.exit().code(), Some(124));
+}
+
+/// A file of the home, as the manager asks for it.
+fn fetch(sandbox: &Sandbox, path: &str) -> Result<Vec<u8>, RefusalCode> {
+    let mut connection = sandbox.connect();
+    let opened = connection.open_data_with(Some(CONTROL));
+    assert!(matches!(opened, DataReply::Opened(_)), "{opened:?}");
+    connection.send(&DataRequest::Get(GetFile {
+        path: path.to_owned(),
+        max_size: 1000,
+    }));
+    let mut content = Vec::new();
+    loop {
+        match connection.next().unwrap() {
+            DataReply::Chunk(Bytes(b)) => content.extend(b),
+            DataReply::Done => return Ok(content),
+            DataReply::Refused(refusal) => return Err(refusal.code),
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+/// Lets the deadline of a sandbox pass whose command has ended, and waits until all that still ran has ended.
+fn pass_the_deadline_after_the_end(sandbox: &Sandbox, control: &mut Connection) {
+    let at_ms = now_ms();
+    let reply = control.ask(&ControlRequest::SetDeadline(SetDeadline { at_ms }));
+    assert_eq!(reply, ControlReply::Done);
+    until(|| (sandbox.sh("true").end == Err(RefusalCode::Stopping)).then_some(()));
+    until(|| (fetch(sandbox, "no-such-file") == Err(RefusalCode::NotFound)).then_some(()));
+}
+
+#[test]
+fn what_an_ended_command_left_can_be_read_for_a_while_after_the_deadline() {
+    let script = "setsid sleep 300 & echo $! > child; echo result > left; echo 1 > values; exit 7";
+    let (mut sandbox, mut control, pipe) = Sandbox::with_record(script);
+    assert_eq!(control.wait_end(), End::Exited(7));
+    let child = std::fs::read_to_string(sandbox.path("home/child")).unwrap();
+    let child: u32 = child.trim().parse().unwrap();
+    assert!(runs(child));
+    pass_the_deadline_after_the_end(&sandbox, &mut control);
+
+    assert!(!runs(child));
+    assert_eq!(fetch(&sandbox, "left"), Ok(b"result\n".to_vec()));
+    assert_eq!(control.status().end, Some(End::Exited(7)));
+    assert_eq!(
+        control.ask(&ControlRequest::Values),
+        ControlReply::Values(Bytes(b"1\n".to_vec()))
+    );
+    // Nothing is written or run any more.
+    let file = PutFile {
+        path: sandbox.text("home/new"),
+        size: 1,
+        mode: 0o600,
+    };
+    let refused = sandbox.data().put(file, &[b"x"]);
+    assert!(
+        matches!(&refused, Some(DataReply::Refused(r)) if r.code == RefusalCode::Stopping),
+        "{refused:?}"
+    );
+    assert_eq!(sandbox.sh("true").end, Err(RefusalCode::Stopping));
+
+    // Without a stop the agent ends by itself.
+    let code = sandbox.exit_within(Duration::from_secs(60)).code();
+    assert_eq!(code, Some(124));
+    let ends: Vec<End> = records(pipe).iter().map(|r| r.end).collect();
+    assert_eq!(ends, [End::Exited(7)]);
 }
 
 /// What the command does with the standard error it shares with the agent: it fills the pipe, and then sets it to
@@ -443,7 +508,11 @@ fn a_stop_ends_a_chain_of_processes() {
 fn the_deadline_ends_a_chain_of_processes() {
     for step in ["pass", "os.setsid()"] {
         let (mut sandbox, mut control, mark) = chain(step);
-        pass_the_deadline(&mut sandbox, &mut control);
+        // The command's own process was the first of them.
+        assert_eq!(control.wait_end(), End::Exited(0));
+        pass_the_deadline_after_the_end(&sandbox, &mut control);
         assert_eq!(marked(&mark), [0_u32; 0], "{step}");
+        stopped(control.ask(&stop(0)));
+        assert!(sandbox.exit().success());
     }
 }

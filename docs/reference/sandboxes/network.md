@@ -17,8 +17,15 @@ one person only.
 |---|---|---|
 | `kernel_internet` | Whether sandboxes reach the internet. | `true` |
 | `kernel_internet.hosts` | Up to 200 hosts, `name` or `name:port`, reached while `kernel_internet` is `false`. | empty |
+| `package_hosts` | Up to 100 hosts, each `{"name": "pypi.org", "port": 443}`, for tasks that install packages. See [Package hosts](#package-hosts). | empty |
 
 Each is read and written with `GET` and `PUT /api/v1/w/{ws}/settings/{key}` by an organization or workspace admin.
+
+### Package hosts
+
+A `dbt` task reaches its compute and the hosts of `package_hosts`, and nothing else on the internet, also while
+`kernel_internet` is `true`. While it is `false`, a host must be in `kernel_internet.hosts` too. A host without a `port` is
+open for HTTP on port 80 and HTTPS on port 443.
 
 ## What a backend that enforces them gives
 
