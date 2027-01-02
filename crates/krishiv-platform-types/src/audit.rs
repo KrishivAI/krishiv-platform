@@ -457,6 +457,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("catalog.create", &["create_catalog"]),
     action("catalog.drop", &["drop_catalog"]),
     action("catalog.purge", &["purge_catalog"]),
+    action("catalog.refresh", &["refresh_catalog"]),
     action("catalog.undrop", &["undrop_catalog"]),
     action("catalog.update", &["patch_catalog"]),
     action("cdc_slot.unwatch", &["unwatch_cdc_slot"]),
@@ -511,6 +512,11 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("connection.create", &["create_connection"]),
     action("connection.delete", &["delete_connection"]),
     action("connection.release_refused", &[]),
+    starting(
+        "connection.rotate",
+        &["rotate_connection"],
+        "connection.rotate",
+    ),
     AuditAction {
         audited_read: true,
         ..action("connection.secret_released", &["resolve_external_task"])
@@ -957,7 +963,7 @@ mod tests {
                 entry.action
             );
         }
-        assert_eq!(starts, 10);
+        assert_eq!(starts, 11);
     }
 
     #[test]

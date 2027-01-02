@@ -80,6 +80,7 @@ fn the_external_role_alone_takes_the_tasks_of_connections() -> Result<(), String
         "/internal/v1/external/tasks:claim",
         "/internal/v1/external/tasks/{op}:resolve",
         "/internal/v1/external/tasks/{op}:finish",
+        "/internal/v1/external/tasks/{op}:listing",
     ];
     let mut seen = 0;
     for caller in every_caller(Uuid::nil(), Uuid::nil(), Uuid::nil(), Uuid::nil()) {

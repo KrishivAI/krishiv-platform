@@ -71,7 +71,8 @@ Choose a row to see its details beside the list; on a phone they are a page of t
 or run a query again, or answer a request. In a wide window you can search for a person, table or job, and **Only
 problems** leaves what failed. **Show more** goes further back.
 
-[Alerts](dashboards-and-alerts.md#alerts) are made here, with **New alert**. The menu "…" leads to
+[Alerts](dashboards-and-alerts.md#alerts) are made here, with **New alert**. Beside them stands what Krishiv found by
+itself on your tables: a load that is [late or unusual](catalog.md#late-and-unusual-loads). The menu "…" leads to
 [Health](monitoring.md).
 
 ## Your profile

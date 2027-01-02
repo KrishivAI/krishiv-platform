@@ -117,10 +117,13 @@ replaced or the compute is deleted.
 
 ## Signing in
 
-- **One person per install.** 0.1 has no way to invite or remove people. The recovery below adds an account for the same
-  person.
-- **Setup and every sign-in need a browser with passkeys**, on `http://localhost:8470` (not `127.0.0.1`). 0.1 takes no
-  one-time codes from an authenticator app and no recovery codes: a lost passkey is replaced on the machine.
+- **More people** join by invitation: an organization admin adds them under **Admin > People**
+  ([Administration](../console/admin.md#add-people)).
+- **Setup takes a password and a second step**: a passkey, or an authenticator app where the install has a
+  [root key](#the-root-key). A passkey needs `http://localhost:8470` (not `127.0.0.1`) and a browser that has them.
+- **After the password, sign-in takes** a passkey, a one-time code from the authenticator app or a recovery code
+  ([Passwords and the second step](identity/index.md#passwords-and-the-second-step)). With none of them
+  left, [a new admin account is made on the machine](#a-lost-passkey).
 
 ### A lost passkey
 

@@ -23,7 +23,9 @@ use krishiv_platform_kernel_relay::{
     FilesError, NotebookFiles as _, ReadVersion, Ticket, VersionName,
 };
 use krishiv_platform_outbound::client::{tls_config, webpki_roots};
-use krishiv_platform_outbound::{Client, Dial, DialFuture, Limits, Resolve, ResolveFuture, Rules};
+use krishiv_platform_outbound::{
+    Client, Dial, DialFuture, Http, Limits, Resolve, ResolveFuture, Rules,
+};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -144,7 +146,7 @@ async fn in_turn(name: &str, answers: Vec<(&'static str, Value)>, stored: &'stat
     });
     let client = Client::with_parts(
         Rules {
-            allow_http: true,
+            http: Http::Always,
             ..Rules::default()
         },
         Limits::default(),

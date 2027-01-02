@@ -139,7 +139,7 @@ impl Dropped {
                     .path
                     .last()
                     .is_some_and(|s| s.owner == caller.principal_id))
-            || (self.deleted_by == Some(caller.principal_id) && rights.may_drop(&self.path))
+            || (self.deleted_by == Some(caller.principal_id) && rights.may_drop(&self.path, false))
     }
 }
 

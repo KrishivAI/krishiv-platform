@@ -25,6 +25,7 @@
   "queriesFailed": "The queries could not be read",
   "runsFailed": "The runs could not be read",
   "alertsFailed": "The alerts could not be read",
+  "tablesFailed": "What was found on the tables could not be read",
   "requestsFailed": "The requests could not be read",
   "proposalsFailed": "The changes that agents ask for could not be read",
   "truncated": "There are more requests than can be shown.",
