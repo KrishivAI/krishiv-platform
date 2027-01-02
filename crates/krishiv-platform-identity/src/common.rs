@@ -21,20 +21,18 @@
 //!
 //! **A `Public` entry is never keyed**. A `Public` route has no
 //! `Idempotency-Key` in its document, yet some answer a secret (`/auth/token`'s `access_token`, the device sign-in
-//! codes) and some read a credential the request carries (`sign-out` reads the session). The frame keys a `POST` by
-//! whether the request carries a `Caller`; so the authentication layer never puts a `Caller` on a `Public` entry's
-//! request (or the middleware skips a `Public` entry), or a client that still holds a token and sends a key to
-//! `/auth/token` gets the new token stored for 24 hours. That switch is owed with the one above (#10b).
+//! codes) and some read a credential the request carries (`sign-out` reads the session). The frame leaves the key
+//! layer off a `Public` entry, so a client that still holds a token and sends a key to `/auth/token` has neither the
+//! new token nor a hash of the request stored.
 //! [`PUBLIC_SECRET_ANSWERS`] lists the `Public` `POST`s whose answer carries a secret, and `tests/openapi.rs` fails
 //! in both directions against it.
 //!
 //! **A request that carries a secret is never hashed**. The frame's `request_hash` is a plain SHA-256 of the
 //! method, path and body, kept in `idempotency_keys.request_hash` for 24 hours: a fast, unsalted hash. For a
 //! request body that holds a password (`password:change`) that row would sit beside the argon2 hash as a guessing
-//! oracle at SHA-256 speed. Each authenticated `POST` whose request reaches `format: password` is listed in
-//! [`REQUEST_NOT_HASHED`]: the frame never keys it (the key is ignored, the call runs as if none was sent). The
-//! switch is owed with the two above (#10b); until it lands the console sends no `Idempotency-Key` on these routes,
-//! and `tests/openapi.rs` fails in both directions against the list.
+//! oracle at SHA-256 speed. Each authenticated `POST` whose request reaches `format: password` is a
+//! [`krishiv_platform_api::RouteEntry::secret_request`]: the frame never keys it (the key is ignored, the call runs
+//! as if none was sent), and `platformd`'s `tests/openapi.rs` fails in both directions against the documents.
 //!
 //! **A credential is made or removed only from a console session**. The `SELF` routes also answer a bearer token,
 //! and a token that could mint a token would widen itself: a `write` token limited to one workspace would make
@@ -58,7 +56,6 @@ pub const ANSWER_NOT_STORED: &[&str] = &[
     "add_passkey_finish",
     "add_person",
     "add_totp_begin",
-    "add_totp_finish",
     "create_agent_credential",
     "create_compute_report_token",
     "create_compute_token",
@@ -71,16 +68,6 @@ pub const ANSWER_NOT_STORED: &[&str] = &[
     "reinvite_person",
     "reset_person_credentials",
     "reset_person_second_step",
-];
-
-/// The `operationId`s of the authenticated `POST` routes whose request body carries a secret (a password, a
-/// catalog secret's value, or a one-time code: six digits are guessed from their SHA-256 at once): the frame never
-/// keys them, so no fast hash of the body is stored (see the module documentation).
-pub const REQUEST_NOT_HASHED: &[&str] = &[
-    "add_totp_finish",
-    "change_my_password",
-    "create_secret",
-    "rotate_secret",
 ];
 
 /// The `operationId`s of the `Public` `POST` routes whose answer carries a secret: the frame never keys them, as no

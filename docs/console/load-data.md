@@ -236,11 +236,10 @@ a load that the compute refuses is there as `compute.run`.
 
 ## Connections
 
-> **Draft.** The console and the API list, create, change and drop connections, but a connection needs a secret with the
-> password, and nothing yet lets you create a secret, in the console or through the API. Nothing connects to the
-> database yet either. The API takes a [test](#test-one), but the part of the data plane that runs it is not in this
-> release, so a test ends with `KRISHIV_CONNECTION_NO_WORKER`. A database cannot be registered in the catalog with a
-> connection yet.
+> **Draft.** The console and the API list, create, change and drop connections, and [store their
+> passwords](#store-a-password). Nothing connects to the database yet. The API takes a [test](#test-one), but the part of
+> the data plane that runs it is not in this release, so a test ends with `KRISHIV_CONNECTION_NO_WORKER`. A database
+> cannot be registered in the catalog with a connection yet.
 
 A connection says how Krishiv signs in to one PostgreSQL database outside the platform: where the server is, which
 database, which user, and which secret holds the password. It belongs to a workspace. A connection is for reading; it
@@ -253,7 +252,7 @@ who manage it also see the user, the read limits and which secrets it uses.
 
 - **`CREATE CONNECTION`** on the workspace. Workspace admins can grant it.
 - **A secret with the password**, with `READ` on it and `USE` on its catalog and schema. A request names the secret,
-  `catalog.schema.secret`, and never holds the password.
+  `catalog.schema.secret`, and never holds the password. [Store a password](#store-a-password) says how to create one.
 - **A database user that can only read.** Krishiv does not need more.
 
 ### Options
@@ -284,6 +283,47 @@ a form. `GET /api/v1/w/{ws}/connectors` lists the kinds of connection.
 | `replication_password` | no | The password for change data capture, kept apart from the one for reads |
 
 A change that leaves a slot out keeps its secret. `replication_password` sent as `null` is emptied.
+
+### Store a password
+
+A secret is an object of a schema, like a table. Its value is stored encrypted, and no call gives it back: a list, a
+secret's own entry, the audit log and the events name the secret and never its value. You need `CREATE SECRET` and `USE`
+on the schema, or to be a workspace admin. The schema cannot be one of a foreign catalog.
+
+In the console, **Settings > Secrets** lists the secrets that you may see. There you add one, replace its value, change
+its comment and drop it. The API does the same:
+
+`POST /api/v1/w/{ws}/secrets` creates one:
+
+```json
+{
+  "schema_id": "0197f0c2-7d3e-7c11-9a53-2f6b8f0e4c21",
+  "name": "orders_password",
+  "kind": "generic",
+  "value": "…",
+  "comment": "The reader of the orders database"
+}
+```
+
+| Field | What it is |
+|---|---|
+| `schema_id` | The schema's id, as `GET /api/v1/w/{ws}/catalogs/{cat}/schemas` lists it |
+| `kind` | `generic` for a password or a key, `git_credential` for a token of a Git server |
+| `host` | Only for a `git_credential`, and required there: the server, such as `git.example.com` or `git.example.com:8443`, without `https://`, user or path. The credential goes to this host and no other |
+| `value` | The value, at most 64 KiB |
+
+- **List them** with `GET /api/v1/w/{ws}/secrets`, which takes `schema` and `kind` as filters. It shows the secrets that
+  you may see, with the number of the current version and when it was last replaced.
+- **Replace the value** with `POST /api/v1/w/{ws}/secrets/{id}:rotate` and `{"value": "…"}`. You need `MANAGE` on the
+  secret, or to own it. The older values are deleted. A new `kind` or `host` is taken only here, together with a new
+  value, so nobody can point a stored credential at another server.
+- **Change the comment** with `PATCH /api/v1/w/{ws}/secrets/{id}`.
+- **Drop it** with `DELETE /api/v1/w/{ws}/objects/{id}`. A dropped secret does not go to **Recently deleted**.
+
+An answer `503` with the class `KRISHIV_SECRET_KEY_UNAVAILABLE` says that the install has no
+[root key](../reference/install.md#the-root-key), or cannot read it. With the class
+`KRISHIV_SECRET_KEY_REFUSED`, the key service that protects your organization's secrets refused to use the key: ask
+whoever manages it to allow it again. Nothing was stored in either case.
 
 ### Create one
 

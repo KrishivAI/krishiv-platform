@@ -78,12 +78,12 @@
   const remove = createMutation(() => ({
     mutationFn: (s: Secret) => deleteSecret(ws, s),
     onSuccess: (_: void, s: Secret) => gone(s),
-    onError: (error: unknown, s: Secret) => {
-      // Someone else deleted it first: what was asked for is done.
-      if (error instanceof ApiError && error.status === 404) return gone(s);
+    onError: async (error: unknown, s: Secret) => {
       asking = false;
       refused = notDeleted(error, s.name);
-      return reread();
+      await reread();
+      // Its row, where the focus went back to, has left the list.
+      if (error instanceof ApiError && error.status === 404) newButton?.focus();
     },
   }));
   async function gone(s: Secret) {
