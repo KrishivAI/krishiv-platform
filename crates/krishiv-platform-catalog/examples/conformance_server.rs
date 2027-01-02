@@ -30,8 +30,10 @@ use krishiv_platform_catalog::iceberg::commit::swap::{Committer, Recheck, TxFutu
 use krishiv_platform_catalog::iceberg::gate::{
     Gate, Object, PolicedFuture, Verb, View, ViewFuture,
 };
+use krishiv_platform_catalog::iceberg::keys::{KeyAsk, KeyFuture, StorePlace, TableKey, TableKeys};
 use krishiv_platform_catalog::iceberg::routes::{IcebergState, router};
 use krishiv_platform_catalog::iceberg::store::TableRow;
+use krishiv_platform_ext::storage::VendedKey;
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_testkit::TestDb;
 use sqlx::PgConnection;
@@ -82,6 +84,35 @@ impl Gate for Open {
 #[derive(Debug, Clone, Default)]
 struct InMemory {
     files: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
+    keys: Option<StubKeys>,
+}
+
+/// Made-up storage keys, so the suite sees the shape of a vended key. No store accepts them, so the server offers
+/// them only when `S3_ENDPOINT` is unset and no client writes data; real keys are tested in `platformd`.
+#[derive(Debug, Clone, Copy)]
+struct StubKeys;
+
+impl TableKeys for StubKeys {
+    fn offers(&self, _: Uuid, _: &TableRow) -> bool {
+        true
+    }
+
+    fn cut<'a>(&'a self, ask: KeyAsk<'a>) -> KeyFuture<'a> {
+        Box::pin(async move {
+            let key = VendedKey {
+                access_key_id: "conformance".to_owned(),
+                secret_access_key: "conformance".to_owned(),
+                session_token: Some("conformance".to_owned()),
+                expires_at: Some(jiff::Timestamp::now() + jiff::SignedDuration::from_mins(15)),
+            };
+            let place = StorePlace {
+                // A closed local port, as `run.sh` gives the client: nothing leaves the machine.
+                endpoint: "http://127.0.0.1:9".to_owned(),
+                region: "us-east-1".to_owned(),
+            };
+            TableKey::new(&ask.table.location, place, key).map(Some)
+        })
+    }
 }
 
 impl Commits for InMemory {
@@ -109,6 +140,10 @@ impl Commits for InMemory {
 
     fn managed_root(&self, _: Uuid, _: Uuid) -> String {
         "s3://root/".to_owned()
+    }
+
+    fn keys(&self) -> Option<&dyn TableKeys> {
+        self.keys.as_ref().map(|k| k as &dyn TableKeys)
     }
 }
 
@@ -202,7 +237,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let app = router(IcebergState::new(
         db.store.clone(),
         Arc::new(Open),
-        Arc::new(InMemory::default()),
+        Arc::new(InMemory {
+            keys: std::env::var_os("S3_ENDPOINT")
+                .is_none()
+                .then_some(StubKeys),
+            ..InMemory::default()
+        }),
     ))
     .layer(Extension(caller));
     let addr = std::env::var("CONFORMANCE_ADDR").unwrap_or_else(|_| "127.0.0.1:0".to_owned());
