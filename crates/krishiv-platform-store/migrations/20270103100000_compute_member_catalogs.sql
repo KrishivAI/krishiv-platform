@@ -12,6 +12,10 @@ ALTER TABLE compute_members ADD COLUMN declared_catalogs text[];
 
 GRANT UPDATE (declared_catalogs) ON compute_members TO krishiv_platform_xorg;
 
+-- When a page of the statement's result was last read; null until the first read. The replacement waits for a result that
+-- nobody has read yet. `updated_at` does not tell it: the housekeeping moves it on for an ended statement as well.
+ALTER TABLE console_statements ADD COLUMN result_read_at timestamptz;
+
 -- The loop asks that replacement with the cause `platform_replace` on the claim row, as a person's `:restart` does with
 -- `restart`.
 ALTER TABLE compute_claims DROP CONSTRAINT compute_claims_start_cause_check;
