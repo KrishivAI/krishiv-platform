@@ -110,6 +110,8 @@
   "problemReserved": "time_from and time_to are the period's own names",
   "problemSeries": "choose at least one column to show",
   "problemSql": "write the SQL (at most 1 MiB)",
+  "problemStart": "it fails with the period and the filter values this dashboard starts with. Change them under “Filters, SQL and compute”, or remove the chart. The error: {error}",
+  "problemStartWait": "it is being tried with the period and the filter values this dashboard starts with. Press Done again in a moment",
   "problemTaken": "another filter has this name",
   "problemTimes": "a new chart brings a period, and with it this one shows other rows than with its own times. Remove the new chart, or set the dashboard’s period first, under “Filters, SQL and compute”",
   "problemTitle": "give the dashboard a title",

@@ -52,6 +52,7 @@
   import { savedMark, savedQueryQuery } from "./saved.ts";
   import { noCompute } from "./text.ts";
   import Tile from "./Tile.svelte";
+  import { Tried } from "./tried.ts";
 
   let {
     ws,
@@ -410,12 +411,22 @@
       return e.problemNotRead();
     }
   }
+  const tried = new Tried(untrack(() => ws));
+  /** Why a chart cannot be saved though it ran with the values chosen here: with the saved ones it does not. */
+  async function unfitAtStart(p: Panel, mark: string, query: unknown): Promise<string> {
+    const at = Date.now();
+    const begins = withValues(query, d, { range: null, variables: {} }, at);
+    if (!compute || !complete(begins) || same(begins, withValues(query, d, choices, at))) return "";
+    const ended = await tried.run(JSON.stringify([p.source, compute, valuesOf(d), mark]), begins, compute);
+    if (ended === null) return "";
+    return "runs" in ended ? e.problemStartWait() : e.problemStart({ error: ended.error });
+  }
   /**
    * Read again right before the save. A filter or the period may have gone with somebody else's version after the chart
    * was added; it is checked with what is saved, as whoever opens the dashboard gets it, not with the period and the
    * values chosen on the page. And the query itself may have changed, or the compute: the chart's columns were chosen from
    * the rows of an older run, so it runs again to be looked at, and is saved once its new rows are there and have those
-   * columns.
+   * columns. Where other values than the saved ones are chosen here, it also has to end well with the saved ones.
    */
   async function lackingNow(): Promise<{ title: string; problem: string }[]> {
     const found = await Promise.all(
@@ -431,11 +442,13 @@
           }
           const mark = savedMark(query);
           const ran = ranAs(p.source, mark);
-          if (ran !== undefined && fits[p.id] === ran) return [];
-          const problem = await misfit(p, mark);
-          if (problem) return [{ title: nameOf(p), problem }];
-          if (ran !== undefined) fits = { ...fits, [p.id]: ran };
-          return [];
+          if (ran === undefined || fits[p.id] !== ran) {
+            const problem = await misfit(p, mark);
+            if (problem) return [{ title: nameOf(p), problem }];
+            if (ran !== undefined) fits = { ...fits, [p.id]: ran };
+          }
+          const problem = await unfitAtStart(p, mark, query.document);
+          return problem ? [{ title: nameOf(p), problem }] : [];
         } catch {
           // Whether it still fits is not known, and the server does not look.
           return [{ title: nameOf(p), problem: e.problemUnread() }];

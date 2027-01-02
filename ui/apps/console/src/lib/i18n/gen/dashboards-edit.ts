@@ -117,6 +117,8 @@ export const problemRange = (): string => msg("dashboards-edit", "problemRange",
 export const problemReserved = (): string => msg("dashboards-edit", "problemReserved", "time_from and time_to are the period's own names");
 export const problemSeries = (): string => msg("dashboards-edit", "problemSeries", "choose at least one column to show");
 export const problemSql = (): string => msg("dashboards-edit", "problemSql", "write the SQL (at most 1 MiB)");
+export const problemStart = (values: { error: string | number }): string => msg("dashboards-edit", "problemStart", "it fails with the period and the filter values this dashboard starts with. Change them under “Filters, SQL and compute”, or remove the chart. The error: {error}", values);
+export const problemStartWait = (): string => msg("dashboards-edit", "problemStartWait", "it is being tried with the period and the filter values this dashboard starts with. Press Done again in a moment");
 export const problemTaken = (): string => msg("dashboards-edit", "problemTaken", "another filter has this name");
 export const problemTimes = (): string => msg("dashboards-edit", "problemTimes", "a new chart brings a period, and with it this one shows other rows than with its own times. Remove the new chart, or set the dashboard’s period first, under “Filters, SQL and compute”");
 export const problemTitle = (): string => msg("dashboards-edit", "problemTitle", "give the dashboard a title");

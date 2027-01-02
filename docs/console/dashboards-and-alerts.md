@@ -77,6 +77,9 @@ WHERE (:region IS NULL OR region = :region)
   AND ordered_at >= :time_from AND ordered_at < :time_to
 ```
 
+A new chart is tried with the period and the values chosen on the page. If they are not the ones the dashboard starts
+with, **Done** also runs its query once with those. If that run fails, the dashboard is not saved, and the page says why.
+
 ### Limits
 
 | | |

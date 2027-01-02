@@ -375,14 +375,14 @@ async function addLate(page: Page) {
   await expect(dialog).toHaveCount(0);
 }
 
-/** The saved query reads the region, and a chart of it is added with EU chosen. */
-async function addByRegion(page: Page) {
+/** The saved query reads the region, and a chart of it is added, with EU chosen unless `path` says otherwise. */
+async function addByRegion(page: Page, path = `${SALES_PAGE}?v.region=EU&change=1`) {
   const overrides = editPage();
   const list = (overrides[`GET ${WS}/saved-queries`] as { json: { items: object[] } }).json.items;
   const sql = "SELECT * FROM late WHERE region = :region";
   const document = { version: 1, title: "Late", sql, parameters: [{ name: "region", type: "string" }] };
   overrides[`GET ${WS}/saved-queries/${LATE}`] = { json: { ...list[0], document } };
-  const opened = await open(page, overrides, `${SALES_PAGE}?v.region=EU&change=1`);
+  const opened = await open(page, overrides, path);
   await button(page, "New chart from a query").click();
   const dialog = page.getByRole("dialog", { name: "New chart" });
   await dialog.getByLabel("Query").selectOption({ label: "Late orders by customer" });
@@ -406,7 +406,7 @@ async function addByRegion(page: Page) {
     await expect(page.getByRole("alert").filter({ hasText: "Somebody else saved this dashboard" })).toBeVisible();
     delete overrides[`PATCH ${ONE}`];
   };
-  return { ...opened, regions, saveFirst };
+  return { ...opened, overrides, regions, saveFirst };
 }
 
 test("a new chart runs again when somebody else takes the chosen value out of its filter", async ({ page }) => {
@@ -415,8 +415,8 @@ test("a new chart runs again when somebody else takes the chosen value out of it
   await saveFirst(
     DOCUMENT.variables.map((v) => (v.name === "region" ? { ...v, kind: { type: "list", values: ["US"] } } : v)),
   );
-  // Without the choice the filter means all.
-  await expect.poll(regions).toEqual(["EU", null]);
+  // Without the choice the filter means all: once to try the saved values at Done, once for the chart's new rows.
+  await expect.poll(regions).toEqual(["EU", null, null]);
 });
 
 test("a new chart whose filter somebody else removed says so, and is not saved", async ({ page }) => {
@@ -710,6 +710,57 @@ test("a chart that runs only with the value in the address is not saved", async 
   await button(page, "Done").click();
   await expect(notYet(page)).toContainText("Who waits: it runs only with the filter values chosen now.");
   expect(sent).toHaveLength(0);
+});
+
+/** From now on a run is this one; it ends, or not yet, as `ends` says. */
+function startRun(overrides: Overrides) {
+  const run = { id: "st-start", compute: "bi", submitted_at: NOW };
+  overrides[`POST ${WS}/statements`] = { json: { ...run, state: "queued" } };
+  return (state: string) => {
+    const error = state === "failed" && { error: { class: "DIVIDE_BY_ZERO", message: "Division by zero" } };
+    overrides[`GET ${WS}/statements/st-start`] = { json: { ...run, state, ...error } };
+  };
+}
+
+test("a chart tried with a chosen value is not saved while it fails with the saved one", async ({ page }) => {
+  const { overrides, regions, sent } = await addByRegion(page);
+  const ends = startRun(overrides);
+  ends("failed");
+  await button(page, "Done").click();
+  await expect(notYet(page)).toContainText("Who waits: it fails with the period and the filter values this dashboard");
+  await expect(notYet(page)).toContainText("Division by zero");
+  expect(regions()).toEqual(["EU", null]);
+  expect(sent).toHaveLength(0);
+  // The rows of the chosen value stay.
+  await expect(waits(page).getByRole("group", { name: /bar chart, 3 bars/ })).toBeVisible();
+  // A run that failed is made again, one that ended well is not.
+  ends("succeeded");
+  await button(page, "Done").click();
+  await expect(page).toHaveURL(`${SALES_PAGE}?v.region=EU`);
+  expect(regions()).toEqual(["EU", null, null]);
+  expect(sent).toHaveLength(1);
+});
+
+test("a chart whose run with the saved values takes long is saved once it has ended", async ({ page }) => {
+  const { overrides, regions, sent } = await addByRegion(page);
+  const ends = startRun(overrides);
+  ends("running");
+  await button(page, "Done").click();
+  await expect(notYet(page)).toContainText("Who waits: it is being tried with", { timeout: 15_000 });
+  expect(sent).toHaveLength(0);
+  ends("succeeded");
+  await button(page, "Done").click();
+  await expect(page).toHaveURL(`${SALES_PAGE}?v.region=EU`);
+  expect(regions()).toEqual(["EU", null]);
+  expect(sent).toHaveLength(1);
+});
+
+test("a chart tried with the saved values is not run again at Done", async ({ page }) => {
+  const { regions, sent } = await addByRegion(page, CHANGE);
+  await button(page, "Done").click();
+  await expect(page).toHaveURL(SALES_PAGE);
+  expect(regions()).toEqual([null]);
+  expect(sent).toHaveLength(1);
 });
 
 test("a chart whose run on somebody else's new compute failed is not saved until one ends well", async ({ page }) => {

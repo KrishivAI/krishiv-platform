@@ -110,6 +110,8 @@
   "problemReserved": "[tîmé_fröm áñd tîmé_tö áré thé pérîöd'š öwñ ñáméš ··················]",
   "problemSeries": "[çhööšé át léášt öñé çölümñ tö šhöw ············]",
   "problemSql": "[wrîté thé ŠQL (át möšt 1 MîB) ··········]",
+  "problemStart": "[ît fáîlš wîth thé pérîöd áñd thé fîltér válüéš thîš dášhböárd štártš wîth. Çháñgé thém üñdér “Fîltérš, ŠQL áñd çömpüté”, ör rémövé thé çhárt. Thé érrör: {error} ······························································]",
+  "problemStartWait": "[ît îš béîñg trîéd wîth thé pérîöd áñd thé fîltér válüéš thîš dášhböárd štártš wîth. Préšš Döñé ágáîñ îñ á möméñt ···········································]",
   "problemTaken": "[áñöthér fîltér háš thîš ñámé ··········]",
   "problemTimes": "[á ñéw çhárt brîñgš á pérîöd, áñd wîth ît thîš öñé šhöwš öthér röwš tháñ wîth îtš öwñ tîméš. Rémövé thé ñéw çhárt, ör šét thé dášhböárd’š pérîöd fîršt, üñdér “Fîltérš, ŠQL áñd çömpüté” ········································································]",
   "problemTitle": "[gîvé thé dášhböárd á tîtlé ·········]",
