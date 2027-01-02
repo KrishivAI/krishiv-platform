@@ -405,6 +405,22 @@ pub trait StorageBackend: Send + Sync {
         request: &CopyRequest,
     ) -> impl Future<Output = Result<Copied, StorageError>> + Send;
 
+    /// [`StorageBackend::copy_with`], the target not written once `deadline` has passed
+    /// ([`StorageError::Expired`]). This default looks once, before the copy starts; the stores of this crate look
+    /// again right before the write of the target.
+    fn copy_by(
+        &self,
+        request: &CopyRequest,
+        deadline: Option<&CopyDeadline>,
+    ) -> impl Future<Output = Result<Copied, StorageError>> + Send {
+        async move {
+            if let Some(deadline) = deadline {
+                deadline.check(request.target.as_str())?;
+            }
+            self.copy_with(request).await
+        }
+    }
+
     /// Starts an upload in parts onto the staging key `key`, each part to carry its own SHA-256 and the
     /// object to get the store's composite; the upload id. Every upload call is checked by [`check_upload`]
     /// and signed with a key cut for `request` (mode `write` on `key` alone).
@@ -628,8 +644,6 @@ pub struct CopyRequest {
     /// The `x-amz-meta-*` values the catalog sets on the target (`krishiv-copy`), names without the
     /// `x-amz-meta-` start: lower-case ASCII letters, digits and `-`; values printable ASCII.
     pub metadata: Vec<(String, String)>,
-    /// Where set, the target is not written once it has passed ([`StorageError::Expired`]).
-    pub deadline: Option<CopyDeadline>,
 }
 
 impl CopyRequest {
@@ -643,7 +657,6 @@ impl CopyRequest {
             target,
             target_condition: TargetCondition::Absent,
             metadata: Vec::new(),
-            deadline: None,
         }
     }
 }

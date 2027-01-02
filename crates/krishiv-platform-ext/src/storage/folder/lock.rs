@@ -29,16 +29,16 @@ thread_local! {
 }
 
 /// The folders held in this process.
-static HELD: Mutex<Option<HashSet<(u64, u64)>>> = Mutex::new(None);
+static HELD: Mutex<Option<HashSet<FileId>>> = Mutex::new(None);
 static FREED: Condvar = Condvar::new();
 
-fn held() -> MutexGuard<'static, Option<HashSet<(u64, u64)>>> {
+fn held() -> MutexGuard<'static, Option<HashSet<FileId>>> {
     // The set is changed by one insert or remove, so it is whole whatever panicked while it was locked.
     HELD.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// The folder's place in this process's set, freed on drop.
-struct InProcess((u64, u64));
+struct InProcess(FileId);
 
 impl Drop for InProcess {
     fn drop(&mut self) {
@@ -65,6 +65,14 @@ impl Drop for FolderLock<'_> {
     }
 }
 
+/// A file by its device and number. Systems differ in the integer types of `stat`, so both are widened.
+pub(super) type FileId = (i128, i128);
+
+/// [`FileId`] of a `stat`'s `st_dev` and `st_ino`.
+pub(super) fn file_id(dev: impl Into<i128>, ino: impl Into<i128>) -> FileId {
+    (dev.into(), ino.into())
+}
+
 impl<'a> FolderLock<'a> {
     /// Locks the folder `dir`, waiting at most `wait`; [`ErrorKind::WouldBlock`] when it stays held.
     pub(super) fn acquire(dir: &'a OwnedFd, wait: Duration) -> std::io::Result<Self> {
@@ -77,7 +85,7 @@ impl<'a> FolderLock<'a> {
         };
         let until = Instant::now() + wait;
         let stat = rustix::fs::fstat(dir)?;
-        let id = (stat.st_dev, stat.st_ino);
+        let id = file_id(stat.st_dev, stat.st_ino);
         let mut set = held();
         while set.get_or_insert_default().contains(&id) {
             let left = until.saturating_duration_since(Instant::now());

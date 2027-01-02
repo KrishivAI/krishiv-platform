@@ -231,6 +231,26 @@ fn a_write_between_the_two_exchanges_back_is_kept() -> Result<(), StorageError> 
     Ok(())
 }
 
+/// A write into the object that the way back put under the name, made there before the way back goes on, ends under
+/// the name: it is newer than what came off.
+#[test]
+fn a_write_in_place_on_the_way_back_wins() -> Result<(), StorageError> {
+    let v = Volume::new()?;
+    let folder = v.folder();
+    set_hook(move |point| match point {
+        stop::Point::Checked => outside_write(&folder, "outside 1"),
+        stop::Point::Exchanged => outside_write(&folder, "outside two"),
+        stop::Point::Returned => {
+            assert!(std::fs::write(folder.join("x"), "outside three").is_ok());
+        }
+        _ => {}
+    });
+    assert!(changed(&v.copy("first", "last 14")));
+    assert_eq!(v.x(), "outside three");
+    assert_eq!(v.kept(), ["outside two"]);
+    Ok(())
+}
+
 /// A write into the copy's file that leaves its length and modification time as they were is still seen.
 #[test]
 fn a_write_in_place_that_keeps_length_and_time_stays() -> Result<(), StorageError> {

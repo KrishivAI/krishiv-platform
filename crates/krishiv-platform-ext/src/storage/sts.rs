@@ -27,10 +27,10 @@ use super::sigv4::{self, HttpRequest, Method, Scope};
 use super::upload::{PartSpec, PartUrl, StoredPart, UploadedPart, check_upload, upload_key};
 use super::xml;
 use super::{
-    AccessMode, Copied, CopyRequest, KEY_TTL_FLOOR, KeyCut, KeyGrant, KeyMode, KeyRecorder,
-    KeyRequest, ObjectEntry, ObjectStat, Prefix, RecordError, StorageBackend, StorageError,
-    VendedKey, VersionCursor, VersionPage, WRITE_TIMEOUT, check_caller, check_put_new,
-    check_read_share,
+    AccessMode, Copied, CopyDeadline, CopyRequest, KEY_TTL_FLOOR, KeyCut, KeyGrant, KeyMode,
+    KeyRecorder, KeyRequest, ObjectEntry, ObjectStat, Prefix, RecordError, StorageBackend,
+    StorageError, VendedKey, VersionCursor, VersionPage, WRITE_TIMEOUT, check_caller,
+    check_put_new, check_read_share,
 };
 
 /// A cached key is handed again only while more than this much of it remains.
@@ -563,8 +563,25 @@ impl<T: S3Transport, R: KeyRecorder> StorageBackend for StsBackend<T, R> {
         self.store.delete_match(key, etag).await
     }
 
+    async fn delete_match_by(
+        &self,
+        key: &Prefix,
+        etag: &str,
+        deadline: Option<&CopyDeadline>,
+    ) -> Result<bool, StorageError> {
+        self.store.delete_match_by(key, etag, deadline).await
+    }
+
     async fn copy_with(&self, request: &CopyRequest) -> Result<Copied, StorageError> {
         self.store.copy(request).await
+    }
+
+    async fn copy_by(
+        &self,
+        request: &CopyRequest,
+        deadline: Option<&CopyDeadline>,
+    ) -> Result<Copied, StorageError> {
+        self.store.copy_by(request, deadline).await
     }
 
     fn late_write_window(&self) -> Duration {

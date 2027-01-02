@@ -785,7 +785,7 @@ fn place(
 /// An object under a name: which file it is, and the SHA-256 of a regular file's bytes.
 #[derive(Clone, Copy)]
 struct Seen {
-    file: (u64, u64),
+    file: lock::FileId,
     digest: Option<[u8; 32]>,
 }
 
@@ -798,10 +798,10 @@ impl Seen {
     }
 
     /// Which file `name` is, and whether it is a regular one; a link is the link.
-    fn identity(dir: &OwnedFd, name: &str) -> std::io::Result<((u64, u64), bool)> {
+    fn identity(dir: &OwnedFd, name: &str) -> std::io::Result<(lock::FileId, bool)> {
         let st = rustix::fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW)?;
         let regular = FileType::from_raw_mode(st.st_mode) == FileType::RegularFile;
-        Ok(((st.st_dev, st.st_ino), regular))
+        Ok((lock::file_id(st.st_dev, st.st_ino), regular))
     }
 
     /// Whether `name` still holds what was seen, unchanged; an error when that cannot be told. A file that cannot
@@ -889,18 +889,26 @@ fn wait_past((seconds, nanos): (i64, i64)) {
 /// Takes `ours` off the target again after [`place`] found another object than the named one, which is at
 /// `kept`. One exchange puts that object back; when what comes off is not this call's untouched copy, it is a
 /// newer write and one more exchange puts it on the target again. When that one takes off something else than the
-/// first object, a still newer write came in, and a last exchange puts it back. `true` only when `kept` holds
+/// first object as it was, a still newer write came in, and a last exchange puts it back. `true` only when `kept` holds
 /// `ours`, the one thing to unlink. What cannot be read is not exchanged again and is not taken for `ours`.
 fn back(dir: &OwnedFd, kept: &str, name: &str, ours: Seen) -> std::io::Result<bool> {
     let exchange = || rustix::fs::renameat_with(dir, kept, dir, name, RenameFlags::EXCHANGE);
-    let (first, _) = Seen::identity(dir, kept)?;
+    // Its bytes too, so a write into it while it is back under the name is seen. One that cannot be read is known
+    // by its file alone.
+    let first = match Seen::of(dir, kept) {
+        Ok(seen) => seen,
+        Err(_) => Seen {
+            file: Seen::identity(dir, kept)?.0,
+            digest: None,
+        },
+    };
     exchange()?;
     stop::at(stop::Point::Returned);
     if ours.is_at(dir, kept)? {
         return Ok(true);
     }
     exchange()?;
-    if Seen::identity(dir, kept)?.0 != first {
+    if !first.is_at(dir, kept)? {
         exchange()?;
     }
     Ok(false)
@@ -1420,6 +1428,14 @@ impl StorageBackend for FolderBackend {
     /// (the quoted hex SHA-256, as in `stat`): a source `ETag` is checked against the bytes copied, a target
     /// `ETag` against the object the copy replaces (see the module doc). Answers the written `ETag`, no version.
     async fn copy_with(&self, request: &CopyRequest) -> Result<Copied, StorageError> {
+        self.copy_by(request, None).await
+    }
+
+    async fn copy_by(
+        &self,
+        request: &CopyRequest,
+        deadline: Option<&CopyDeadline>,
+    ) -> Result<Copied, StorageError> {
         let (source, target) = (&request.source, &request.target);
         exact(source)?;
         exact(target)?;
@@ -1435,7 +1451,7 @@ impl StorageBackend for FolderBackend {
             request.source_etag.clone(),
             request.target_condition.clone(),
         );
-        let deadline = request.deadline.clone();
+        let deadline = deadline.cloned();
         let etag = blocking(target.as_str(), move || {
             copy_blocking(
                 &root,

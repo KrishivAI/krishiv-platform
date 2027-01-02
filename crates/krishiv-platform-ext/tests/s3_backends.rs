@@ -2543,3 +2543,31 @@ async fn signed_urls_name_the_public_address_and_one_object() {
     ));
     assert!(script.sent().is_empty());
 }
+
+#[tokio::test]
+async fn a_gateway_timeout_of_a_write_leaves_it_unknown() {
+    let refused = "<Error><Code>NotImplemented</Code></Error>";
+    let script = Script::from(vec![
+        head("e", 0),
+        answer(504, ""),
+        answer(408, ""),
+        head("e", 0),
+        answer(501, refused),
+        answer(403, ""),
+    ]);
+    let backend = StaticBackend::new(store(&script));
+    let request = CopyRequest::new(Prefix::key("t/a").unwrap(), Prefix::key("t/c").unwrap());
+    let copied = backend.copy_by(&request, None).await;
+    assert!(copied.unwrap_err().write_is_unknown());
+    let deleted = backend
+        .delete_match_by(&request.target, "\"e\"", None)
+        .await;
+    assert!(deleted.unwrap_err().write_is_unknown());
+    // A store that says it does not do this, or refuses it, wrote nothing.
+    let copied = backend.copy_by(&request, None).await;
+    assert!(!copied.unwrap_err().write_is_unknown());
+    let deleted = backend
+        .delete_match_by(&request.target, "\"e\"", None)
+        .await;
+    assert!(!deleted.unwrap_err().write_is_unknown());
+}

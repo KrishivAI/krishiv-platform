@@ -6,7 +6,7 @@
 use std::error::Error;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
@@ -20,8 +20,8 @@ use krishiv_platform_catalog::volumes::handles::{self, Cut, Handle, MAX_LIFETIME
 use krishiv_platform_catalog::volumes::{commit_read, files};
 use krishiv_platform_ext::storage::folder::FolderBackend;
 use krishiv_platform_ext::storage::{
-    Copied, CopyRequest, KeyGrant, KeyMode, KeyRequest, ObjectEntry, ObjectStat, PartSpec, PartUrl,
-    Prefix, StorageBackend, StorageError, StoredPart, UploadedPart,
+    Copied, CopyDeadline, CopyRequest, KeyGrant, KeyMode, KeyRequest, ObjectEntry, ObjectStat,
+    PartSpec, PartUrl, Prefix, StorageBackend, StorageError, StoredPart, UploadedPart,
 };
 use krishiv_platform_store::clock::{Clock, SystemClock};
 use krishiv_platform_testkit::ManualClock;
@@ -372,6 +372,9 @@ struct HeldCopy {
     /// What the held copy answered.
     answered: Arc<Notify>,
     expired: Arc<AtomicBool>,
+    /// Whether a delete's answer is lost, and how many deletes were asked for.
+    lose_deletes: AtomicBool,
+    deletes: AtomicU32,
 }
 
 impl HeldCopy {
@@ -384,6 +387,8 @@ impl HeldCopy {
             go: Arc::default(),
             answered: Arc::default(),
             expired: Arc::default(),
+            lose_deletes: AtomicBool::new(false),
+            deletes: AtomicU32::new(0),
         })
     }
 
@@ -435,14 +440,39 @@ impl StorageBackend for HeldCopy {
     async fn delete(&self, key: &Prefix) -> Result<(), StorageError> {
         self.inner.delete(key).await
     }
+    async fn delete_match_by(
+        &self,
+        key: &Prefix,
+        etag: &str,
+        deadline: Option<&CopyDeadline>,
+    ) -> Result<bool, StorageError> {
+        self.deletes.fetch_add(1, Ordering::SeqCst);
+        if self.lose_deletes.load(Ordering::SeqCst) {
+            return Err(StorageError::WriteTimeout {
+                key: key.as_str().to_owned(),
+            });
+        }
+        self.inner.delete_match_by(key, etag, deadline).await
+    }
+    fn late_write_window(&self) -> Duration {
+        Duration::from_millis(100)
+    }
     async fn copy_with(&self, request: &CopyRequest) -> Result<Copied, StorageError> {
+        self.copy_by(request, None).await
+    }
+    async fn copy_by(
+        &self,
+        request: &CopyRequest,
+        deadline: Option<&CopyDeadline>,
+    ) -> Result<Copied, StorageError> {
         if !self.first.swap(false, Ordering::SeqCst) {
-            return self.inner.copy_with(request).await;
+            return self.inner.copy_by(request, deadline).await;
         }
         // The copy in flight has the source's bytes already: its object may be removed meanwhile.
         let source = self.inner.read(&request.source, 1 << 20).await?;
         let path = self.root.join(request.source.as_str());
         let (inner, request) = (self.inner.clone(), request.clone());
+        let deadline = deadline.cloned();
         let (held, go) = (self.held.clone(), self.go.clone());
         let (answered, expired) = (self.answered.clone(), self.expired.clone());
         let work = tokio::spawn(async move {
@@ -450,7 +480,7 @@ impl StorageBackend for HeldCopy {
             go.notified().await;
             let back = std::fs::write(&path, source);
             assert!(back.is_ok(), "{back:?}");
-            let got = inner.copy_with(&request).await;
+            let got = inner.copy_by(&request, deadline.as_ref()).await;
             expired.store(
                 matches!(got, Err(StorageError::Expired { .. })),
                 Ordering::SeqCst,
@@ -588,5 +618,25 @@ async fn a_renewed_lease_lets_a_slow_copy_land() -> TestResult {
     assert!(!expired);
     assert_eq!(pass?.finished, 1);
     assert_eq!(at(&f, "a")?, b"X");
+    Ok(())
+}
+
+/// A delete whose answer was lost can still happen: the new file that waits for it does not run it again in the
+/// same pass, which would clear the path for its own bytes with the first delete still on its way.
+#[tokio::test]
+async fn a_lost_delete_is_not_run_again_for_the_file_that_waits() -> TestResult {
+    let (v, f) = (volume().await?, Folder::new());
+    let lost = HeldCopy::new(&f);
+    lost.first.store(false, Ordering::SeqCst);
+    let mut next = held_loop(&v, &lost, LEASE).await?;
+    v.save_at(&f, "a", b"X").await?;
+    next.pass().await?;
+    v.delete_at("a").await?;
+    v.save_at(&f, "a", b"Y").await?;
+    lost.lose_deletes.store(true, Ordering::SeqCst);
+    let pass = next.pass().await?;
+    assert_eq!((pass.finished, pass.failed.len()), (0, 1), "{pass:?}");
+    assert_eq!(lost.deletes.load(Ordering::SeqCst), 1);
+    assert_eq!(v.pending().await?, 2);
     Ok(())
 }

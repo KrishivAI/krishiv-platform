@@ -469,8 +469,7 @@ impl<B: StorageBackend> Worker<'_, B> {
         let versions_key = self.versions_key(version, seq);
         let mut request = CopyRequest::new(path.clone(), Prefix::key(&versions_key)?);
         request.source_etag = Some(found.etag.clone());
-        request.deadline = self.deadline.cloned();
-        match self.backend.copy_with(&request).await {
+        match self.backend.copy_by(&request, self.deadline).await {
             Ok(_) | Err(StorageError::AlreadyExists { .. }) => {}
             Err(StorageError::SourceGone { .. } | StorageError::SourceChanged { .. }) => {
                 return Ok(false);
@@ -550,12 +549,11 @@ impl<B: StorageBackend> Worker<'_, B> {
                 .clone()
                 .map_or(TargetCondition::Absent, TargetCondition::Etag),
             metadata: vec![(COPY_MARK.to_owned(), self.keys.mark(&mark))],
-            deadline: self.deadline.cloned(),
         };
         let mut unchanged = false;
         for _ in 0..ABSENT_RACES {
             unchanged = false;
-            match self.backend.copy_with(&request).await {
+            match self.backend.copy_by(&request, self.deadline).await {
                 Ok(copied) => {
                     let etag = copied.etag.ok_or_else(|| StorageError::BadResponse {
                         operation: "copy",
@@ -827,8 +825,7 @@ impl<B: StorageBackend> Worker<'_, B> {
         let versions_key = self.versions_key(version, version.seq);
         let mut request = CopyRequest::new(staging.key.clone(), Prefix::key(&versions_key)?);
         request.source_etag = Some(staging.etag.to_owned());
-        request.deadline = self.deadline.cloned();
-        match self.backend.copy_with(&request).await {
+        match self.backend.copy_by(&request, self.deadline).await {
             Ok(_) | Err(StorageError::AlreadyExists { .. }) => {}
             Err(StorageError::SourceGone { .. }) => return self.source_gone(version).await,
             Err(e) => return Err(e.into()),
