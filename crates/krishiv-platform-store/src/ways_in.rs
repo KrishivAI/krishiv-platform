@@ -12,6 +12,12 @@
 //! A grant locks the credentials `FOR KEY SHARE`: that holds off a delete and not a sign-in, which writes
 //! `last_used_at` and then the person's row, the other way round.
 //!
+//! A reset of only the second step reads the method and then makes a code for it, so it holds the advisory lock shared
+//! ([`hold_methods`]), after the admin bindings and before the person's row, as a grant does: a change of the method
+//! sees its code, or it reads the new method. A password sign-in, an accepted invitation or reset link and the end of
+//! an enrolment hold it the same way, first in their transaction: a change of the method ends the `enrol` session they
+//! opened, or they read the new method.
+//!
 //! **A way in** is a passkey, or a password with a one-time code, or a password inside the enrolment window
 //! (`password_and_second_step`, where a passkey or a code counts only if `sign_in.second_steps` allows it); a passkey (`passkey_only`); a subject of an enabled provider (`oidc_only`).
 
@@ -109,6 +115,19 @@ async fn lock_organization(conn: &mut PgConnection, org_id: Uuid) -> Result<(), 
         .execute(conn)
         .await?;
     Ok(())
+}
+
+/// Keeps `sign_in.methods` as it is until the transaction ends, for a change that depends on it. Others that hold it
+/// do not wait for each other (module doc).
+///
+/// # Errors
+/// The database failed.
+pub async fn hold_methods(conn: &mut PgConnection, org_id: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock_shared(hashtextextended('ways_in:' || $1::text, 0))")
+        .bind(org_id)
+        .execute(conn)
+        .await
+        .map(|_| ())
 }
 
 /// Locks what [`without`] counts for the organization's admins, until the transaction ends (module doc).

@@ -16,6 +16,7 @@
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/settings-overview.ts";
   import * as s from "#lib/i18n/gen/settings.ts";
+  import { MAIL_EVENTS, mailQuery } from "#lib/mail/query.ts";
   import { capabilitiesQuery, meQuery } from "#lib/session.ts";
   import { agentSettingsQuery } from "#lib/settings/agent-settings.ts";
   import { settingsQuery, textOf } from "#lib/settings/model.ts";
@@ -42,8 +43,16 @@
   const values = createQuery(() => ({ ...settingsQuery(ws), enabled: mayChange }));
   const agents = createQuery(() => ({ ...agentSettingsQuery(ws), enabled: mayChange }));
   const computes = createQuery(() => ({ ...computesQuery(ws), enabled: mayChange }));
+  const mail = createQuery(() => ({ ...mailQuery(), enabled: admin }));
+  const mailLine = $derived.by(() => {
+    if (mail.isError) return m.notRead();
+    return mail.data === null ? m.mailNone() : mail.data?.host;
+  });
   $effect(() =>
-    getLive()?.watch([...(admin ? ["organization.renamed"] : []), ...(mayChange ? ["workspace_setting.set"] : [])]),
+    getLive()?.watch([
+      ...(admin ? ["organization.renamed", ...MAIL_EVENTS] : []),
+      ...(mayChange ? ["workspace_setting.set"] : []),
+    ]),
   );
   function named(id: string): string | undefined {
     if (id === "") return m.computeNone();
@@ -124,6 +133,9 @@
             <ListRow icon="cpu" name={m.agentCompute()} line={agentCompute} end={agents.data && agentEnd} />
           {/if}
         {/if}
+        {#if admin}
+          <ListRow icon="mail" name={m.mail()} href={resolve("/(app)/org/mail")} line={mailLine} />
+        {/if}
       </ul>
     </section>
   {/if}
@@ -138,7 +150,7 @@
   {:else}
     <PageHead title={m.title()} />
     {#if known}
-      <Pages {settings} {first} />
+      <Pages {settings} {first} inFirst={admin ? ["mail"] : []} />
     {:else if me.isError || caps.isError}
       <ErrorState
         read

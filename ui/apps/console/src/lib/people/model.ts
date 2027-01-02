@@ -126,6 +126,7 @@ export function refusal(error: unknown, name: string, reassign: Reassign = {}): 
   if (error.code === "reassign_kind") return m.reassignKind({ name });
   if (error.code === "reassign_unknown") return m.reassignUnknown();
   if (error.code === "reassign_self") return m.reassignSelf({ name });
+  if (error.code === "answer_shown_once") return m.answerShownOnce();
   if (error.code === "person_not_pending") return m.notPending({ name });
   if (error.code === "deactivate_self") return m.deactivateSelf();
   if (error.code === "last_admin") return m.lastAdmin({ name });
@@ -133,6 +134,14 @@ export function refusal(error: unknown, name: string, reassign: Reassign = {}): 
   if (error.code === "reset_oidc_only") return m.resetOidcOnly({ name });
   if (error.code === "reset_no_password") return m.resetNoPassword({ name });
   return undefined;
+}
+
+/** A reset refused because the address typed for its email is not the person's. */
+export function notTheirs(error: unknown): boolean {
+  const details: unknown = error instanceof ApiError && error.status === 400 ? error.body?.details : undefined;
+  return (
+    Array.isArray(details) && details.some((d: unknown) => (d as { field?: unknown } | null)?.field === "email_to")
+  );
 }
 
 /** Everything the person owns (the server's order: workspace, kind, id), every page: Suspend offers to move it all. */

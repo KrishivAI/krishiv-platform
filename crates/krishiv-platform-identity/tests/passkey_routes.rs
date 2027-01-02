@@ -1171,6 +1171,76 @@ async fn an_invited_person_registers_a_passkey_and_only_then_is_active() -> Test
     Ok(())
 }
 
+/// `oidc_only`: the restricted session of an invited person registers no passkey, also when it began one before, and
+/// the person stays pending. A full session still adds one.
+#[tokio::test]
+async fn under_oidc_only_an_enrolment_session_takes_no_passkey() -> TestResult {
+    const BEGIN: &str = "/api/v1/me/credentials/passkey:begin";
+    let world = World::new(true).await?;
+    world.set_methods("passkey_only").await?;
+    let bo = Uuid::new_v4();
+    let mut admin = world.db.connect_admin().await?;
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key, state) \
+         VALUES ($1, $2, 'person', 'Bo Li', 'bo li', 'bo@example.com', 'bo@example.com', 'pending')",
+    )
+    .bind(world.org)
+    .bind(bo)
+    .execute(&mut admin)
+    .await?;
+    let code = plant_code(&world, bo, "invite").await?;
+    let accepted = world
+        .post(
+            &format!("/api/v1/auth/invitations/{code}:accept"),
+            None,
+            None,
+            None,
+        )
+        .await?;
+    assert_eq!(accepted.status, StatusCode::OK, "{}", accepted.body);
+    let held = accepted.cookie(session::COOKIE).ok_or("no cookie")?;
+    let cookie = format!("{}={held}", session::COOKIE);
+    let begun = world.post(BEGIN, Some(&cookie), None, None).await?;
+    assert_eq!(begun.status, StatusCode::OK, "{}", begun.body);
+    let credential = Authenticator::new(12)?.register(&begun.body)?;
+    world.set_methods("oidc_only").await?;
+
+    let finish = world
+        .post(
+            "/api/v1/me/credentials/passkey:finish",
+            Some(&cookie),
+            None,
+            Some(json!({
+                "challenge_id": begun.body["challenge_id"],
+                "credential": credential,
+                "name": "Laptop",
+            })),
+        )
+        .await?;
+    assert_eq!(finish.status, StatusCode::FORBIDDEN, "{}", finish.body);
+    assert!(finish.cookies.is_empty());
+    let begin = world.post(BEGIN, Some(&cookie), None, None).await?;
+    assert_eq!(begin.status, StatusCode::FORBIDDEN, "{}", begin.body);
+    let left: (String, i64) = sqlx::query_as(
+        "SELECT p.state, (SELECT count(*) FROM credentials c WHERE c.principal_id = p.id) \
+         FROM principals p WHERE p.id = $1",
+    )
+    .bind(bo)
+    .fetch_one(&mut admin)
+    .await?;
+    assert_eq!(left, ("pending".to_owned(), 0));
+
+    // The first person's session, made a full one.
+    sqlx::query("UPDATE sessions SET stage = 'full' WHERE principal_id = $1")
+        .bind(world.person)
+        .execute(&mut admin)
+        .await?;
+    let mut key = Authenticator::new(13)?;
+    let added = world.register(&world.enrol_cookie, &mut key).await?;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    Ok(())
+}
+
 /// A pending person's restricted session is good only while their code is: a withdrawn invitation ends it.
 #[tokio::test]
 async fn a_pending_persons_session_ends_with_the_code() -> TestResult {

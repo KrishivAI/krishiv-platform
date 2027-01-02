@@ -18,7 +18,7 @@ import { listText } from "#lib/queries/words.ts";
 import type { QueryAt } from "#lib/query.ts";
 import type { AccessRequest } from "#lib/requests/queries.ts";
 import { askedLevel } from "#lib/share/levels.ts";
-import { levelWord } from "#lib/share/words.ts";
+import { levelWord } from "#lib/share/level-words.ts";
 import type { IconName } from "#lib/ui/icons.ts";
 
 export type HomeBody = components["schemas"]["HomeBody"];

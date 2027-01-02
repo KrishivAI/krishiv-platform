@@ -228,8 +228,9 @@ pub async fn password(
     };
 
     // The writing transaction. What the read saw may have changed while argon2 ran: the methods, the person's
-    // state, their password, their second steps and the window are read again here.
+    // state, their password, their second steps and the window are read again here. The methods then stay as read.
     let mut tx = store.organization(org_id).await?;
+    ways_in::hold_methods(&mut tx, org_id).await?;
     if !password_allowed(&mut tx, org_id).await? {
         return Err(SignInError::PasswordSignInOff);
     }

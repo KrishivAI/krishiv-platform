@@ -53,7 +53,7 @@ use krishiv_platform_api::{
     RouteEntry,
 };
 use krishiv_platform_store::records::audit::Object;
-use krishiv_platform_store::{StoreError, TenantTx};
+use krishiv_platform_store::{StoreError, TenantTx, ways_in};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{
     ApiError, ErrorCode, FieldProblem, IdKind, Page, PersonId, PlatformId as _, ServicePrincipalId,
@@ -671,6 +671,9 @@ async fn reset_sign_in(
     let mut attempt = context.attempt(api).await?;
     let made = async {
         let tx = attempt.tx();
+        // The code is for the method read below, so that stays until the commit; in the order of `ways_in`.
+        person::lock_admin_bindings(tx, org_id).await.map_err(db)?;
+        ways_in::hold_methods(tx, org_id).await.map_err(db)?;
         still_admin(tx, &context, Some(id)).await?;
         if id == context.signed.principal_id {
             return Err(HttpError(

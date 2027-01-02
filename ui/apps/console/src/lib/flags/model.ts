@@ -74,11 +74,6 @@ export function placeOf(
   return workspaces.find((w) => w.id === rule.scope_id)?.name ?? rule.scope_id;
 }
 
-export const flagsQuery = () => ({
-  queryKey: keys.flags(),
-  queryFn: async () => body(await api.GET("/api/v1/org/flags")).items,
-});
-
 export const flagQuery = (flag: string) => ({
   queryKey: keys.flag(flag),
   queryFn: async () => body(await api.GET("/api/v1/org/flags/{flag}", { params: { path: { flag } } })),

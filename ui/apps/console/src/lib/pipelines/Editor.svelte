@@ -361,6 +361,7 @@
   let target: URL | null = null;
   let passing = false;
   beforeNavigate(({ willUnload, cancel, to }) => {
+    // After a sign-out the browser must not ask either: the page would stay for whoever is next.
     if (passing || !dirty || leavesSession(to)) return;
     cancel();
     if (willUnload || !to) return;

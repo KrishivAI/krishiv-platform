@@ -27,3 +27,4 @@ export const usage = (): string => msg("admin", "usage", "Usage");
 export const webhooks = (): string => msg("admin", "webhooks", "Webhooks");
 export const workspaces = (): string => msg("admin", "workspaces", "Workspaces");
 export const reach = (): string => msg("admin", "reach", "Who can reach what");
+export const mail = (): string => msg("admin", "mail", "Email");

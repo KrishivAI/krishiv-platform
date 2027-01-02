@@ -5,15 +5,27 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { page } from "$app/state";
+  import { createQuery } from "@tanstack/svelte-query";
+  import { flagsQuery } from "#lib/flags/query.ts";
   import { type SettingsOf, type SettingsPage, settingsPages } from "#lib/frame/settings-pages.ts";
   import * as m from "#lib/i18n/gen/settings-overview.ts";
   import { consolePath, loadPart } from "#lib/nav.ts";
   import type { Lines } from "#lib/settings/lines.ts";
   import ListRow from "#lib/ui/ListRow.svelte";
 
-  let { settings, first }: { settings: SettingsOf; first?: Snippet } = $props();
+  let {
+    settings,
+    first,
+    inFirst = [],
+  }: {
+    settings: SettingsOf;
+    first?: Snippet;
+    /** The pages `first` leads to: they are not listed again. */
+    inFirst?: readonly string[];
+  } = $props();
 
-  const pages = $derived(settingsPages(settings));
+  const flags = createQuery(() => ({ ...flagsQuery(), enabled: settings.org }));
+  const pages = $derived(settingsPages({ ...settings, flags: !!flags.data?.length }));
   const shown = $derived(new Set([...pages.access, ...pages.running].map((p) => p.id)));
   let lines: Lines = $state.raw({});
   const status = loadPart(() => import("./Status.svelte"));
@@ -40,10 +52,10 @@
   {@render part(m.access(), pages.access)}
   {@render part(m.running(), pages.running)}
 </div>
-<!-- Not the page this list is on. -->
+<!-- Not the page this list is on, nor one that `first` names. -->
 {@render part(
   m.more(),
-  pages.more.filter((p) => consolePath(p.path) !== page.url.pathname),
+  pages.more.filter((p) => consolePath(p.path) !== page.url.pathname && !inFirst.includes(p.id)),
 )}
 
 <style>

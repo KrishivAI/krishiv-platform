@@ -21,7 +21,6 @@
     "one": "Invitation ready",
     "other": "{count} invitations ready"
   },
-  "send": "Send this link to {email}. It works once, until {date}.",
   "sendAll": "Send each person their own link. Each works once, until {date}.",
   "linkFor": "Invitation link for {name}",
   "copy": "Copy",
@@ -38,5 +37,14 @@
   "failedLine": "{email}: {reason}",
   "joinFailed": "Invited, but not everything was given:",
   "joinFailedLine": "{email}, {what}: {reason}",
-  "whatData": "access to {name}"
+  "whatData": "access to {name}",
+  "readyAllSent": {
+    "one": "Invitation sent",
+    "other": "{count} invitations sent"
+  },
+  "sendSent": "Each was emailed. If one does not arrive, send that link yourself. Each works once, until {date}.",
+  "sendRest": "Send each person who got no email their own link. Each works once, until {date}.",
+  "lineSent": "Emailed",
+  "lineNotSent": "Not emailed: {reason}",
+  "lineLate": "The mail server did not answer in time. The email may still arrive"
 }

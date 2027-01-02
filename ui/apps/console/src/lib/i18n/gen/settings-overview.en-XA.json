@@ -30,5 +30,7 @@
   "systemFailing": "[Šöméthîñg döéš ñöt wörk ········]",
   "systemOk": "[Évérýthîñg wörkš ·····]",
   "systemUnavailable": "[Îtš štáté îš ñöt kñöwñ ·······]",
-  "title": "[Šéttîñgš ··]"
+  "title": "[Šéttîñgš ··]",
+  "mail": "[Émáîl ·]",
+  "mailNone": "[Ñöt šét üp. Yöü çöpý éáçh lîñk ýöüršélf ··············]"
 }

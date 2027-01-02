@@ -7,7 +7,7 @@
   import "./backups.css";
   import Icon from "#lib/ui/Icon.svelte";
 
-  let { text, hint }: { text: string; hint?: string } = $props();
+  let { text, hint }: { text: string; hint?: string | undefined } = $props();
 </script>
 
 <div class="k-callout k-callout--err bk-refusal" role="alert">

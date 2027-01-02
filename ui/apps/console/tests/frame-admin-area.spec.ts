@@ -31,7 +31,8 @@ const ADMIN = pages(...WORK, "access", "usage", "audit", "settings");
 const MEMBER = pages(...WORK, "approvals");
 
 const OWN = ["People", "Computes", "Usage", "Audit log"];
-const ALL = ["People", "Service accounts", "Sign-in", "Computes", "Usage", "Audit log", "System"];
+const PAGES = ["People", "Service accounts", "Sign-in", "Computes", "Usage", "Audit log", "System"];
+const ALL = ["Email", ...PAGES];
 
 const main = (page: Page) => page.getByRole("main");
 const part = (page: Page, name: string) =>
@@ -51,7 +52,7 @@ async function open(page: Page, overrides: Overrides = {}, path = "/w/acme/setti
   await stubs.idle();
   return stubs;
 }
-/** The pages listed under "Access" and "Running". */
+/** The links of the organization's own part and the pages listed under "Access" and "Running". */
 async function lists(page: Page, names: readonly string[]) {
   await expect(main(page).locator(".cols").getByRole("link")).toHaveText([...names]);
 }
@@ -275,7 +276,7 @@ test("on a phone More lists the pages, and the overview last", async ({ page }) 
   await page.getByRole("button", { name: "More", exact: true }).click();
   // More stands in the place of the page.
   const settings = page.locator("section").filter({ has: page.getByRole("heading", { level: 2, name: "Settings" }) });
-  await expect(settings.getByRole("link")).toHaveText([...ALL, "Organization"]);
+  await expect(settings.getByRole("link")).toHaveText([...PAGES, "Organization"]);
   await settings.getByRole("link", { name: "Organization" }).click();
   await expect(page).toHaveURL(/\/w\/acme\/settings$/);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings");
@@ -286,4 +287,20 @@ test("the overview says how the system is", async ({ page }) => {
   overrides["GET /api/v1/org/overview"] = { json: { ...OVERVIEW, system: { ...OVERVIEW.system, state: "failing" } } };
   await open(page, overrides);
   await expect(row(page, "System")).toContainText("Something does not work");
+});
+
+test("the feature flags are listed only while the server has one, and their page keeps its address", async ({
+  page,
+}) => {
+  const overrides: Overrides = { "GET /api/v1/org/flags": { json: { items: [] } } };
+  const stubs = await open(page, overrides);
+  const entry = page.getByRole("main").getByRole("link", { name: /^Feature flags/ });
+  await expect(page.getByRole("main").getByRole("link", { name: /^Quotas/ })).toBeVisible();
+  expect(stubs.sent.filter((s) => s.path === "/api/v1/org/flags")).toHaveLength(1);
+  await expect(entry).toHaveCount(0);
+  await page.goto("/org/flags");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Feature flags");
+  delete overrides["GET /api/v1/org/flags"];
+  await page.goto("/w/acme/settings");
+  await expect(entry).toHaveAttribute("href", "/org/flags");
 });

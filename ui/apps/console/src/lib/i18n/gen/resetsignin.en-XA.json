@@ -1,0 +1,16 @@
+{
+  "title": "[Réšét šîgñ-îñ för {name}? ········]",
+  "secondTitle": "[Réšét thé šéçöñd štép för {name}? ············]",
+  "body": "[Thé páššwörd, pášškéýš, ápp áñd réçövérý çödéš áré délétéd. {name} îš šîgñéd öüt évérýwhéré, áñd théîr tökéñš štöp. ············································]",
+  "secondBody": "[Thé páššwörd áñd thé tökéñš štáý. Pášškéýš, ápp áñd réçövérý çödéš áré délétéd, áñd {name} îš šîgñéd öüt évérýwhéré. ·············································]",
+  "way": "[Höw {name} gétš thé ñéw lîñk ··········]",
+  "show": "[Šhöw mé thé lîñk ·····]",
+  "showLine": "[Yöü šéñd ît ýöüršélf ······]",
+  "email": "[Émáîl thé lîñk ····]",
+  "emailLine": "[Yöü týpé thé áddréšš ······]",
+  "address": "[Émáîl áddréšš öf {name} ········]",
+  "addressHelp": "[Bé šüré ît îš théîrš: whöévér réádš thîš máîlböx çáñ táké övér thé áççöüñt ····························]",
+  "addressRequired": "[Éñtér théîr émáîl áddréšš. ·········]",
+  "addressWrong": "[Thîš îš ñöt thé áddréšš šávéd för {name}. Ñöthîñg wáš réšét ······················]",
+  "reset": "[Réšét ·]"
+}

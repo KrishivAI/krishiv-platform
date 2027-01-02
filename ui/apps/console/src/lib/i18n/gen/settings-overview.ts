@@ -32,3 +32,5 @@ export const systemFailing = (): string => msg("settings-overview", "systemFaili
 export const systemOk = (): string => msg("settings-overview", "systemOk", "Everything works");
 export const systemUnavailable = (): string => msg("settings-overview", "systemUnavailable", "Its state is not known");
 export const title = (): string => msg("settings-overview", "title", "Settings");
+export const mail = (): string => msg("settings-overview", "mail", "Email");
+export const mailNone = (): string => msg("settings-overview", "mailNone", "Not set up. You copy each link yourself");
