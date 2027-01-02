@@ -115,7 +115,7 @@ impl Inner {
             return fenced.commit().await.map(Some);
         }
         let state = status.as_ref().map(|(_, status)| status.state);
-        // A command that has ended already ended before any limit that is due now: the next look keeps how.
+        // A command that has ended already ended before any limit that is due now: how is kept below.
         if !matches!(state, Ok(UserState::Ended))
             && let Some(event) = self.due(fenced.row())
         {
@@ -123,12 +123,26 @@ impl Inner {
         }
         match state {
             // It has its files: the start was lost after them. The next look brings the rest.
-            Ok(UserState::Ready | UserState::Ended) => {
+            Ok(UserState::Ready) => {
                 fenced.take(Event::Ready).await?;
                 fenced.open_interval().await?;
                 let row = fenced.finish(self.now()).await?;
                 self.count_start(&row);
                 Ok(None)
+            }
+            // It ran and ended. How is kept at once: its agent may not answer the next look.
+            Ok(UserState::Ended) => {
+                fenced.take(Event::Ready).await?;
+                fenced.open_interval().await?;
+                if let Ok((_, status)) = &status {
+                    fenced
+                        .ended(status.end, agent_time(status.ended_at_ms, self.now()))
+                        .await?;
+                }
+                fenced.take(Event::Ended).await?;
+                let row = fenced.commit().await?;
+                self.count_start(&row);
+                Ok(Some(row))
             }
             Ok(UserState::Waiting) => {
                 fenced
@@ -375,7 +389,7 @@ impl Inner {
             row = fenced.commit().await?;
         }
         if has_results(&row) {
-            let kept = self.keep_results(&row).await;
+            let kept = self.keep_results(&row, claim.lapsed).await;
             // That can take long. The claim starts anew, or another manager has the sandbox.
             let Some(mut fenced) = self.fence(claim).await? else {
                 return Ok(());

@@ -14,7 +14,6 @@ use super::{Inner, Work};
 use crate::cause;
 use crate::row::{Row, parse_requested_by};
 use crate::seams::{AgentError, ResultsUnavailable};
-use crate::store::CLAIM;
 
 /// What one try to keep the results did.
 #[derive(Debug, Default)]
@@ -30,10 +29,10 @@ pub(super) struct KeptResults {
 const RESULTS_LIMIT: SignedDuration = SignedDuration::from_secs(30);
 
 /// What is left of [`RESULTS_LIMIT`] for a try that starts `since` after the end was seen; `None` when it is used up.
-/// A first try renews the claim on the sandbox, so one that starts when that claim has run out follows a manager that
-/// was cut short, and has the whole time again.
-fn time_left(since: SignedDuration) -> Option<Duration> {
-    let left = if since >= CLAIM {
+/// After a manager that was cut short, whose claim has `lapsed`, a try has the whole time again. One that is only late
+/// has not.
+fn time_left(since: SignedDuration, lapsed: bool) -> Option<Duration> {
+    let left = if lapsed {
         RESULTS_LIMIT
     } else {
         RESULTS_LIMIT.saturating_sub(since.max(SignedDuration::ZERO))
@@ -63,15 +62,15 @@ impl Inner {
 
     /// Keeps the results of a task whose command has ended. One that is not there, or cannot be kept, is left out. The
     /// sandbox's end waits only a short time for a later look to get one that was missed. After a manager that was cut
-    /// short the next one does it again, and what is kept already stays as it is.
+    /// short (`lapsed`) the next one does it again, and what is kept already stays as it is.
     ///
     /// A write that ran out of time is not among the names of the answer, though it can still reach the store.
-    pub(super) async fn keep_results(&self, row: &Row) -> KeptResults {
+    pub(super) async fn keep_results(&self, row: &Row, lapsed: bool) -> KeptResults {
         let mut kept = KeptResults::default();
         let Some(sandbox) = row.sandbox.as_ref().filter(|_| has_results(row)) else {
             return kept;
         };
-        let Some(limit) = time_left(self.now().duration_since(row.state_since)) else {
+        let Some(limit) = time_left(self.now().duration_since(row.state_since), lapsed) else {
             kept.missed = true;
             tracing::warn!(sandbox_id = %row.key.id, "not all of a task's results were kept in time");
             return kept;
@@ -147,13 +146,17 @@ mod tests {
 
     #[test]
     fn every_try_shares_the_time_for_the_results() {
-        let left = |since| time_left(SignedDuration::from_secs(since)).map(|left| left.as_secs());
+        let time = |since, lapsed| {
+            time_left(SignedDuration::from_secs(since), lapsed).map(|left| left.as_secs())
+        };
+        let left = |since| time(since, false);
         assert_eq!(left(-5), Some(30));
         assert_eq!(left(0), Some(30));
         assert_eq!(left(10), Some(20));
         assert_eq!(left(30), None);
-        assert_eq!(left(59), None);
-        // The manager before was cut short.
-        assert_eq!(left(60), Some(30));
+        // Late, and the manager before was not cut short.
+        assert_eq!(left(60), None);
+        assert_eq!(left(600), None);
+        assert_eq!(time(60, true), Some(30));
     }
 }

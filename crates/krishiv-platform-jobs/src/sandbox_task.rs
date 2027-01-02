@@ -410,7 +410,7 @@ impl Attempt<'_> {
                     None => false,
                 };
                 self.held.deadline = Some(deadline);
-                if late || view.as_ref().is_some_and(|view| self.lost_late(view)) {
+                if late {
                     return Err(timed_out().into());
                 }
                 view
@@ -455,13 +455,6 @@ impl Attempt<'_> {
             }
         }
         Ok(self.limit.is_some_and(|limit| limit.late(view)))
-    }
-
-    /// Whether the sandbox never ran and the timeout has passed: the attempt is over then, and not repeated for free.
-    fn lost_late(&self, view: &SandboxView) -> bool {
-        self.limit
-            .is_some_and(|limit| limit.passed() > SignedDuration::ZERO)
-            && matches!(outcome(view, self.limit), Some(End::Lost(_)))
     }
 
     /// Whether the code is known to have ended by itself before the timeout.
@@ -871,7 +864,13 @@ impl Limit {
     /// start one of the database. Say an answer took 100 ms. An end at 60.05 s by clocks that agree, and one at 59.95 s
     /// with the database's clock 100 ms behind, then give the same numbers. So one of the two is judged wrongly, and a
     /// repeat of work that ended in time does more harm than a success that came late by less than an answer took.
+    ///
+    /// A sandbox that never ran has no such work. Its attempt is over once the timeout may have passed, and is not
+    /// repeated for free then.
     fn late(self, view: &SandboxView) -> bool {
+        if lost(view) {
+            return self.over(self.most) > SignedDuration::ZERO;
+        }
         ended_late(view, self.passed())
     }
 
@@ -890,8 +889,13 @@ impl Limit {
         signed(ran.until(now())).saturating_sub(signed(self.timeout))
     }
 
-    /// Whether the code ended in the time between the least and the most, so that either answer may be wrong.
+    /// Whether the code ended in the time between the least and the most, so that either answer may be wrong. For a
+    /// sandbox that never ran: whether the timeout passed in that time.
     fn leaves_open(self, view: &SandboxView) -> bool {
+        if lost(view) {
+            return self.over(self.most) > SignedDuration::ZERO
+                && self.passed() <= SignedDuration::ZERO;
+        }
         ended_late(view, self.over(self.most)) && !ended_late(view, self.passed())
     }
 }
@@ -902,6 +906,11 @@ fn ended_late(view: &SandboxView, over: SignedDuration) -> bool {
     over > SignedDuration::ZERO
         && view.end.is_some_and(|end| end != ProcessEnd::Unknown)
         && !ended_in_time(view, over)
+}
+
+/// Whether the sandbox never ran, so that its attempt would be repeated for free.
+fn lost(view: &SandboxView) -> bool {
+    matches!(outcome(view, None), Some(End::Lost(_)))
 }
 
 /// How the attempt with the timeout `limit` ended, when the sandbox says it.
@@ -948,6 +957,8 @@ fn outcome(view: &SandboxView, limit: Option<Limit>) -> Option<End> {
 
 #[cfg(test)]
 mod tests {
+    use krishiv_platform_api::sandboxes::SandboxProblem;
+
     use super::*;
 
     const fn seconds(seconds: u64) -> Duration {
@@ -1044,6 +1055,36 @@ mod tests {
             let view = exited(Some(started + SignedDuration::from_millis(millis)));
             assert!(limit.leaves_open(&view), "{millis}");
             assert!(!limit.late(&view), "{millis}");
+        }
+    }
+
+    #[test]
+    fn a_sandbox_that_never_ran_is_late_once_the_timeout_may_have_passed() {
+        let view = SandboxView {
+            end: None,
+            problem: Some(SandboxProblem {
+                class: "KRISHIV_SANDBOX_START",
+                message: "no host".to_owned(),
+            }),
+            ..exited(None)
+        };
+        let time = now();
+        for (least, most, late, open) in [
+            (30, 40, false, false),
+            (50, 70, true, true),
+            (70, 80, true, false),
+        ] {
+            let ran = |running_for| Ran {
+                running_for: seconds(running_for),
+                at: time,
+            };
+            let limit = Limit {
+                least: ran(least),
+                most: ran(most),
+                timeout: seconds(60),
+            };
+            assert_eq!(limit.late(&view), late, "{least}");
+            assert_eq!(limit.leaves_open(&view), open, "{least}");
         }
     }
 

@@ -77,6 +77,8 @@ pub(super) struct State {
     pub log_asked: usize,
     /// No agent answers.
     pub agent_down: bool,
+    /// No agent answers once one has said its status.
+    pub last_status: bool,
     /// The agent never answers.
     pub agent_hangs: bool,
     pub status: Status,
@@ -142,6 +144,7 @@ impl World {
             log_full: usize::MAX,
             log_asked: 0,
             agent_down: false,
+            last_status: false,
             agent_hangs: false,
             status: Status {
                 state: UserState::Ready,
@@ -558,7 +561,11 @@ impl Agent for FakeAgent {
     }
 
     fn status(&mut self) -> SeamFuture<'_, Status, AgentError> {
-        Box::pin(async move { Ok(self.0.state().status.clone()) })
+        Box::pin(async move {
+            let mut state = self.0.state();
+            state.agent_down |= state.last_status;
+            Ok(state.status.clone())
+        })
     }
 
     fn stop(&mut self, _: Duration) -> SeamFuture<'_, Status, AgentError> {
