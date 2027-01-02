@@ -35,6 +35,8 @@ struct Answers {
     /// Frozen personal schemas: `schema_frozen` when the swap asks about one of them.
     frozen: Vec<Uuid>,
     lease: Option<i64>,
+    /// Tables that a policy on a source blocks.
+    blocked: Vec<Uuid>,
     /// Keep the transaction busy (no statement, and no gap between two, near its own timeout) for this many sleeps
     /// of 1.9 s.
     sleeps: usize,
@@ -60,6 +62,14 @@ impl Recheck for Answers {
 
     fn tracking_lease<'a>(&'a self, _: &'a mut PgConnection, epoch: i64) -> TxFuture<'a, bool> {
         Box::pin(async move { Ok(self.lease == Some(epoch)) })
+    }
+
+    fn blocked<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        tables: &'a [Uuid],
+    ) -> TxFuture<'a, Option<Uuid>> {
+        Box::pin(async move { Ok(tables.iter().copied().find(|t| self.blocked.contains(t))) })
     }
 }
 
@@ -495,6 +505,34 @@ async fn the_tables_frozen_schema_is_seen_whoever_commits() -> TestResult {
         .await?;
     assert_eq!(e.status(), 403);
     assert_eq!(w.pointer(t).await?.0.as_deref(), Some("m1"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_blocked_table_takes_no_commit_and_holds_back_the_others_of_it() -> TestResult {
+    let w = Ws::new().await?;
+    let (free, blocked) = (w.table("free", false).await?, w.table("v", false).await?);
+    let answers = Answers {
+        blocked: vec![blocked],
+        ..Answers::default()
+    };
+    for commit in [
+        w.commit(vec![w.swap(blocked, "m1")]),
+        w.commit(vec![w.swap(free, "m1"), w.swap(blocked, "m1")]),
+    ] {
+        let e = w
+            .refuses(&answers, &commit, "KRISHIV_DATASET_BLOCKED")
+            .await?;
+        assert_eq!(e.status(), 403);
+        for t in [free, blocked] {
+            assert_eq!(w.pointer(t).await?.0.as_deref(), Some("m0"));
+        }
+    }
+    // The block of one table is not another commit's business.
+    w.run(&answers, &w.commit(vec![w.swap(free, "m1")]))
+        .await
+        .map_err(|r| r.error.to_string())?;
+    assert_eq!(w.pointer(free).await?.0.as_deref(), Some("m1"));
     Ok(())
 }
 

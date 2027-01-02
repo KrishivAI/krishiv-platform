@@ -267,7 +267,8 @@ pub trait Engine: Send + Sync + 'static {
     fn deploy<'a>(&'a self, subject: &'a Subject, ask: &'a DeployAsk) -> SeamFuture<'a, Deployed>;
 }
 
-/// A source that a dataset's data comes from, through every level of views and datasets.
+/// A source that a dataset's data comes from: what it names, and what it reads through the temporary views and the other
+/// datasets of its own pipeline.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Source {
     /// The dataset.
@@ -283,6 +284,10 @@ pub struct Source {
     /// The connection it is read through, for a source of another system.
     #[serde(default)]
     pub connection_id: Option<Uuid>,
+    /// The dataset does not name it: its rows come through a view or another dataset of the pipeline. Filters and
+    /// masks count on it; lineage and the staleness of the dataset do not.
+    #[serde(default)]
+    pub indirect: bool,
 }
 
 /// What the catalog knows about the sources of pipelines.
@@ -368,6 +373,14 @@ pub trait Tables: Send + Sync + 'static {
         full_name: &'a str,
     ) -> SeamFuture<'a, Option<TableRights>>;
 
+    /// [`Self::rights`] on each of `names`, in their order.
+    fn rights_of<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        caller: &'a Caller,
+        names: &'a [String],
+    ) -> SeamFuture<'a, Vec<Option<TableRights>>>;
+
     /// The datasets among `names` whose table name is taken by a table that is not this pipeline's.
     fn taken<'a>(
         &'a self,
@@ -436,8 +449,8 @@ pub struct DatasetRun {
     pub refresh_id: Option<String>,
     /// How it was refreshed.
     pub method: Option<String>,
-    /// Why in that way, as a code.
-    pub reason: Option<String>,
+    /// Why in that way, as the engine's codes, the main one first.
+    pub reasons: Vec<String>,
     /// Why, in words.
     pub reason_text: Option<String>,
     /// The class of its error.

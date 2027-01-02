@@ -23,10 +23,11 @@
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
+  import type { Warning } from "#lib/tags/affected.ts";
   import { kindText, placeOf, removeRefusal, type TagAssignment, targetOf } from "#lib/tags/assign.ts";
   import { isReserved, ownerText } from "#lib/tags/model.ts";
   import Policies from "#lib/tags/Policies.svelte";
-  import { assignmentsQuery, tagPageKeys, tagQuery, unassignTag } from "#lib/tags/queries.ts";
+  import { assignmentsQuery, tagPageKeys, tagQuery } from "#lib/tags/queries.ts";
   import Icon from "#lib/ui/Icon.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
@@ -85,9 +86,16 @@
   let doomed = $state.raw<TagAssignment | undefined>();
   let asking = $state(false);
   const doomedPlace = $derived(doomed ? placeOf(doomed) : "");
+  /** What taking it off would block: a value from a schema or a catalog can apply in its place. */
+  let would = $state.raw<Warning | undefined>();
+  const affected = () => import("#lib/tags/Affected.svelte");
   const remove = createMutation(() => ({
-    mutationFn: (a: TagAssignment) => unassignTag(ws, id, targetOf(a), a.column),
-    onSuccess: (_: void, a: TagAssignment) => gone(a),
+    mutationFn: async (a: TagAssignment) => (await import("#lib/tags/affected.ts")).takeOff(ws, id, a, !!would),
+    onSuccess: (blocks: Warning | undefined, a: TagAssignment) => {
+      if (!blocks) return gone(a);
+      // The question may have been closed, or asked of another place, meanwhile.
+      if (asking && doomed === a) would = blocks;
+    },
     onError: (error: unknown, a: TagAssignment) => {
       // Someone else took it off first: what was asked for is done.
       if (error instanceof ApiError && error.status === 404) return gone(a);
@@ -105,6 +113,7 @@
   }
   function ask(a: TagAssignment) {
     said = refused = "";
+    would = undefined;
     doomed = a;
     asking = true;
   }
@@ -273,10 +282,16 @@
 <Confirm
   bind:open={asking}
   title={m.removeTitle({ key: doomed?.key ?? "", place: doomedPlace })}
-  action={m.remove()}
+  action={would?.goOn ?? m.remove()}
   danger
   busy={remove.isPending}
   onconfirm={() => doomed && remove.mutate(doomed)}
 >
   <p>{m.removeBody()}</p>
+  {#if would}
+    {@const blocks = would.views}
+    <Lazy load={affected}>
+      {#snippet children(Affected)}<Affected would={blocks} />{/snippet}
+    </Lazy>
+  {/if}
 </Confirm>

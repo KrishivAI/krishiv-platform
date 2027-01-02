@@ -71,6 +71,7 @@ test.describe("the graph of a pipeline", () => {
     const history = raw.getByRole("region", { name: "Runs that refreshed this dataset" });
     await expect(history.getByRole("row")).toHaveCount(3);
     await expect(history).toContainText("Full refresh: The query changed.");
+    await expect(history.getByRole("row").nth(1)).toContainText(/Computed in full\s*The source keeps no change feed\./);
     await expect(history.getByRole("link", { name: "run_3" })).toHaveAttribute("href", `${PAGE}/runs/run_3`);
     await page.goBack();
     await expect(panel(page)).toBeVisible();
@@ -179,6 +180,13 @@ test.describe("the graph and the events of a run", () => {
     await expect(events).toContainText("Computed in full");
     await expect(events).toContainText("The query changed.");
     await expect(events).toContainText("DIVIDE_BY_ZERO");
+  });
+
+  test("the events tell how and why the engine refreshed a dataset", async ({ page }) => {
+    await open(page, `${PAGE}/runs/run_4?tab=events`);
+    const events = page.getByRole("region", { name: "Events of this run" });
+    const refreshed = events.getByRole("row").filter({ hasText: "main.sales.orders_raw" });
+    await expect(refreshed).toContainText(/Computed in full\s*The source keeps no change feed\./);
   });
 
   test("a run whose events are gone says how long they are kept", async ({ page }) => {

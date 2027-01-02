@@ -143,6 +143,9 @@ pub type ViewFuture<'a> =
 pub type PolicedFuture<'a> =
     Pin<Box<dyn Future<Output = Result<Vec<Uuid>, IcebergError>> + Send + 'a>>;
 
+/// A future that ends when a move's consequences are written.
+pub type MovedFuture<'a> = Pin<Box<dyn Future<Output = Result<(), IcebergError>> + Send + 'a>>;
+
 /// Makes the caller's [`View`] of a workspace, and says which policies shape its reads there.
 pub trait Gate: Send + Sync {
     /// The caller's view of the workspace for this request, or `None` when the caller does not see the
@@ -173,4 +176,23 @@ pub trait Gate: Send + Sync {
         workspace_id: Uuid,
         object: Object<'a>,
     ) -> PolicedFuture<'a>;
+
+    /// Before the table moves to another schema: the policies that reach it where it is, for [`Gate::moved`]. Takes
+    /// the lock that policies and runs share, so it comes before any lock on the table's row. An install without
+    /// pipelines has nothing to do for either.
+    fn moving<'a>(&'a self, _tx: &'a mut TenantTx, _table: Uuid) -> PolicedFuture<'a> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    /// After the principal `by` moved the table: what was made from its rows is blocked for each policy that reaches
+    /// it only where it is now.
+    fn moved<'a>(
+        &'a self,
+        _tx: &'a mut TenantTx,
+        _by: Uuid,
+        _table: Uuid,
+        _before: &'a [Uuid],
+    ) -> MovedFuture<'a> {
+        Box::pin(async { Ok(()) })
+    }
 }

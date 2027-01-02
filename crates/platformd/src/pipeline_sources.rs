@@ -5,7 +5,7 @@
 //! a read that is neither a dataset of the pipeline nor a catalog table (a view, a path), and a connection.
 //! `serve` gives it to the pipelines together with their `Engine` and `Tables`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use krishiv_platform_access::policy::dependents::share_locations;
 use krishiv_platform_api::Caller;
@@ -47,7 +47,8 @@ impl CatalogSources {
         run: &DryRun,
     ) -> Result<Vec<Source>, ApiError> {
         let view = self.view(caller, subject).await?;
-        let mut sources = BTreeSet::new();
+        // What each member reads of the catalog, by the member's name.
+        let mut direct = BTreeMap::<&str, Vec<Source>>::new();
         // A removed dataset reads nothing any more.
         let kept = run
             .members
@@ -63,14 +64,100 @@ impl CatalogSources {
             if member.has_table() {
                 may_fill(tx, view.as_ref(), &member.name).await?;
             }
-            for read in member.reads.iter().filter(|r| !of_run(&run.members, r)) {
-                let (source, _) = self
-                    .source(tx, subject, view.as_ref(), &member.name, read)
-                    .await?;
+            let reads = direct.entry(&member.name).or_default();
+            for read in &member.reads {
+                if of_run(&run.members, read).is_none() {
+                    let (source, _) = self
+                        .source(tx, subject, view.as_ref(), &member.name, read)
+                        .await?;
+                    reads.push(source);
+                }
+            }
+        }
+        let mut sources: BTreeSet<Source> = direct.values().flatten().cloned().collect();
+        for member in run
+            .members
+            .iter()
+            .filter(|m| m.class != DatasetClass::Removed)
+        {
+            let through = Through::of(&run.members, member);
+            let mut indirect = Vec::new();
+            for view in &through.views {
+                indirect.extend(direct.get(view).into_iter().flatten().cloned());
+            }
+            for table in &through.tables {
+                indirect.extend(self.own(tx, subject, table).await?);
+            }
+            let named = direct.get(member.name.as_str());
+            for mut source in indirect {
+                if named.is_some_and(|n| n.iter().any(|d| d.table_id == source.table_id)) {
+                    continue;
+                }
+                source.dataset.clone_from(&member.name);
+                source.indirect = true;
                 sources.insert(source);
             }
         }
         Ok(sources.into_iter().collect())
+    }
+
+    /// The table of the pipeline's own dataset `name`, as a source of the datasets that read it; `None` while there is
+    /// none. No right on it is asked for, because the pipeline itself fills it, but it has no row filter and no column
+    /// mask, as any source.
+    async fn own(
+        &self,
+        tx: &mut TenantTx,
+        subject: &Subject,
+        name: &str,
+    ) -> Result<Option<Source>, ApiError> {
+        let Some(found) = look(tx, name).await? else {
+            return Ok(None);
+        };
+        let Some(Occupant::Table(table)) = &found.occupant else {
+            return Ok(None);
+        };
+        let object = Object::Table {
+            catalog: &found.catalog,
+            schema: &found.schema,
+            table,
+        };
+        self.unfiltered(tx, subject, name, object).await?;
+        Ok(Some(Source {
+            dataset: String::new(),
+            table_id: Some(table.id),
+            name: name.to_owned(),
+            path: Some(table.location.clone()),
+            policy_version: table.policy_version,
+            connection_id: None,
+            indirect: true,
+        }))
+    }
+
+    /// Refuses a source that a row filter or a column mask reaches, or that one blocks.
+    async fn unfiltered(
+        &self,
+        tx: &mut TenantTx,
+        subject: &Subject,
+        name: &str,
+        object: Object<'_>,
+    ) -> Result<(), ApiError> {
+        let policies = self
+            .state
+            .gate
+            .protected(tx, subject.workspace_id, object)
+            .await
+            .map_err(refusal)?;
+        if policies.is_empty() {
+            return Ok(());
+        }
+        Err(ApiError::new(
+            ErrorCode::PermissionDenied,
+            format!(
+                "`{name}` has a row filter or a column mask, or is blocked by one on a table it reads, and the \
+                 pipeline's copy of it would have none."
+            ),
+        )
+        .with_class(FILTERED, None))
     }
 
     async fn view(&self, caller: &Caller, subject: &Subject) -> Result<Box<dyn View>, ApiError> {
@@ -119,21 +206,7 @@ impl CatalogSources {
         if !view.may(Verb::Read, object) {
             return Err(denied(format!("No right to read `{name}`.")));
         }
-        let policies = self
-            .state
-            .gate
-            .protected(tx, subject.workspace_id, object)
-            .await
-            .map_err(refusal)?;
-        if !policies.is_empty() {
-            return Err(ApiError::new(
-                ErrorCode::PermissionDenied,
-                format!(
-                    "`{name}` has a row filter or a column mask, and the pipeline's copy of it would have none."
-                ),
-            )
-            .with_class(FILTERED, None));
-        }
+        self.unfiltered(tx, subject, name, object).await?;
         let source = Source {
             dataset: dataset.to_owned(),
             table_id: Some(table.id),
@@ -141,6 +214,7 @@ impl CatalogSources {
             path: Some(table.location.clone()),
             policy_version: table.policy_version,
             connection_id: None,
+            indirect: false,
         };
         Ok((source, table.id))
     }
@@ -167,10 +241,18 @@ impl CatalogSources {
             let held = hold_object(&mut *tx, table_id)
                 .await
                 .map_err(|e| refusal(IcebergError::Store(e)))?;
-            let (_, now) = self
-                .source(tx, subject, view.as_ref(), &source.dataset, &source.name)
-                .await?;
-            if !held || now != table_id {
+            // What is read through a view of the pipeline is a source of that view too, and its right is checked there.
+            let now = if source.indirect {
+                self.own(tx, subject, &source.name)
+                    .await?
+                    .and_then(|s| s.table_id)
+            } else {
+                let (_, now) = self
+                    .source(tx, subject, view.as_ref(), &source.dataset, &source.name)
+                    .await?;
+                Some(now)
+            };
+            if !held || now != Some(table_id) {
                 return Err(not_found(&source.name));
             }
         }
@@ -209,14 +291,41 @@ async fn may_fill(tx: &mut TenantTx, view: &dyn View, dataset: &str) -> Result<(
     }
 }
 
-/// Whether `read` is another dataset of the pipeline, in full or by its own name. A removed dataset is none of it any
+/// What a dataset reads of its own pipeline, through the pipeline's temporary views. The sources of a table that is
+/// read are not listed: they are its own, and a policy on one finds both (`policy::dependents`).
+#[derive(Default)]
+struct Through<'a> {
+    views: BTreeSet<&'a str>,
+    tables: BTreeSet<&'a str>,
+}
+
+impl<'a> Through<'a> {
+    fn of(members: &'a [Member], dataset: &'a Member) -> Self {
+        let mut through = Self::default();
+        let mut next = vec![dataset];
+        while let Some(member) = next.pop() {
+            for read in member.reads.iter().filter_map(|r| of_run(members, r)) {
+                if read.has_table() {
+                    through.tables.insert(&read.name);
+                } else if through.views.insert(&read.name) {
+                    next.push(read);
+                }
+            }
+        }
+        through.tables.remove(dataset.name.as_str());
+        through.views.remove(dataset.name.as_str());
+        through
+    }
+}
+
+/// The dataset of the pipeline that `read` names, in full or by its own name. A removed dataset is none of it any
 /// more, and a sink cannot be read: such a name is a catalog table's, whose rights are checked.
-fn of_run(members: &[Member], read: &str) -> bool {
+fn of_run<'a>(members: &'a [Member], read: &str) -> Option<&'a Member> {
     let readable = |member: &&Member| {
         member.has_table()
             || (member.kind == DatasetKind::TemporaryView && member.class != DatasetClass::Removed)
     };
-    members.iter().filter(readable).any(|member| {
+    members.iter().filter(readable).find(|member| {
         member.name == read || (!read.contains('.') && member.name.rsplit('.').next() == Some(read))
     })
 }

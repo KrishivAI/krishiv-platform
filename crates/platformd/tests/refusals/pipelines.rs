@@ -10,7 +10,7 @@ use crate::{Area, TestResult, World};
 
 pub(crate) const AREA: Area = Area {
     answers: ANSWERS,
-    empty: &[],
+    empty: &[("list_datasets", &[0, 1, 3])],
     query: |_, _| None,
     body: |_, operation| match operation {
         "create_pipeline" => Some(json!({"name": "walked"})),
@@ -39,6 +39,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_pipeline_update", [404, 404, 404, 404]),
     ("get_pipeline_version", [404, 404, 404, 404]),
     ("list_dataset_refreshes", [409, 409, 404, 409]),
+    ("list_datasets", [200, 200, 404, 200]),
     ("list_pipeline_events", [404, 404, 404, 404]),
     ("list_pipeline_updates", [404, 404, 404, 404]),
     ("list_pipeline_versions", [404, 404, 404, 404]),

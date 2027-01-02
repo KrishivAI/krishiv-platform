@@ -842,6 +842,77 @@ async fn the_sources_follow_the_graph_and_those_that_ran_are_kept() -> Fallible 
     Ok(())
 }
 
+const COMPLETE: &str = "SELECT sources_complete::text FROM pipelines";
+
+/// What the tables of a pipeline hold that was deployed before the sources behind other datasets were recorded is not
+/// known, and a deploy does not tell.
+#[tokio::test]
+async fn a_deploy_does_not_complete_the_sources_of_an_older_pipeline() -> Fallible {
+    const SOURCES: &str = "SELECT concat_ws(' ', dataset_name, source_name, \
+         CASE WHEN retired_at IS NULL THEN 'used' ELSE 'retired' END, CASE WHEN indirect THEN 'indirect' END) \
+         FROM dataset_sources ORDER BY dataset_name, source_name";
+    let case = Case::new().await?;
+    let reading = |of: [(&str, &str); 2]| {
+        of.map(|(name, source)| {
+            let mut one = member(name, DatasetClass::Added);
+            one.reads = vec![source.to_owned()];
+            one
+        })
+        .to_vec()
+    };
+    case.fake.world().members = reading([("items", "a"), ("orders", "b")]);
+    case.deployed().await?;
+    assert_eq!(
+        case.place.texts(&case.db, COMPLETE).await?,
+        ["true"],
+        "a new pipeline records all it reads"
+    );
+
+    case.change("UPDATE dataset_sources SET first_run_at = now()")
+        .await?;
+    case.change("UPDATE pipelines SET sources_complete = false")
+        .await?;
+    {
+        let mut world = case.fake.world();
+        world.members = reading([("items", "a"), ("orders", "c")]);
+        world.fingerprint = "g2".to_owned();
+    }
+    case.deployed().await?;
+    assert_eq!(case.place.texts(&case.db, COMPLETE).await?, ["false"]);
+    assert_eq!(
+        case.place.texts(&case.db, SOURCES).await?,
+        ["items a used", "orders b retired", "orders c used"]
+    );
+
+    // Nor does it when none of its sources is left: it was deployed.
+    case.change("DELETE FROM dataset_sources").await?;
+    case.deployed().await?;
+    assert_eq!(case.place.texts(&case.db, COMPLETE).await?, ["false"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_older_pipeline_is_complete_from_its_first_deploy_when_it_read_nothing() -> Fallible {
+    let case = Case::new().await?;
+    case.change("UPDATE pipelines SET sources_complete = false")
+        .await?;
+    case.deployed().await?;
+    assert_eq!(case.place.texts(&case.db, COMPLETE).await?, ["true"]);
+
+    let case = Case::new().await?;
+    case.change("UPDATE pipelines SET sources_complete = false")
+        .await?;
+    case.change(
+        "INSERT INTO dataset_sources (org_id, workspace_id, id, pipeline_id, dataset_id, dataset_name, source_name, \
+                                      version) \
+         SELECT org_id, workspace_id, gen_random_uuid(), id, gen_random_uuid(), 'orders', 'raw', 1 FROM pipelines",
+    )
+    .await?;
+    case.deployed().await?;
+    assert_eq!(case.place.texts(&case.db, COMPLETE).await?, ["false"]);
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_temporary_view_gets_no_table() -> Fallible {
     let case = Case::new().await?;

@@ -483,6 +483,62 @@ impl Recheck for ManagedRecheck {
     fn tracking_lease<'a>(&'a self, _: &'a mut sqlx::PgConnection, _: i64) -> TxFuture<'a, bool> {
         Box::pin(async { Ok(false) })
     }
+
+    fn blocked<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+        tables: &'a [Uuid],
+    ) -> TxFuture<'a, Option<Uuid>> {
+        Box::pin(async move {
+            // The platform's own work brings no rows.
+            if matches!(self.by, Committer::Work(_)) {
+                return Ok(None);
+            }
+            let datasets: Vec<Uuid> = sqlx::query_scalar(
+                "WITH own AS ( \
+                     SELECT workspace_id, id FROM pipeline_datasets \
+                     WHERE org_id = $1 AND (table_id = ANY($2) OR former_table_ids && $2)) \
+                 SELECT id FROM pipeline_datasets WHERE org_id = $1 AND id IN ( \
+                     SELECT id FROM own UNION SELECT other.dataset_id FROM own \
+                     JOIN dataset_holds h \
+                       ON h.org_id = $1 AND h.workspace_id = own.workspace_id AND h.dataset_id = own.id \
+                     JOIN dataset_holds other ON other.org_id = h.org_id \
+                       AND other.workspace_id = h.workspace_id AND other.update_id = h.update_id) \
+                 ORDER BY id FOR SHARE",
+            )
+            .bind(self.org_id)
+            .bind(tables)
+            .fetch_all(&mut *conn)
+            .await?;
+            if datasets.is_empty() {
+                return Ok(None);
+            }
+            // A new statement, so it sees what was written before the locks were had. What the run read for one dataset
+            // can be in another, so a block on any dataset of the run stops the commits of all of them.
+            sqlx::query_scalar(
+                "SELECT t.id FROM unnest($2::uuid[]) AS t(id) \
+                 JOIN pipeline_datasets own \
+                   ON own.org_id = $1 AND (own.table_id = t.id OR t.id = ANY(own.former_table_ids)) \
+                 LEFT JOIN dataset_holds run ON run.org_id = own.org_id AND run.workspace_id = own.workspace_id \
+                   AND run.dataset_id = own.id \
+                 JOIN pipeline_datasets d ON d.org_id = own.org_id AND d.workspace_id = own.workspace_id \
+                   AND (d.id = own.id OR d.id IN (SELECT o.dataset_id FROM dataset_holds o \
+                       WHERE o.org_id = run.org_id AND o.workspace_id = run.workspace_id \
+                         AND o.update_id = run.update_id)) \
+                 LEFT JOIN dataset_holds h \
+                   ON h.org_id = d.org_id AND h.workspace_id = d.workspace_id AND h.dataset_id = d.id \
+                 CROSS JOIN LATERAL jsonb_array_elements(d.policy_block) b \
+                 WHERE d.org_id = $1 AND d.id = ANY($3) \
+                   AND (b->>'released_at' IS NULL OR (b->>'since')::timestamptz >= h.held_at) \
+                 ORDER BY t.id LIMIT 1",
+            )
+            .bind(self.org_id)
+            .bind(tables)
+            .bind(&datasets)
+            .fetch_optional(conn)
+            .await
+        })
+    }
 }
 
 /// One table's files under the managed root.
@@ -673,7 +729,9 @@ impl ObjectWrites for ManagedWrites {
 #[cfg(test)]
 mod tests {
     use krishiv_platform_api::{Caller, CallerToken};
+    use krishiv_platform_testkit::TestDb;
     use krishiv_platform_types::TokenId;
+    use serde_json::json;
 
     use super::*;
 
@@ -705,6 +763,193 @@ mod tests {
         fn or_fail(self, what: &str) -> Result<T, String> {
             self.ok_or_else(|| what.to_owned())
         }
+    }
+
+    /// What the list of affected views says of keys already given out is how long they live.
+    #[test]
+    fn the_affected_views_name_the_life_of_a_storage_key() {
+        assert_eq!(
+            i64::from(krishiv_platform_access::policy_block_routes::CREDENTIALS_SECONDS),
+            krishiv_platform_ext::storage::KEY_TTL_FLOOR.as_secs()
+        );
+    }
+
+    /// A dataset with the table `table` and the former table `former`, held since noon by a run.
+    async fn held_dataset(db: &TestDb, [org, ws, table, former]: [Uuid; 4]) -> TestResult {
+        let mut tx = db.store.organization(org).await?;
+        sqlx::query("INSERT INTO organizations (id, name, name_key) VALUES ($1, 'o', 'o')")
+            .bind(org)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("INSERT INTO endpoint_labels (region, label) VALUES ('local', 'w')")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region) \
+             VALUES ($1, $2, 'w', 'w', 'w', 'local')",
+        )
+        .bind(org)
+        .bind(ws)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let mut tx = db.store.workspace(org, ws).await?;
+        for sql in [
+            "INSERT INTO pipelines (org_id, workspace_id, id, name, name_key, owner_principal, storage_uri, \
+                                    current_version_id, created_by) \
+             VALUES ($1, $2, $2, 'p', 'p', $2, 's3://b/p', $2, $2)",
+            "INSERT INTO pipeline_versions (org_id, workspace_id, id, pipeline_id, number, files, source, created_by) \
+             VALUES ($1, $2, $2, $2, 1, '[]', 'api', $2)",
+            "INSERT INTO updates (org_id, workspace_id, id, pipeline_id, job_run_id, trigger_kind, requested_by, \
+                                  request_id, state) \
+             VALUES ($1, $2, $2, $2, $2, 'manual', $2, $2, 'running')",
+        ] {
+            sqlx::query(sql)
+                .bind(org)
+                .bind(ws)
+                .execute(&mut *tx)
+                .await?;
+        }
+        sqlx::query(
+            "INSERT INTO pipeline_datasets (org_id, workspace_id, id, pipeline_id, name, kind, table_id, \
+                                            former_table_ids) \
+             VALUES ($1, $2, $2, $2, 'd', 'materialized_view', $3, ARRAY[$4::uuid])",
+        )
+        .bind(org)
+        .bind(ws)
+        .bind(table)
+        .bind(former)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO dataset_holds (org_id, workspace_id, dataset_id, update_id, held_at) \
+             VALUES ($1, $2, $2, $2, '2027-01-01T12:00:00Z')",
+        )
+        .bind(org)
+        .bind(ws)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// An open block refuses the commits to every table the dataset wrote. A released one refuses only those of a run
+    /// that started before the policy came: it read the source under the old rules.
+    #[tokio::test]
+    async fn a_policy_block_refuses_commits_until_a_run_that_began_after_it() -> TestResult {
+        let db = TestDb::new().await?;
+        let ids: [Uuid; 4] = std::array::from_fn(|_| Uuid::new_v4());
+        let [org, ws, table, former] = ids;
+        held_dataset(&db, ids).await?;
+        let caller = Committer::Caller {
+            principal: ws,
+            token: None,
+        };
+        let (open, before, after) = (
+            json!({"since": "2027-01-01T11:00:00Z", "released_at": null}),
+            json!({"since": "2027-01-01T11:00:00Z", "released_at": "2027-01-01T11:30:00Z"}),
+            json!({"since": "2027-01-01T12:30:00Z", "released_at": "2027-01-01T12:40:00Z"}),
+        );
+        for (what, blocks, by, refused) in [
+            ("no block", json!([]), caller, false),
+            ("open", json!([open]), caller, true),
+            ("one of two released", json!([before, open]), caller, true),
+            ("released before the run", json!([before]), caller, false),
+            ("came during the run", json!([before, after]), caller, true),
+            (
+                "the platform's own work",
+                json!([open]),
+                Committer::Work("w"),
+                false,
+            ),
+        ] {
+            let mut tx = db.store.workspace(org, ws).await?;
+            sqlx::query("UPDATE pipeline_datasets SET policy_block = $1")
+                .bind(blocks)
+                .execute(&mut *tx)
+                .await?;
+            let recheck = ManagedRecheck { org_id: org, by };
+            for t in [table, former] {
+                let found = recheck.blocked(&mut tx, &[Uuid::new_v4(), t]).await?;
+                assert_eq!(found, refused.then_some(t), "{what}");
+            }
+            let other = recheck.blocked(&mut tx, &[Uuid::new_v4()]).await?;
+            assert_eq!(other, None, "{what}: a table of no dataset");
+            tx.commit().await?;
+        }
+        // No run holds the dataset any more: a release is enough.
+        let mut tx = db.store.workspace(org, ws).await?;
+        sqlx::query("DELETE FROM dataset_holds")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("UPDATE pipeline_datasets SET policy_block = $1")
+            .bind(json!([after]))
+            .execute(&mut *tx)
+            .await?;
+        let recheck = ManagedRecheck {
+            org_id: org,
+            by: caller,
+        };
+        assert_eq!(recheck.blocked(&mut tx, &[table]).await?, None);
+        Ok(())
+    }
+
+    /// A run reads the source for all of its datasets, so a block on one of them stops the commits to the others; that
+    /// of a dataset which another run holds does not.
+    #[tokio::test]
+    async fn a_block_on_one_dataset_refuses_the_commits_of_the_others_of_its_run() -> TestResult {
+        let db = TestDb::new().await?;
+        let ids: [Uuid; 4] = std::array::from_fn(|_| Uuid::new_v4());
+        let [org, ws, table, _] = ids;
+        held_dataset(&db, ids).await?;
+        let (with, apart) = (Uuid::new_v4(), Uuid::new_v4());
+        let (with_table, apart_table) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut tx = db.store.workspace(org, ws).await?;
+        for (dataset, table, held) in [(with, with_table, true), (apart, apart_table, false)] {
+            sqlx::query(
+                "INSERT INTO pipeline_datasets (org_id, workspace_id, id, pipeline_id, name, kind, table_id) \
+                 VALUES ($1, $2, $3, $2, $3::text, 'materialized_view', $4)",
+            )
+            .bind(org)
+            .bind(ws)
+            .bind(dataset)
+            .bind(table)
+            .execute(&mut *tx)
+            .await?;
+            if held {
+                sqlx::query(
+                    "INSERT INTO dataset_holds (org_id, workspace_id, dataset_id, update_id, held_at) \
+                     VALUES ($1, $2, $3, $2, '2027-01-01T12:00:00Z')",
+                )
+                .bind(org)
+                .bind(ws)
+                .bind(dataset)
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
+        let recheck = ManagedRecheck {
+            org_id: org,
+            by: Committer::Caller {
+                principal: ws,
+                token: None,
+            },
+        };
+        let open = json!([{"since": "2027-01-01T12:30:00Z", "released_at": null}]);
+        for (blocked, refused) in [(with, [true, true, false]), (apart, [false, false, true])] {
+            sqlx::query(
+                "UPDATE pipeline_datasets SET policy_block = CASE WHEN id = $1 THEN $2 ELSE '[]'::jsonb END",
+            )
+            .bind(blocked)
+            .bind(&open)
+            .execute(&mut *tx)
+            .await?;
+            for (t, refused) in [table, with_table, apart_table].into_iter().zip(refused) {
+                let found = recheck.blocked(&mut tx, &[t]).await?;
+                assert_eq!(found, refused.then_some(t));
+            }
+        }
+        Ok(())
     }
 
     #[test]

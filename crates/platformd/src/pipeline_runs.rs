@@ -641,6 +641,8 @@ fn dataset_run(member: PipelineMemberRun, seen: i64) -> DatasetRun {
         name: member.member,
         status: member.status,
         refresh_id: some(member.refresh_id),
+        method: some(member.refresh_kind),
+        reasons: member.refresh_reasons,
         error_class: some(member.error_class),
         committed_us: committed.then_some(seen),
         ..DatasetRun::default()
@@ -746,6 +748,21 @@ mod tests {
             nanos: 5_000,
         };
         assert_eq!(times(run(Some(ended))), [Some(2_000_005), None, None]);
+    }
+
+    #[test]
+    fn a_dataset_tells_how_and_why_it_was_refreshed_where_the_engine_says_so() {
+        let said = PipelineMemberRun {
+            refresh_kind: "full".to_owned(),
+            refresh_reasons: vec!["a".to_owned(), "b".to_owned()],
+            ..member("succeeded")
+        };
+        let told = dataset_run(said, 7);
+        assert_eq!(told.method.as_deref(), Some("full"));
+        assert_eq!(told.reasons, ["a", "b"]);
+        // An engine from before these fields.
+        let silent = dataset_run(member("succeeded"), 7);
+        assert_eq!((silent.method, silent.reasons), (None, Vec::new()));
     }
 
     #[test]

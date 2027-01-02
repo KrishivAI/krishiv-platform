@@ -40,12 +40,13 @@
     type ObjectItem,
     SAMPLED,
     setComment,
+    UPDATED,
   } from "./objects.ts";
   import { isDefined } from "./definition.ts";
   import { metricDefinition } from "./metricview.ts";
   import { LINEAGE_SERVED } from "./served.ts";
   import type { DropAnswer } from "#lib/lineage/lineage.ts";
-  import { objectQuery, ownerQuery, ownerText } from "./queries.ts";
+  import { objectQuery, ownerQuery, ownerText, stateQuery } from "./queries.ts";
   import { rowCount, statsQuery } from "./tablestats.ts";
 
   let {
@@ -95,6 +96,7 @@
   const LABELS = {
     files: m.tabFiles,
     overview: m.tabOverview,
+    updates: m.tabUpdates,
     definition: m.tabDefinition,
     columns: m.tabColumns,
     sample: m.tabSample,
@@ -111,6 +113,7 @@
   const PLAIN: readonly Tab[] = [
     "columns",
     "sample",
+    "updates",
     "definition",
     "history",
     "lineage",
@@ -120,10 +123,19 @@
     "details",
   ];
   const RARE: readonly Tab[] = ["health", "branches", "details"];
+  // What a pipeline fills is a table of the catalog like any other: only the state's answer tells them apart.
+  const filled = createQuery(() => ({ ...stateQuery(ws, o?.full_name ?? ""), enabled: isTable, retry: false }));
+  const isFilled = $derived(
+    isTable &&
+      (filled.isPending
+        ? page.url.searchParams.get("tab") === "updates"
+        : !(filled.error instanceof ApiError && filled.error.status === 404)),
+  );
   // A volume opens on its files: they are what it is for.
   const shown = $derived<Record<Tab, boolean>>({
     files: kind === "volume",
     overview: true,
+    updates: UPDATED.includes(kind) || isFilled,
     definition: isMetricView || isDefined(kind),
     columns: HAS_COLUMNS.includes(kind) && !(isMetricView && o?.columns === undefined),
     sample: SAMPLED.includes(kind),
@@ -306,6 +318,7 @@
   const columnsView = () => import("./ColumnsView.svelte");
   const detailsView = () => import("./DetailsView.svelte");
   const historyView = () => import("./HistoryView.svelte");
+  const updatesView = () => import("./UpdatesView.svelte");
   const healthView = () => import("./HealthView.svelte");
   const branchesView = () => import("./BranchesView.svelte");
   const certificationNote = () => import("./CertificationNote.svelte");
@@ -489,6 +502,12 @@
       <Lazy load={historyView} loading={Loading}>
         {#snippet children(HistoryView)}
           <HistoryView {ws} id={o.id} name={o.full_name} {dateText} />
+        {/snippet}
+      </Lazy>
+    {:else if tab === "updates"}
+      <Lazy load={updatesView} loading={Loading}>
+        {#snippet children(UpdatesView)}
+          {#key o.id}<UpdatesView {ws} name={o.full_name} />{/key}
         {/snippet}
       </Lazy>
     {:else if tab === "health"}

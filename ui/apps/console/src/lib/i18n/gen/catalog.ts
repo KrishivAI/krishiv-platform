@@ -120,6 +120,7 @@ export const mvDimensionCount = (values: { count: number }): string => plural("c
 export const mvMeasureCount = (values: { count: number }): string => plural("catalog", "mvMeasureCount", {"one":"{count} measure","other":"{count} measures"} as { other: string }, values);
 export const mvNeedsRead = (): string => msg("catalog", "mvNeedsRead", "You need READ on this metric view to see its definition.");
 export const tabOverview = (): string => msg("catalog", "tabOverview", "Overview");
+export const tabUpdates = (): string => msg("catalog", "tabUpdates", "Updates");
 export const about = (): string => msg("catalog", "about", "About");
 export const query = (): string => msg("catalog", "query", "Query");
 export const copyName = (): string => msg("catalog", "copyName", "Copy name");

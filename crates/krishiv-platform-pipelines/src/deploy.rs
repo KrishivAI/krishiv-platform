@@ -389,6 +389,7 @@ impl Pipelines {
         .ok_or_else(|| not_found(&subject.name))?;
         let newest: Uuid = found.try_get("id").map_err(sql_error)?;
         let state: String = found.try_get("state").map_err(sql_error)?;
+        complete_if_unused(&mut tx, subject.pipeline_id).await?;
         sqlx::query(
             "UPDATE pipeline_versions SET state = 'superseded', deploy_ended_at = now() \
              WHERE pipeline_id = $1 AND state = 'pending'",
@@ -603,6 +604,12 @@ impl Pipelines {
             .workspace(subject.org_id, subject.workspace_id)
             .await
             .map_err(store_error)?;
+        // The pipeline's row first, as a run takes it.
+        sqlx::query("SELECT 1 FROM pipelines WHERE id = $1 FOR NO KEY UPDATE")
+            .bind(subject.pipeline_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(sql_error)?;
         deploys
             .sources
             .hold(&mut tx, subject, &planned.sources)
@@ -643,8 +650,24 @@ impl Pipelines {
     }
 }
 
+/// Before a deploy of the pipeline begins: one that was made before all sources were recorded, and that was never
+/// deployed and has no source, has read nothing. From now on all it reads is recorded.
+async fn complete_if_unused(tx: &mut TenantTx, pipeline: Uuid) -> Result<(), ApiError> {
+    sqlx::query(
+        "UPDATE pipelines SET sources_complete = true WHERE id = $1 AND NOT sources_complete \
+         AND NOT EXISTS (SELECT 1 FROM dataset_sources WHERE pipeline_id = $1) \
+         AND NOT EXISTS (SELECT 1 FROM pipeline_versions WHERE pipeline_id = $1 AND deploy_started_at IS NOT NULL)",
+    )
+    .bind(pipeline)
+    .execute(&mut **tx)
+    .await
+    .map_err(sql_error)?;
+    Ok(())
+}
+
 /// Makes `dataset_sources` hold the sources of `planned`. A source that is no longer read keeps its row, retired, once
-/// a run has used it.
+/// a run has used it. What an earlier run read without a record stays unknown, so this never sets
+/// `pipelines.sources_complete` ([`complete_if_unused`]).
 pub(crate) async fn write_sources(
     tx: &mut TenantTx,
     subject: &Subject,
@@ -725,15 +748,15 @@ pub(crate) async fn write_sources(
             .or_insert_with(Uuid::now_v7);
         let query = if standing.contains(&key) {
             sqlx::query(
-                "UPDATE dataset_sources SET version = $1, policy_version = $2, connection_id = $7 \
+                "UPDATE dataset_sources SET version = $1, policy_version = $2, connection_id = $7, indirect = $8 \
                  WHERE dataset_id = $3 AND source_name = $4 AND source_path IS NOT DISTINCT FROM $5 \
                  AND source_table_id IS NOT DISTINCT FROM $6 AND retired_at IS NULL",
             )
         } else {
             sqlx::query(
                 "INSERT INTO dataset_sources (version, policy_version, dataset_id, source_name, source_path, \
-                 source_table_id, connection_id, org_id, workspace_id, id, pipeline_id, dataset_name) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+                 source_table_id, connection_id, indirect, org_id, workspace_id, id, pipeline_id, dataset_name) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
             )
         }
         .bind(number)
@@ -742,7 +765,8 @@ pub(crate) async fn write_sources(
         .bind(&source.name)
         .bind(&source.path)
         .bind(source.table_id)
-        .bind(source.connection_id);
+        .bind(source.connection_id)
+        .bind(source.indirect);
         let query = if standing.contains(&key) {
             query
         } else {

@@ -815,6 +815,8 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("token.statement", &["create_statement_token"]),
     action("trust_rule.create", &["create_trust_rule"]),
     action("trust_rule.delete", &["delete_trust_rule"]),
+    action("view.policy_blocked", &[]),
+    action("view.policy_released", &["release_policy_block"]),
     AuditAction {
         records: AuditRecords::DeniedOnly,
         ..action("view.read", &[])

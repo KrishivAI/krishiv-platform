@@ -447,7 +447,7 @@ impl Stop {
     ) -> Self {
         let (id, principal) = rights.party();
         Self::Denied {
-            message: "A row filter or a column mask applies to your reads of this table, so its statistics are not shown.",
+            message: "A row filter or a column mask applies to your reads of this table or of a table it is made from, so its statistics are not shown.",
             action,
             privilege,
             policies,

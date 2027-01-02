@@ -873,6 +873,127 @@ async fn a_commit_needs_a_run_under_way_and_sources_it_may_still_read() -> Falli
     Ok(())
 }
 
+/// Blocks `orders` by one policy since `since`, released when `released`.
+async fn block(it: &Running, since: &str, released: bool) -> Fallible {
+    let place = it.case.place;
+    let mut tx = it.case.db.store.workspace(place.org, place.ws).await?;
+    let done = sqlx::query(
+        "UPDATE pipeline_datasets SET policy_block = jsonb_build_array(jsonb_build_object( \
+         'id', gen_random_uuid(), 'source', gen_random_uuid(), 'policy', gen_random_uuid(), 'since', now() + $1::interval, \
+         'released_at', CASE WHEN $2 THEN now() END)) WHERE name = 'orders'",
+    )
+    .bind(since)
+    .bind(released)
+    .execute(&mut *tx)
+    .await?;
+    assert_eq!(done.rows_affected(), 1);
+    tx.commit().await?;
+    Ok(())
+}
+
+const BLOCKED: &str = "KRISHIV_PIPELINE_DATASET_BLOCKED";
+
+#[tokio::test]
+async fn a_run_that_started_before_a_block_commits_nothing_even_after_its_release() -> Fallible {
+    let it = Running::new().await?;
+    it.started().await?;
+    let token = it.token().await?;
+    assert_eq!(it.may_commit(token).await?, Ok(()));
+    block(&it, "0", false).await?;
+    assert_eq!(it.may_commit(token).await?, Err(BLOCKED.to_owned()));
+    block(&it, "0", true).await?;
+    assert_eq!(it.may_commit(token).await?, Err(BLOCKED.to_owned()));
+    // A block that was released before the run began is no reason.
+    block(&it, "-1 hour", true).await?;
+    assert_eq!(it.may_commit(token).await?, Ok(()));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_blocked_dataset_is_filled_by_no_new_run_until_its_release() -> Fallible {
+    let it = Running::new().await?;
+    block(&it, "-1 hour", false).await?;
+    let job_run = it.queued().await?;
+    assert_eq!(it.step(job_run).await?, failed(BLOCKED));
+    assert!(it.work.shop().asks.is_empty());
+
+    block(&it, "-1 hour", true).await?;
+    it.started().await?;
+    assert_eq!(it.may_commit(it.token().await?).await?, Ok(()));
+    Ok(())
+}
+
+/// A block is told before a filter that reached the source: the first needs a person, whatever the second says.
+#[tokio::test]
+async fn a_blocked_dataset_says_so_also_when_its_source_is_filtered() -> Fallible {
+    let it = Running::new().await?;
+    block(&it, "-1 hour", false).await?;
+    it.case.fake.world().unreadable = Some(FILTERED);
+    let job_run = it.queued().await?;
+    assert_eq!(it.step(job_run).await?, failed(BLOCKED));
+    assert!(it.work.shop().asks.is_empty());
+
+    block(&it, "-1 hour", true).await?;
+    let job_run = it.queued().await?;
+    assert_eq!(it.step(job_run).await?, failed(FILTERED));
+    Ok(())
+}
+
+/// The same for a commit of a run that is under way.
+#[tokio::test]
+async fn a_commit_to_a_blocked_dataset_says_so_also_when_its_source_is_filtered() -> Fallible {
+    let it = Running::new().await?;
+    it.started().await?;
+    let token = it.token().await?;
+    it.case.fake.world().filtered_later = true;
+    assert_eq!(it.may_commit(token).await?, Err(FILTERED.to_owned()));
+    block(&it, "0", false).await?;
+    assert_eq!(it.may_commit(token).await?, Err(BLOCKED.to_owned()));
+    Ok(())
+}
+
+/// What earlier runs read without a record stays unknown, also when this run reads what the last one did.
+#[tokio::test]
+async fn a_run_does_not_complete_the_sources_of_an_older_pipeline() -> Fallible {
+    let it = Running::new().await?;
+    it.sql("UPDATE dataset_sources SET first_run_at = now()")
+        .await?;
+    it.sql("UPDATE pipelines SET sources_complete = false")
+        .await?;
+    let before = "SELECT concat_ws(' ', dataset_name, source_name, retired_at, indirect) FROM dataset_sources";
+    let sources = it.texts(before).await?;
+    assert!(!sources.is_empty());
+    it.started().await?;
+    assert_eq!(it.texts(before).await?, sources);
+    assert_eq!(
+        it.texts("SELECT sources_complete::text FROM pipelines")
+            .await?,
+        ["false"]
+    );
+    Ok(())
+}
+
+/// A dataset that reads no table has no row among the sources; its table is known from the dataset itself.
+#[tokio::test]
+async fn the_lineage_of_a_commit_names_the_table_of_the_dataset() -> Fallible {
+    let it = Running::new().await?;
+    let table = it
+        .texts("SELECT table_id::text FROM pipeline_datasets WHERE name = 'orders'")
+        .await?;
+    let job_run = it.started().await?;
+    it.sql("UPDATE dataset_sources SET target_table_id = NULL")
+        .await?;
+    it.work.says(0, "SUCCEEDED", vec![committed()])?;
+    assert_eq!(it.step(job_run).await?, COMPLETED);
+    let recorded = it.work.shop().recorded.clone();
+    assert_eq!(recorded.len(), 1, "{recorded:?}");
+    let LineageObject::Table { object_id } = &recorded[0].targets[0].object else {
+        return Err(format!("{:?}", recorded[0].targets).into());
+    };
+    assert_eq!([object_id.to_string()].as_slice(), table);
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_run_that_read_a_changed_view_begins_again_as_a_new_request() -> Fallible {
     let it = Running::new().await?;
@@ -921,6 +1042,85 @@ async fn a_failed_run_keeps_the_class_of_the_engine() -> Fallible {
         run.error_class = Some("DIVIDE_BY_ZERO".to_owned());
     }
     assert_eq!(it.step(next).await?, failed("DIVIDE_BY_ZERO"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_method_told_is_that_of_the_last_commit() -> Fallible {
+    let kept = "SELECT coalesce(last_method, 'none') FROM pipeline_datasets";
+    let with = |method: &str, run: DatasetRun| DatasetRun {
+        method: Some(method.to_owned()),
+        ..run
+    };
+    let it = Running::new().await?;
+    let first = it.started().await?;
+    it.work
+        .says(0, "SUCCEEDED", vec![with("incremental", committed())])?;
+    assert_eq!(it.step(first).await?, COMPLETED);
+    assert_eq!(it.texts(kept).await?, ["incremental"]);
+
+    let second = it.started().await?;
+    it.work
+        .says(1, "RUNNING", vec![with("full", dataset("RUNNING"))])?;
+    it.step(second).await?;
+    assert_eq!(it.texts(kept).await?, ["incremental"], "while it runs");
+    it.work
+        .says(1, "FAILED", vec![with("full", dataset("FAILED"))])?;
+    assert_eq!(it.step(second).await?, failed(RUN_FAILED));
+    assert_eq!(it.texts(kept).await?, ["incremental"], "after it failed");
+
+    // A commit whose method the engine does not tell is not credited with the one before.
+    let third = it.started().await?;
+    let untold = DatasetRun {
+        method: None,
+        committed_us: Some(1_798_000_001_000_000),
+        ..committed()
+    };
+    it.work.says(2, "SUCCEEDED", vec![untold])?;
+    assert_eq!(it.step(third).await?, COMPLETED);
+    assert_eq!(it.texts(kept).await?, ["none"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_table_that_a_full_refresh_empties_has_no_last_method() -> Fallible {
+    let it = Running::new().await?;
+    let first = it.started().await?;
+    it.work.says(0, "SUCCEEDED", vec![committed()])?;
+    assert_eq!(it.step(first).await?, COMPLETED);
+    let kept =
+        "SELECT concat_ws(' ', last_method, last_good_refresh_at IS NULL) FROM pipeline_datasets";
+    assert_eq!(it.texts(kept).await?, ["APPEND f"]);
+
+    let asked = it
+        .run(&json!({
+            "full_refresh": ["orders"], "reason": "a late fix", "confirm_data_loss": ["orders"]
+        }))
+        .await?;
+    assert_eq!(asked.status, StatusCode::ACCEPTED, "{}", asked.body);
+    let second = *it.work.shop().queued.last().ok_or("nothing was queued")?;
+    it.step(second).await?;
+    it.step(second).await?;
+    assert_eq!(it.last("state").await?, "running");
+    assert_eq!(it.texts(kept).await?, ["t"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_state_tells_the_name_that_a_run_of_one_dataset_is_asked_with() -> Fallible {
+    let it = Running::new().await?;
+    let path = it
+        .case
+        .place
+        .path("")
+        .replace("/pipelines", "/datasets/main.sales.orders/state");
+    let state = send(&it.owner, "GET", &path, None).await?;
+    assert_eq!(state.status, StatusCode::OK, "{}", state.body);
+    let name = &state.body["pipeline"]["dataset"];
+    // The pipeline's own spelling, and not the catalog's name that was asked for.
+    assert_eq!(name, "orders");
+    let run = it.run(&json!({ "datasets": [name] })).await?;
+    assert_eq!(run.status, StatusCode::ACCEPTED, "{}", run.body);
     Ok(())
 }
 
@@ -1036,7 +1236,7 @@ async fn a_full_refresh_that_the_engine_chose_is_one_event() -> Fallible {
     let events = "SELECT concat_ws(' ', dataset_name, detail->>'reason') FROM pipeline_events \
                   WHERE kind = 'full_refresh'";
     let with = |status: &str, reason: &str| DatasetRun {
-        reason: Some(reason.to_owned()),
+        reasons: vec!["source_changed".to_owned(), reason.to_owned()],
         ..dataset(status)
     };
     let it = Running::new().await?;
@@ -1051,6 +1251,46 @@ async fn a_full_refresh_that_the_engine_chose_is_one_event() -> Fallible {
         it.step(job_run).await?;
     }
     assert_eq!(it.texts(events).await?, ["orders missing_operator_state"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_events_and_the_run_tell_how_and_why_a_dataset_is_refreshed() -> Fallible {
+    let it = Running::new().await?;
+    let job_run = it.started().await?;
+    let why = |status: &str, reasons: &[&str]| DatasetRun {
+        method: (!reasons.is_empty()).then(|| "full".to_owned()),
+        reasons: reasons.iter().map(|r| (*r).to_owned()).collect(),
+        ..dataset(status)
+    };
+    let both = ["non_incremental_operator(window)", "source_schema_changed"];
+    // The engine says it only after it began, and then again with every answer.
+    for said in [
+        why("RUNNING", &[]),
+        why("RUNNING", &both),
+        why("RUNNING", &both),
+        why("COMPLETED", &both),
+    ] {
+        it.work.says(0, "RUNNING", vec![said])?;
+        it.step(job_run).await?;
+    }
+    let events = "SELECT concat_ws(' ', detail->>'state', detail->>'method', detail->>'reasons') \
+                  FROM pipeline_events WHERE kind = 'dataset_state' ORDER BY seq";
+    let told = r#"full ["non_incremental_operator(window)", "source_schema_changed"]"#;
+    assert_eq!(
+        it.texts(events).await?,
+        [
+            "running".to_owned(),
+            format!("running {told}"),
+            format!("completed {told}"),
+        ]
+    );
+    let stored =
+        "SELECT concat_ws(' ', method, reason, array_to_string(reasons, ',')) FROM table_refreshes";
+    assert_eq!(
+        it.texts(stored).await?,
+        [format!("full {} {}", both[0], both.join(","))]
+    );
     Ok(())
 }
 

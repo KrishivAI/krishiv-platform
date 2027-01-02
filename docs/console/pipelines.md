@@ -91,6 +91,11 @@ Open a dataset to see what it reads, what reads it, how the last run brought it 
 the last 30 days refreshed it. The panel has an address of its own, so you can send it to somebody. Datasets that you
 may not see are left out, and the page says so. **Open in the catalog** goes to the table itself.
 
+**Materialized views** on the **Pipelines** page lists the materialized views and streaming tables of all pipelines in
+the workspace that you may see: the state of each, how and when it was last updated, and its use in the last 30 days.
+You can search by name and filter by kind. A name opens the view's
+[Updates](catalog.md#materialized-views-and-streaming-tables) tab. The use is shown to those who manage the view.
+
 ## Run it
 
 **Run** on a pipeline's page brings the tables of the deployed version up to date, and opens the page of that run. A
@@ -111,7 +116,8 @@ was asked for. The list and an open run refresh by themselves while a run is und
 
 A run's page has three views. **Datasets** lists its datasets with the state, the method the engine used and the reason.
 **Graph** shows the states in the graph of the version that is deployed now, and says so when the run used another one.
-**Events** lists what happened, newest first, and is kept for 30 days. An error message is
+**Events** lists what happened, newest first, with how and why each dataset was refreshed where the engine says so. It
+is kept for 30 days. An error message is
 shown only to those who may read every source of the pipeline. Two buttons act on the run:
 
 - **Stop** cancels a run that has not started at once. A run under way ends after the dataset it is at. What it has

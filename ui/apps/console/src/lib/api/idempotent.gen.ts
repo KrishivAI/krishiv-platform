@@ -121,6 +121,7 @@ w/{ws}/pipelines/{pipeline}:run
 w/{ws}/pipelines/{pipeline}:stop
 w/{ws}/pipelines/{pipeline}:undelete
 w/{ws}/pipelines/{pipeline}:validate
+w/{ws}/policy-blocks:release
 w/{ws}/projects/{project}/targets/{target}/deployments
 w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}:cancel
 w/{ws}/projects/{project}/targets/{target}/deployments:plan
@@ -145,6 +146,7 @@ w/{ws}/statements/{statement}:cancel
 w/{ws}/storage-credentials
 w/{ws}/table-loads
 w/{ws}/tags
+w/{ws}/tags/{tag}/affected-views
 w/{ws}/tags/{tag}/policies
 w/{ws}/volumes/{vol}/files/{path}:move
 w/{ws}/volumes/{vol}/files/{path}:restore

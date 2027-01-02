@@ -568,6 +568,8 @@ pub struct DatasetRefresh {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub reason: Option<String>,
+    /// Every reason for that, as the engine's codes, the main one first. Empty when the engine gave none.
+    pub reasons: Vec<String>,
     /// Why it failed.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]

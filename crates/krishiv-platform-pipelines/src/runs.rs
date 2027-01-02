@@ -587,7 +587,7 @@ impl Pipelines {
         let sight = self.sight(&mut tx, caller, ws, &row).await?;
         let mut run = one(&mut tx, row.id, id, &sight).await?;
         let refreshes = sqlx::query(
-            "SELECT dataset_name, state, method, reason, reason_text, error_class, \
+            "SELECT dataset_name, state, method, reason, reasons, reason_text, error_class, \
              (extract(epoch FROM committed_at) * 1000000)::bigint AS committed_us \
              FROM table_refreshes WHERE update_id = $1 ORDER BY dataset_name",
         )
@@ -612,6 +612,7 @@ impl Pipelines {
                 state: r.try_get("state").map_err(sql_error)?,
                 method: r.try_get("method").map_err(sql_error)?,
                 reason: text.or(code),
+                reasons: r.try_get("reasons").map_err(sql_error)?,
                 error_class: r.try_get("error_class").map_err(sql_error)?,
                 committed_at: time(&r, "committed_us")?,
             });

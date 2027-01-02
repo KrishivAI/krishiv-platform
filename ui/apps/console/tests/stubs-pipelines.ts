@@ -142,9 +142,9 @@ export const RUNNING = run("run_4", {
   started_at: "2026-11-28T17:40:40Z",
   ended_at: undefined,
   refreshes: [
-    { name: "main.sales.orders_raw", state: "completed", method: "append" },
-    { name: "main.sales.orders_new", state: "running" },
-    { name: "main.sales.orders_by_day", state: "queued" },
+    { name: "main.sales.orders_raw", state: "completed", method: "append", reasons: [] },
+    { name: "main.sales.orders_new", state: "running", reasons: [] },
+    { name: "main.sales.orders_by_day", state: "queued", reasons: [] },
   ],
 });
 
@@ -153,9 +153,9 @@ export const FAILED = run("run_3", {
   error_class: "DIVIDE_BY_ZERO",
   error_message: "Division by zero in main.sales.orders_new.",
   refreshes: [
-    { name: "main.sales.orders_raw", state: "completed", method: "append" },
-    { name: "main.sales.orders_new", state: "failed", error_class: "DIVIDE_BY_ZERO" },
-    { name: "main.sales.orders_by_day", state: "skipped", reason: "A dataset it reads failed." },
+    { name: "main.sales.orders_raw", state: "completed", method: "append", reasons: [] },
+    { name: "main.sales.orders_new", state: "failed", error_class: "DIVIDE_BY_ZERO", reasons: [] },
+    { name: "main.sales.orders_by_day", state: "skipped", reason: "A dataset it reads failed.", reasons: [] },
   ],
 });
 
@@ -168,7 +168,7 @@ export const CHOSEN = run("run_2", {
   queued_at: "2026-11-27T09:00:00Z",
   started_at: "2026-11-27T09:00:01Z",
   ended_at: "2026-11-27T09:00:43Z",
-  refreshes: [{ name: "main.sales.orders_by_day", state: "completed", method: "incremental" }],
+  refreshes: [{ name: "main.sales.orders_by_day", state: "completed", method: "incremental", reasons: [] }],
 });
 
 /** What the deployed version's datasets read. */
@@ -210,7 +210,19 @@ const event = (
 
 /** The events of all runs, newest first. */
 export const EVENTS: Schemas["PipelineEvent"][] = [
-  event("run_4", 3, "2026-11-28T17:40:52Z", "dataset_state", { state: "completed" }, "main.sales.orders_raw"),
+  event(
+    "run_4",
+    3,
+    "2026-11-28T17:40:52Z",
+    "dataset_state",
+    {
+      state: "completed",
+      method: "full",
+      reasons: ["CHANGE_FEED_UNAVAILABLE"],
+      reason_text: "The source keeps no change feed.",
+    },
+    "main.sales.orders_raw",
+  ),
   event("run_4", 2, "2026-11-28T17:40:41Z", "started"),
   event("run_4", 1, "2026-11-28T17:40:38Z", "queued"),
   event("run_3", 6, "2026-11-28T06:14:08Z", "ended", { state: "failed", error_class: "DIVIDE_BY_ZERO" }),

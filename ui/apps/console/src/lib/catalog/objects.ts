@@ -275,5 +275,8 @@ export const HAS_COLUMNS: readonly string[] = ["table", "view", "metric_view"];
 /** Kinds that have a Lineage tab, and Rename and Drop buttons. */
 export const HAS_LINEAGE: readonly string[] = ["table", "view", "metric_view", "materialized_view", "streaming_table"];
 
+/** The kinds that only a pipeline fills. A `table` can be filled by one too. */
+export const UPDATED: readonly string[] = ["materialized_view", "streaming_table"];
+
 /** Kinds with a Sample tab: a metric view is read through its measures, not `SELECT *`. */
 export const SAMPLED: readonly string[] = ["table", "view"];

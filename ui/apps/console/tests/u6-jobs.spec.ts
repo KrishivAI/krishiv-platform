@@ -2,6 +2,7 @@
 // Copyright 2026 Krishiv AI
 // The page gates of the jobs and run pages: see `page-gates.ts`.
 import { CAPABILITIES_CREATE_JOB, COMPARE_PAGE } from "./stubs";
+import { VIEWS_PAGE } from "./stubs-datasets";
 import { pageGates } from "./page-gates";
 
 const CAN_CREATE = {
@@ -10,7 +11,8 @@ const CAN_CREATE = {
 
 pageGates([
   { path: "/w/acme/jobs", ready: "Jobs", controls: 20, overrides: CAN_CREATE },
-  { path: "/w/acme/pipelines", ready: "Pipelines", controls: 19 },
+  { path: "/w/acme/pipelines", ready: "Pipelines", controls: 20 },
+  { path: "/w/acme/pipelines/views", ready: "Materialized views", controls: 18, overrides: VIEWS_PAGE },
   { path: "/w/acme/pipelines/pl_orders", ready: "orders_daily", longReady: "orders_daily", controls: 25 },
   { path: "/w/acme/pipelines/pl_orders/runs/run_3", ready: /^Run of/, longReady: /./, controls: 18 },
   {

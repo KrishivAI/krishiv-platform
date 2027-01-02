@@ -66,6 +66,7 @@ A change or a delete needs `If-Match` with the webhook's version, which is also 
 | `grant.changed`, `grant.revoked` | Permissions on an object change, or a grant is removed. |
 | `role.changed` | A workspace role assignment changes. |
 | `policy.created`, `policy.deleted` | A data policy is created or deleted. |
+| `policy.block_released` | A view that a data policy blocked is released for that policy. |
 | `tag.assignment_changed`, `tag.deleted` | A tag is put on or taken off an object, or deleted. |
 | `membership.ended` | A member leaves the workspace. |
 | `workspace_setting.set` | A workspace setting is set. |

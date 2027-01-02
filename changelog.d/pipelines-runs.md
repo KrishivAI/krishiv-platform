@@ -11,8 +11,6 @@
   engine reports why it chose a full refresh by itself, that is a `full_refresh` event with the reason; none does yet.
 - Added: runs and their events are kept for 30 days. The last run of a pipeline stays longer, and so does the
   last completed run that was of all its datasets together.
-- Changed: a row filter or a column mask that would newly reach a source of a pipeline's dataset is refused with
-  `KRISHIV_POLICY_HAS_DEPENDENT_DATASETS`.
 - Changed: a pipeline with a run under way cannot be deleted.
 - Upgrade: the migration `20261227180000_pipelines_runs` adds the tables of the runs and a
   `connection_id` column to `dataset_sources`, and `20261227211010_pipelines_triggers` adds that of the

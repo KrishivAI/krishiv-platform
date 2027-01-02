@@ -26,7 +26,9 @@ use crate::api::{
     SetPipelineTriggers, StoppedRuns,
 };
 use crate::checks::{internal, object_body, signed_in, workspace_of};
-use crate::dataset_pages::{DatasetRefreshEntry, DatasetState, DatasetUsage, UsageQuery};
+use crate::dataset_pages::{
+    DatasetRefreshEntry, DatasetState, DatasetSummary, DatasetUsage, DatasetsQuery, UsageQuery,
+};
 use crate::pipelines::{ListQuery, PageQuery, Pipelines};
 use crate::record::By;
 
@@ -377,6 +379,33 @@ pub(crate) static UPDATE: RouteEntry = RouteEntry::new(
     answers: &[Answer::json(200, "The run.", schema::<PipelineRun>)],
 });
 
+pub(crate) static DATASETS: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/datasets",
+    WORKSPACE_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.lists(&["full_name", "id"])
+.query(&[
+    QueryParam::optional(
+        "q",
+        "Only those with this text in their full name, in any case: 1 to 320 characters.",
+    ),
+    QueryParam::optional("kind", "Only `materialized_view` or only `streaming_table`."),
+])
+.doc(Doc {
+    operation_id: "list_datasets",
+    summary: "List the materialized views and streaming tables that the caller may see, with how each stands. A page \
+              can hold fewer than asked for, or none, and still name a next page.",
+    request: None,
+    answers: &[Answer::json(
+        200,
+        "A page of materialized views and streaming tables.",
+        page_of::<DatasetSummary>,
+    )],
+});
+
 pub(crate) static DATASET_STATE: RouteEntry = RouteEntry::new(
     Method::Get,
     "/api/v1/w/{ws}/datasets/{full_name}/state",
@@ -522,6 +551,7 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &RESUME,
         &UPDATES,
         &UPDATE,
+        &DATASETS,
         &DATASET_STATE,
         &DATASET_REFRESHES,
         &DATASET_REFRESH,
@@ -885,13 +915,28 @@ fn mount_datasets<S>(
 where
     S: Clone + Send + Sync + 'static,
 {
-    let (state, refreshes, refresh, usage) = (
+    let (list, state, refreshes, refresh, usage) = (
+        pipelines.clone(),
         pipelines.clone(),
         pipelines.clone(),
         pipelines.clone(),
         pipelines.clone(),
     );
     router
+        .mount(
+            &DATASETS,
+            move |caller: Option<Extension<Caller>>,
+                  Path(ws): Path<String>,
+                  RawQuery(raw): RawQuery,
+                  ApiQuery(query): ApiQuery<DatasetsQuery>| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let ws = workspace_of(&ws).map_err(HttpError)?;
+                list.datasets(&caller, ws, &query, raw.as_deref())
+                    .await
+                    .map(|page| ApiJson(page).into_response())
+                    .map_err(HttpError)
+            },
+        )?
         .mount(
             &DATASET_STATE,
             move |caller: Option<Extension<Caller>>,

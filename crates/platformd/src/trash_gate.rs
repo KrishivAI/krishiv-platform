@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 use krishiv_platform_access::decision::{Kind as NodeKind, Node, Outcome, Role, Verb};
 use krishiv_platform_access::grant_read::principal_refs;
 use krishiv_platform_access::grant_routes::principal_party;
+use krishiv_platform_access::policy::dependents::{leaving, placed};
 use krishiv_platform_access::policy::read::applied;
 use krishiv_platform_access::purge::direct_grants;
 use krishiv_platform_access::read::{
@@ -26,6 +27,7 @@ use krishiv_platform_catalog::api::wire::SecurableKind;
 use krishiv_platform_catalog::trash::BoxFuture;
 use krishiv_platform_store::records::audit::PrincipalKind;
 use krishiv_platform_store::{StoreError, TenantTx};
+use krishiv_platform_types::ApiError;
 use uuid::Uuid;
 
 /// The trash's gate over the caller's grants.
@@ -77,6 +79,24 @@ impl TrashGate for TrashGrants {
             let nodes = nodes(workspace, path, foreign);
             applied(tx, workspace, caller.principal_id, &nodes).await
         })
+    }
+
+    fn moving<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        object: Uuid,
+    ) -> BoxFuture<'a, Result<Vec<Uuid>, ApiError>> {
+        Box::pin(leaving(tx, object))
+    }
+
+    fn moved<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        by: Uuid,
+        object: Uuid,
+        before: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<(), ApiError>> {
+        Box::pin(placed(tx, by, object, before))
     }
 
     fn names<'a>(

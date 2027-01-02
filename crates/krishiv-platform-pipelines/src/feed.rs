@@ -38,7 +38,9 @@ const MATCHING: &str = "FROM outbox o LEFT JOIN runs r ON r.org_id = o.org_id \
          OR (t.kind = 'table_updated' AND o.type = 'table.committed' AND o.subject_id = ANY (t.watched_tables) \
              AND o.data->>'branch_id' IS NULL AND NOT EXISTS (SELECT FROM dataset_sources s \
              WHERE s.org_id = t.org_id AND s.workspace_id = t.workspace_id AND s.pipeline_id = t.pipeline_id \
-             AND s.target_table_id = o.subject_id)))";
+             AND s.target_table_id = o.subject_id) AND NOT EXISTS (SELECT FROM pipeline_datasets d \
+             WHERE d.org_id = t.org_id AND d.workspace_id = t.workspace_id AND d.pipeline_id = t.pipeline_id \
+             AND (d.table_id = o.subject_id OR o.subject_id = ANY (d.former_table_ids)))))";
 
 /// What reads the sources of the event triggers.
 #[derive(Clone)]

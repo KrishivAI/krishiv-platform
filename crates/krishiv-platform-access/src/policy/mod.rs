@@ -12,6 +12,7 @@
 //! column have no answer that both owners asked for, so the table is refused ([`Outcome::Deny`]) and the refusal
 //! names both. An expression that no longer passes [`expression::check`] refuses the table as well.
 
+pub(crate) mod blocks;
 pub mod dependents;
 pub mod expression;
 pub mod read;
@@ -152,6 +153,11 @@ pub enum Refused {
         policy: Uuid,
         /// What is wrong with it.
         problem: expression::Problem,
+    },
+    /// A policy on a source blocks this table of a pipeline until its block is released.
+    Blocked {
+        /// The policy.
+        policy: Uuid,
     },
 }
 

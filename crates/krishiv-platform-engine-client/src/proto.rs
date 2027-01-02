@@ -1277,6 +1277,11 @@ message! {
         error_class: String = 4 scalar string,
         /// Whether it was left out because one that it reads failed.
         downstream: bool = 5 scalar bool,
+        /// How it was refreshed: `initial`, `incremental` or `full`; empty before that is known, and from an
+        /// engine that does not send it.
+        refresh_kind: String = 6 scalar string,
+        /// Why in that way, as the engine's codes, the main one first.
+        refresh_reasons: Vec<String> = 7 repeated string,
     }
 }
 
@@ -1699,6 +1704,21 @@ mod tests {
             assert_eq!(literal.encode_to_vec(), bytes);
             assert_eq!(Literal::decode(bytes.as_slice())?, literal);
         }
+        Ok(())
+    }
+
+    /// The engine's numbers: `refresh_kind` is 6 and `refresh_reasons` is 7.
+    #[test]
+    fn a_member_run_tells_how_and_why_it_was_refreshed() -> Result<(), prost::DecodeError> {
+        let run = PipelineMemberRun {
+            member: "m".into(),
+            refresh_kind: "full".into(),
+            refresh_reasons: vec!["a".into(), "b".into()],
+            ..Default::default()
+        };
+        let bytes = b"\x0a\x01m\x32\x04full\x3a\x01a\x3a\x01b";
+        assert_eq!(run.encode_to_vec(), bytes);
+        assert_eq!(PipelineMemberRun::decode(&bytes[..])?, run);
         Ok(())
     }
 }

@@ -4,7 +4,7 @@
 // it off with what each sends; a name that means nothing, or several things; refusals; and every width.
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
-import { nextPoll, NOW, runningClock, stubApi, TAGGED, TAGS, type Overrides } from "./stubs";
+import { nextPoll, NOTHING_AFFECTED, NOW, runningClock, stubApi, TAGGED, TAGS, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 const W = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
@@ -246,4 +246,58 @@ test("the page and its form fit every width, in light and dark", async ({ page }
   const { form, submit } = await assigning(page);
   await submit();
   await fitsEverywhere(page, form, { modal: true });
+});
+
+test.describe("where views are built on the data", () => {
+  const ASK = `${W}/tags/tag_level/affected-views`;
+  const WOULD = { ...NOTHING_AFFECTED, count: 1, views: [{ table: "t1", name: "main.sales.orders_by_day" }] };
+
+  test("putting the tag on names them first, and an edit asks again", async ({ page }) => {
+    const stubs = await open(page, {
+      ...lookup("table"),
+      [`POST ${ASK}`]: { json: WOULD },
+      [`PUT ${ON_ORDER}`]: { json: ORDER },
+    });
+    const { form, submit } = await assigning(page);
+    await form.getByRole("textbox", { name: "Name" }).fill("main.sales.order");
+    await form.getByRole("combobox", { name: "Value" }).selectOption("public");
+    await submit();
+    const proceed = form.getByRole("button", { name: "Continue" });
+    await expect(form.getByRole("list", { name: "Views to be blocked" })).toContainText("main.sales.orders_by_day");
+    await form.getByRole("combobox", { name: "Value" }).selectOption("internal");
+    await expect(proceed).toHaveCount(0);
+    await submit();
+    await proceed.click();
+    await expect(form).toHaveCount(0);
+    const object = "table/tbl_order";
+    expect(sentTo(stubs, "POST", ASK).map((s) => s.request.postDataJSON())).toEqual([
+      { change: "assign", object, value: "public" },
+      { change: "assign", object, value: "internal" },
+    ]);
+    expect(sentTo(stubs, "PUT", ON_ORDER).map((s) => s.request.postDataJSON())).toEqual([{ value: "internal" }]);
+  });
+
+  test("taking it off names them first, and a closed question starts over", async ({ page }) => {
+    const path = `${W}/objects/view/tbl_people/tags/tag_level`;
+    const stubs = await open(page, { [`POST ${ASK}`]: { json: WOULD }, [`DELETE ${path}`]: { status: 204 } });
+    const dialog = page.getByRole("dialog", { name: "Take sensitivity off email in people?" });
+    await choose(page, "email in people", "Take off");
+    await dialog.getByRole("button", { name: "Take off" }).click();
+    await expect(dialog.getByRole("alert")).toContainText("This blocks 1 view");
+    await fitsEverywhere(page, dialog, { modal: true });
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await choose(page, "email in people", "Take off");
+    await expect(dialog.getByRole("alert")).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Take off" }).click();
+    expect(sentTo(stubs, "DELETE", path)).toHaveLength(0);
+    await dialog.getByRole("button", { name: "Continue" }).click();
+    await expect(page.getByRole("status").getByText("Took sensitivity off email in people.")).toBeVisible();
+    expect(sentTo(stubs, "POST", ASK)[0]?.request.postDataJSON()).toEqual({
+      change: "unassign",
+      object: "view/tbl_people",
+      column: "email",
+    });
+    expect(sentTo(stubs, "DELETE", path)).toHaveLength(1);
+  });
 });

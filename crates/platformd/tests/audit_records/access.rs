@@ -5,7 +5,7 @@
 
 use std::error::Error;
 
-use krishiv_platform_types::{PersonId, PlatformId as _, ServicePrincipalId, TeamId};
+use krishiv_platform_types::{PersonId, PlatformId as _, ServicePrincipalId, TableId, TeamId};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -30,7 +30,7 @@ fn each_operation_leaves_its_records() -> TestResult {
 }
 
 /// The served operations of the area that record and need a caller, by name.
-const OPERATIONS: [&str; 21] = [
+const OPERATIONS: [&str; 22] = [
     "add_grants",
     "add_member",
     "add_org_grants",
@@ -43,6 +43,7 @@ const OPERATIONS: [&str; 21] = [
     "delete_tag",
     "delete_tag_policy",
     "explain_access",
+    "release_policy_block",
     "remove_certification",
     "remove_grants",
     "remove_member",
@@ -55,7 +56,7 @@ const OPERATIONS: [&str; 21] = [
 ];
 
 /// No failing call here, and why.
-const WITHOUT_FAILED: [&str; 9] = [
+const WITHOUT_FAILED: [&str; 10] = [
     // `400` for a value the tag does not take, before the write begins; else only an error of ours.
     "assign_tag",
     // `400` for a value, an expression or a team that is not good, and `409` for one policy too many: the access
@@ -67,6 +68,8 @@ const WITHOUT_FAILED: [&str; 9] = [
     "delete_tag_policy",
     // A question it cannot answer (`400`, `404`) leaves none on purpose: only an answer tells what a principal may do.
     "explain_access",
+    // `400` for a reason that is not good and `404` for a block that is not open: the access crate's `tag_routes` tests.
+    "release_policy_block",
     // `404` for an object with no mark; else only an error of ours.
     "remove_certification",
     // `404` for one who is not a member; else only an error of ours.
@@ -146,10 +149,47 @@ async fn requests(run: &mut Run<'_>, tag: &str) -> TestResult {
 
 /// A mark on a table, set and removed.
 async fn certification(run: &mut Run<'_>) -> TestResult {
-    let on = format!("table/{}", certified_table(run.w).await?);
+    let table = certified_table(run.w).await?;
+    let on = format!("table/{table}");
     let body = json!({"status": "certified", "note": "Checked."});
     run.made("set_certification", with(&on, body)).await?;
     run.made("remove_certification", to(&on)).await?;
+    release(run, table).await
+}
+
+/// The release of a view that reads `source` and that a policy blocks.
+async fn release(run: &mut Run<'_>, source: Uuid) -> TestResult {
+    let (policy, block) = (Uuid::now_v7(), Uuid::now_v7());
+    let mut tx = run.w.db.store.workspace(run.w.org, run.w.ws).await?;
+    let view: Uuid = sqlx::query_scalar(
+        "WITH n AS (SELECT gen_random_uuid() AS id), \
+         p AS (INSERT INTO pipelines (org_id, workspace_id, id, name, name_key, owner_principal, storage_uri, \
+                                      current_version_id, created_by, sources_complete) \
+               SELECT $1, $2, id, 'blocked', 'blocked', $3, 's3://b/blocked', id, $3, true FROM n RETURNING id), \
+         v AS (INSERT INTO pipeline_versions (org_id, workspace_id, id, pipeline_id, number, files, source, \
+                                              created_by) \
+               SELECT $1, $2, id, id, 1, '[]', 'api', $3 FROM p) \
+         INSERT INTO pipeline_datasets (org_id, workspace_id, id, pipeline_id, name, kind, policy_block) \
+         SELECT $1, $2, gen_random_uuid(), id, 'd', 'materialized_view', jsonb_build_array(jsonb_build_object( \
+             'id', $6::uuid, 'source', $4::uuid, 'policy', $5::uuid, 'since', now(), 'released_at', NULL)) \
+         FROM p RETURNING id",
+    )
+    .bind(run.w.org)
+    .bind(run.w.ws)
+    .bind(run.w.person)
+    .bind(source)
+    .bind(policy)
+    .bind(block)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let body = json!({
+        "dataset_id": view.to_string(),
+        "source": TableId::from_uuid(source).to_string(),
+        "block_id": block.to_string(),
+        "reason": "Checked with the data office.",
+    });
+    run.made("release_policy_block", with("", body)).await?;
     Ok(())
 }
 

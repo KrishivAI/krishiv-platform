@@ -1652,6 +1652,12 @@ async fn rename_table(
             };
             return Err(scope.refused(&state, &support_id, &asked, no).await);
         }
+        let moves = to.id != from.id;
+        let before = if moves {
+            state.gate.moving(&mut scope.tx, table.id).await?
+        } else {
+            Vec::new()
+        };
         let version = store::rename_table(
             &mut scope.tx,
             &scope.catalog,
@@ -1660,6 +1666,13 @@ async fn rename_table(
             &request.destination.name,
         )
         .await?;
+        if moves {
+            let by = scope.writer.principal;
+            state
+                .gate
+                .moved(&mut scope.tx, by, table.id, &before)
+                .await?;
+        }
         let name = Name::new(NameLevel::Object, &request.destination.name)?;
         let by = scope.by(&support_id);
         trace::done(

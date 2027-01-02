@@ -3,7 +3,7 @@
 //! Grants, roles, governed tags and the members of a workspace.
 
 use axum::http::StatusCode;
-use krishiv_platform_types::{PlatformId, TagId, TagPolicyId};
+use krishiv_platform_types::{PlatformId, TableId, TagId, TagPolicyId};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -21,6 +21,7 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/w/{ws}/shared", Class::Workspace),
     ("/api/v1/w/{ws}/access-requests", Class::Workspace),
     ("/api/v1/w/{ws}/certifications", Class::Workspace),
+    ("/api/v1/w/{ws}/policy-blocks", Class::PolicyBlocks),
     ("/api/v1/w/{ws}/tags", Class::Workspace),
     ("/api/v1/w/{ws}/tags/{tag}", Class::Tag),
     ("/api/v1/w/{ws}/tags/{tag}/assignments", Class::Tag),
@@ -105,6 +106,92 @@ async fn the_other_organizations_tags_are_absent() -> TestResult {
         assert_eq!(status, StatusCode::OK, "GET {uri}: {tag}");
         assert_eq!(tag["key"], json!(key), "{tag}");
         assert!(tag.get("description").is_none_or(Value::is_null), "{tag}");
+    }
+    Ok(())
+}
+
+/// Gives each side a view that reads its table and that a policy blocks; then the other side's source is `404` as an
+/// absent one, to the list and to a release, in the caller's own workspace and in the other side's. The caller's own
+/// list holds its own view only, its release cannot name the other side's view, and both blocks stay open.
+#[tokio::test]
+async fn the_other_organizations_policy_blocks_are_absent() -> TestResult {
+    let w = world().await?;
+    // The same block id on both sides, so that only the organization tells them apart.
+    let (policy, block) = (Uuid::now_v7(), Uuid::now_v7());
+    let mut views = Vec::new();
+    for side in [&w.a, &w.b] {
+        let mut tx = w.db.store.workspace(side.org, side.ws).await?;
+        let view: Uuid = sqlx::query_scalar(
+            "WITH n AS (SELECT gen_random_uuid() AS id), \
+             p AS (INSERT INTO pipelines (org_id, workspace_id, id, name, name_key, owner_principal, storage_uri, \
+                                          current_version_id, created_by) \
+                   SELECT $1, $2, id, 'blocked', 'blocked', $3, 's3://b/blocked', id, $3 FROM n RETURNING id), \
+             v AS (INSERT INTO pipeline_versions (org_id, workspace_id, id, pipeline_id, number, files, source, \
+                                                  created_by) \
+                   SELECT $1, $2, id, id, 1, '[]', 'api', $3 FROM p) \
+             INSERT INTO pipeline_datasets (org_id, workspace_id, id, pipeline_id, name, kind, policy_block) \
+             SELECT $1, $2, gen_random_uuid(), id, 'd', 'materialized_view', jsonb_build_array(jsonb_build_object( \
+                 'id', $6::uuid, 'source', $4::uuid, 'policy', $5::uuid, 'since', now(), 'released_at', NULL)) \
+             FROM p RETURNING id",
+        )
+        .bind(side.org)
+        .bind(side.ws)
+        .bind(side.admin)
+        .bind(side.table)
+        .bind(policy)
+        .bind(block)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        views.push(view);
+    }
+    let absent = Uuid::new_v4();
+    for (me, other, mine, theirs) in [
+        (&w.a, &w.b, views[0], views[1]),
+        (&w.b, &w.a, views[1], views[0]),
+    ] {
+        let list = |ws: &str, source: Uuid| {
+            let source = TableId::from_uuid(source);
+            format!("/api/v1/w/{ws}/policy-blocks?source={source}")
+        };
+        let release = |source: Uuid, view: Uuid| {
+            Some(json!({
+                "dataset_id": view.to_string(),
+                "source": TableId::from_uuid(source).to_string(),
+                "block_id": block.to_string(),
+                "reason": "taken",
+            }))
+        };
+        for ws in [me.ws_id(), other.ws_id()] {
+            let (status, answer) = w.send(me, "GET", &list(&ws, other.table), None).await?;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{answer}");
+            let (status, none) = w.send(me, "GET", &list(&ws, absent), None).await?;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{none}");
+            assert_eq!(error_shape(&answer), error_shape(&none));
+            assert!(leaks(&none, other).is_empty(), "{none}");
+
+            let uri = format!("/api/v1/w/{ws}/policy-blocks:release");
+            let (status, answer) = w
+                .send(me, "POST", &uri, release(other.table, theirs))
+                .await?;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{answer}");
+            let (status, none) = w.send(me, "POST", &uri, release(absent, theirs)).await?;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{none}");
+            assert_eq!(error_shape(&answer), error_shape(&none));
+        }
+        // The caller's own source opens nothing of the other side either.
+        let uri = format!("/api/v1/w/{}/policy-blocks:release", me.ws_id());
+        let (status, answer) = w.send(me, "POST", &uri, release(me.table, theirs)).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{answer}");
+
+        let (status, own) = w
+            .send(me, "GET", &list(&me.ws_id(), me.table), None)
+            .await?;
+        assert_eq!(status, StatusCode::OK, "{own}");
+        let text = own.to_string();
+        assert!(text.contains(&mine.to_string()), "{own}");
+        assert!(!text.contains(&theirs.to_string()), "{own}");
+        assert!(leaks(&own, other).is_empty(), "{own}");
     }
     Ok(())
 }

@@ -17,7 +17,7 @@ mod deployed;
 use axum::http::StatusCode;
 use common::{ALL, Answer, Fallible, Workspace, pipelines, send};
 use deployed::Case;
-use krishiv_platform_types::{PipelineUpdateId, PlatformId as _};
+use krishiv_platform_types::{PipelineUpdateId, PlatformId as _, TableId, TagPolicyId};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -53,8 +53,9 @@ async fn refreshed(case: &Case, hours: i32, state: &str) -> Fallible<PipelineUpd
     .execute(&mut *tx)
     .await?;
     sqlx::query(
-        "INSERT INTO table_refreshes (org_id, workspace_id, update_id, dataset_name, dataset_id, state, method)
-         SELECT org_id, workspace_id, $1, name, id, $2, 'full' FROM pipeline_datasets WHERE name = 'orders'",
+        "INSERT INTO table_refreshes (org_id, workspace_id, update_id, dataset_name, dataset_id, state, method,
+                                      reason, reasons)
+         SELECT org_id, workspace_id, $1, name, id, $2, 'full', 'a', '{a,b}' FROM pipeline_datasets WHERE name = 'orders'",
     )
     .bind(update)
     .bind(state)
@@ -144,6 +145,44 @@ async fn a_deployed_dataset_tells_its_state_and_its_pipeline() -> Fallible<()> {
     assert_eq!(answer.body["filled"], false);
     assert_eq!(answer.body["refreshing"], false);
     assert_eq!(answer.body["pipeline"]["id"], case.id.as_str());
+    assert_eq!(answer.body["pipeline"]["dataset"], "orders");
+    assert_eq!(answer.body["pipeline"]["may_run"], true);
+
+    // Who may only read the pipeline is told so: a run needs the right to change it.
+    let reader = case.fake.app(&case.db, case.place.person(), &["read"])?;
+    let seen = send(&reader, "GET", &page(&case, "state"), None).await?;
+    assert_eq!(seen.status, StatusCode::OK, "{:?}", seen.body);
+    assert_eq!(seen.body["pipeline"]["may_run"], false);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_pipeline_that_takes_no_run_offers_none_to_who_may_change_it() -> Fallible<()> {
+    let case = Case::new().await?;
+    case.deployed().await?;
+    in_the_catalog(&case).await?;
+    for (change, may_run) in [
+        ("mode = 'continuous'", false),
+        ("mode = 'triggered'", true),
+        ("deleted_at = now()", false),
+    ] {
+        let mut tx = case
+            .db
+            .store
+            .workspace(case.place.org, case.place.ws)
+            .await?;
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE pipelines SET {change}"
+        )))
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let state = get(&case, "state").await?;
+        assert_eq!(state.body["pipeline"]["may_run"], may_run, "{change}");
+        let list = listed(&case, "").await?;
+        let item = &list.body["items"][0];
+        assert_eq!(item["pipeline"]["may_run"], may_run, "{change}");
+    }
     Ok(())
 }
 
@@ -163,6 +202,76 @@ async fn the_state_needs_a_right_on_the_table_and_names_the_pipeline_only_to_its
     case.fake.world().rights = Some((false, false, false));
     let refused = send(&stranger, "GET", &path, None).await?;
     assert_eq!(refused.status, StatusCode::NOT_FOUND);
+    Ok(())
+}
+
+/// Writes two blocks on `orders` by the table of `orders` itself, which stands for a source: one is released.
+async fn blocked(case: &Case, policy: Uuid) -> Fallible<()> {
+    let source = case.fake.world().tables["orders"];
+    let mut tx = case
+        .db
+        .store
+        .workspace(case.place.org, case.place.ws)
+        .await?;
+    sqlx::query(
+        "UPDATE pipeline_datasets SET policy_block = jsonb_build_array(
+             jsonb_build_object('id', gen_random_uuid(), 'source', $1::uuid, 'policy', gen_random_uuid(), 'since', now(), 'released_at', now()),
+             jsonb_build_object('id', $2::uuid, 'source', $1::uuid, 'policy', $2::uuid, 'since', now(), 'released_at', NULL))
+         WHERE name = 'orders'",
+    )
+    .bind(source)
+    .bind(policy)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_state_lists_the_open_blocks_and_names_the_source_only_to_who_sees_it() -> Fallible<()>
+{
+    let case = Case::new().await?;
+    case.deployed().await?;
+    in_the_catalog(&case).await?;
+    let free = get(&case, "state").await?;
+    assert_eq!(free.body["blocks"], serde_json::json!([]));
+
+    let policy = Uuid::now_v7();
+    blocked(&case, policy).await?;
+    let source = case.fake.world().tables["orders"];
+    for manage in [true, false] {
+        case.fake.world().rights = Some((true, false, manage));
+        let answer = get(&case, "state").await?;
+        assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+        assert_eq!(answer.text("state")?, "blocked_by_policy");
+        let blocks = answer.body["blocks"].as_array().ok_or("no blocks")?;
+        assert_eq!(blocks.len(), 1, "{blocks:?}");
+        assert_eq!(blocks[0]["source"], TableId::from_uuid(source).to_string());
+        assert_eq!(blocks[0]["source_name"], "main.sales.orders");
+        assert_eq!(
+            blocks[0]["policy"],
+            TagPolicyId::from_uuid(policy).to_string()
+        );
+        assert_eq!(blocks[0]["may_release"], manage);
+    }
+
+    // A source that is not in the catalog any more, or that the caller may not see, is counted and not named.
+    let mut tx = case
+        .db
+        .store
+        .workspace(case.place.org, case.place.ws)
+        .await?;
+    sqlx::query("UPDATE objects SET deleted_at = now(), purge_after = now() WHERE name = 'orders'")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let answer = get(&case, "state").await?;
+    let blocks = answer.body["blocks"].as_array().ok_or("no blocks")?;
+    assert_eq!(blocks.len(), 1, "{blocks:?}");
+    assert_eq!(blocks[0].get("source"), None);
+    assert_eq!(blocks[0].get("source_name"), None);
+    assert_eq!(blocks[0].get("policy"), None);
+    assert_eq!(blocks[0]["may_release"], false);
     Ok(())
 }
 
@@ -260,6 +369,8 @@ async fn the_refreshes_are_listed_newest_first_and_by_page() -> Fallible<()> {
     let one = get(&case, &format!("refreshes/{second}")).await?;
     assert_eq!(one.text("state")?, "failed");
     assert_eq!(one.text("method")?, "full");
+    assert_eq!(one.text("reason")?, "a");
+    assert_eq!(one.body["reasons"], serde_json::json!(["a", "b"]));
     assert_eq!(
         get(&case, &format!("refreshes/{old}")).await?.status,
         StatusCode::OK
@@ -398,5 +509,148 @@ async fn another_organization_reads_no_page_of_a_dataset() -> Fallible<()> {
             );
         }
     }
+    Ok(())
+}
+
+/// The list of the workspace, with `query` after its `?`.
+async fn listed(case: &Case, query: &str) -> Fallible<Answer> {
+    let path = case.place.path("").replace("/pipelines", "/datasets");
+    let path = path.trim_end_matches('/');
+    send(&case.owner, "GET", &format!("{path}?{query}"), None).await
+}
+
+fn names(answer: &Answer) -> Vec<&str> {
+    let items = answer.body["items"].as_array();
+    items
+        .into_iter()
+        .flatten()
+        .filter_map(|item| item["full_name"].as_str())
+        .collect()
+}
+
+#[tokio::test]
+async fn the_list_names_what_the_caller_sees_and_its_use_to_who_manages_it() -> Fallible<()> {
+    let case = Case::new().await?;
+    case.deployed().await?;
+    in_the_catalog(&case).await?;
+    let mut tx = case
+        .db
+        .store
+        .workspace(case.place.org, case.place.ws)
+        .await?;
+    sqlx::query(
+        "INSERT INTO dataset_usage_daily (org_id, workspace_id, dataset_id, day, refresh_compute_ms, reads)
+         SELECT org_id, workspace_id, id, (now() AT TIME ZONE 'UTC')::date - back, ms, reads FROM pipeline_datasets,
+             (VALUES (0, 10::bigint, 3::bigint), (1, 5, NULL), (40, 1000, 1000)) v (back, ms, reads)
+         WHERE name = 'orders'",
+    )
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let list = listed(&case, "").await?;
+    assert_eq!(list.status, StatusCode::OK, "{:?}", list.body);
+    assert_eq!(names(&list), ["main.sales.orders"]);
+    let item = &list.body["items"][0];
+    assert_eq!(item["state"], "not_filled");
+    assert_eq!(item["pipeline"]["id"], case.id.as_str());
+    assert_eq!(
+        item["usage"],
+        serde_json::json!({"refresh_compute_ms": 15, "reads": 3, "days_known": 1})
+    );
+
+    // Who only sees that it exists is told neither its use nor its pipeline.
+    let stranger = case.fake.app(&case.db, case.place.person(), &[])?;
+    let path = case.place.path("").replace("/pipelines", "/datasets");
+    let path = path.trim_end_matches('/');
+    case.fake.world().rights = Some((true, false, false));
+    let seen = send(&stranger, "GET", path, None).await?;
+    assert_eq!(names(&seen), ["main.sales.orders"]);
+    assert_eq!(seen.body["items"][0].get("usage"), None);
+    assert_eq!(seen.body["items"][0].get("pipeline"), None);
+
+    case.fake.world().rights = Some((false, false, false));
+    assert!(names(&send(&stranger, "GET", path, None).await?).is_empty());
+    case.fake.world().rights = None;
+    case.fake.world().hidden.push("orders".to_owned());
+    assert!(names(&listed(&case, "").await?).is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_list_is_by_name_and_page_and_a_token_tells_no_hidden_name() -> Fallible<()> {
+    let case = Case::new().await?;
+    case.deployed().await?;
+    in_the_catalog(&case).await?;
+    // Two more datasets, before and after the streaming table `orders` by name.
+    for (name, kind) in [("alpha", "streaming_table"), ("zeta", "materialized_view")] {
+        let table = Uuid::now_v7();
+        let mut tx = case
+            .db
+            .store
+            .workspace(case.place.org, case.place.ws)
+            .await?;
+        sqlx::query(
+            "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id,
+                                  created_by)
+             SELECT org_id, workspace_id, $1, schema_id, kind, ns_class, $2, $2, owner_id, created_by
+             FROM objects WHERE name = 'orders'",
+        )
+        .bind(table)
+        .bind(name)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO pipeline_datasets (org_id, workspace_id, id, pipeline_id, name, kind, table_id)
+             SELECT org_id, workspace_id, gen_random_uuid(), pipeline_id, $1, $2, $3
+             FROM pipeline_datasets WHERE name = 'orders'",
+        )
+        .bind(name)
+        .bind(kind)
+        .bind(table)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        case.fake.world().tables.insert(name.to_owned(), table);
+    }
+    let all = ["main.sales.alpha", "main.sales.orders", "main.sales.zeta"];
+    assert_eq!(names(&listed(&case, "").await?), all);
+    assert_eq!(names(&listed(&case, "q=ORD").await?), all[1..2]);
+    assert_eq!(
+        names(&listed(&case, "kind=streaming_table").await?),
+        all[..2]
+    );
+    assert_eq!(
+        listed(&case, "kind=table").await?.status,
+        StatusCode::BAD_REQUEST
+    );
+
+    case.fake.world().hidden.push("orders".to_owned());
+    let mut read = Vec::new();
+    let mut query = "page_size=1".to_owned();
+    for _ in 0..3 {
+        let page = listed(&case, &query).await?;
+        assert_eq!(page.status, StatusCode::OK, "{:?}", page.body);
+        read.extend(names(&page).into_iter().map(str::to_owned));
+        let Some(token) = page.body["next_page_token"].as_str() else {
+            break;
+        };
+        let bytes: Vec<u8> = (0..token.len() / 2)
+            .filter_map(|i| u8::from_str_radix(&token[2 * i..2 * i + 2], 16).ok())
+            .collect();
+        assert!(!String::from_utf8_lossy(&bytes).contains("sales"));
+        query = format!("page_size=1&page_token={token}");
+    }
+    assert_eq!(read, [all[0], all[2]]);
+
+    let other = Workspace::make(&case.db, "other").await?;
+    let theirs = case.fake.app(&case.db, other.person(), ALL)?;
+    let there = other.path("").replace("/pipelines", "/datasets");
+    let none = send(&theirs, "GET", there.trim_end_matches('/'), None).await?;
+    assert_eq!(none.status, StatusCode::OK);
+    assert!(names(&none).is_empty());
+    let ours = case.place.path("").replace("/pipelines", "/datasets");
+    let crossed = send(&theirs, "GET", ours.trim_end_matches('/'), None).await?;
+    assert!(names(&crossed).is_empty(), "{:?}", crossed.body);
     Ok(())
 }

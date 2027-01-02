@@ -136,6 +136,37 @@ to see one step more. On a phone only the table is shown.
 list cannot be read, the console says so and you can go on without it. What can be undone is under
 [Bring back something that was dropped](#bring-back-something-that-was-dropped).
 
+### Materialized views and streaming tables
+
+The **Updates** tab shows whether the data is up to date, when it was last updated, and which pipeline does that.
+**Update now** starts a run of that pipeline for this dataset only. You need access to the pipeline to see its name, and
+`WRITE` on it for the button. **Last updates** lists the last 30 days: when, how it was done, how long it took, and why it was done that way or
+why it failed. You need `READ` on the dataset to see that list.
+
+| State | Meaning |
+|---|---|
+| Up to date | Nothing it reads has changed since the last update |
+| Behind its sources | Something it reads has changed since |
+| Updating now | A run is updating it, or is about to |
+| The last update failed | It still has the data of the last good update |
+| Paused | Its pipeline is paused |
+| Not filled yet | No update has filled it |
+| Stopped by an access policy | A policy on data it reads applies to it too, see below |
+| Loaded | It was filled, but the platform cannot see whether its source changed since |
+
+A row filter or a column mask that is put on data after a view was built on it **blocks** the view: its rows were
+computed without the policy. Only people who may read all of that data can still read the view, and it is not updated.
+The tab lists each block with the data the policy is on. Someone with `MANAGE` on that data can select **Release** and
+give a reason, which the audit log keeps. Everyone who may read the view can then read it again, with rows and values
+that the policy hides in the data itself. A view with two blocks stays blocked until both are released. Deleting the
+policy does not release it.
+
+| How it was done | Meaning |
+|---|---|
+| First fill | It was empty |
+| Only what changed | Only the changes of its sources were worked in |
+| Computed in full | The whole query ran again. The reason comes from the engine. |
+
 ### Views and functions
 
 The **Definition** tab of a view shows its SQL, once for each SQL dialect it was saved in. You need `READ` on the view

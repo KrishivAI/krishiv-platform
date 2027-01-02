@@ -1328,6 +1328,14 @@ export const SCHEMAS: Record<string, unknown> = {
   cat_samples: { items: [] },
 };
 
+export const NOTHING_AFFECTED: components["schemas"]["AffectedViews"] = {
+  count: 0,
+  views: [],
+  uncovered_count: 0,
+  uncovered: [],
+  credentials_valid_seconds: 900,
+};
+
 /** The workspace's governed tags: one with a list of values, one that takes none. */
 export const TAGS = {
   items: [
@@ -3169,6 +3177,9 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
     return { items: [] };
   if (method === "POST" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain")
     return explained(request.postDataJSON());
+  // Asked before a tag or a policy is changed: nothing is built on the data.
+  if (method === "POST" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tags/tag_level/affected-views")
+    return NOTHING_AFFECTED;
   if (method === "PATCH" && path === "/api/v1/me") return { ...ME, ...request.postDataJSON(), version: 2 };
   if (method === "POST" && path === "/api/v1/me/credentials/totp:begin")
     return {

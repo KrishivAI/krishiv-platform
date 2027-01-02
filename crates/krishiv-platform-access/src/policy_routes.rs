@@ -10,8 +10,8 @@
 //! ([`crate::policy::expression::check`]), and `except_teams` names teams of the organization. A policy is never
 //! changed: it is deleted and made again.
 //!
-//! A policy that would reach a table whose rows a pipeline has copied is refused with a `409`
-//! ([`crate::policy::dependents`]).
+//! A policy that reaches a table whose rows a pipeline has copied blocks the pipeline's view until the block is released
+//! ([`crate::policy::dependents`], [`crate::policy_block_routes`]).
 //!
 //! Each change writes one `policy.create` or `policy.delete` record, whose object is the tag and whose details carry
 //! the policy, and raises the workspace's permission version with one `policy.created` or `policy.deleted` event,
@@ -71,7 +71,7 @@ pub struct TagPolicyRoutes {
 }
 
 /// A checked [`NewTagPolicy`].
-struct New {
+pub(crate) struct New {
     value: Option<String>,
     kind: TagPolicyKind,
     expression: String,
@@ -115,7 +115,7 @@ fn invalid(field: &str, why: impl Into<String>) -> ApiError {
 }
 
 /// `body` as far as it can be checked without the tag.
-fn checked(body: NewTagPolicy) -> Result<New, ApiError> {
+pub(crate) fn checked(body: NewTagPolicy) -> Result<New, ApiError> {
     expression::check(body.kind.into(), &body.expression)
         .map_err(|p| invalid("expression", p.to_string()))?;
     if body.except_teams.len() > MAX_TEAMS {
@@ -354,7 +354,7 @@ impl TagPolicyRoutes {
     }
 }
 
-/// [`insert`], refused when the policy reaches a table that pipelines have copied.
+/// [`insert`], and blocks the datasets that hold rows of a table the policy reaches.
 async fn insert_watched(
     tx: &mut TenantTx,
     workspace: Uuid,
@@ -365,12 +365,12 @@ async fn insert_watched(
 ) -> Result<TagPolicy, ApiError> {
     let watch = Watch::policy(tx, tag.0).await?;
     let made = insert(tx, workspace, tag, id, new, by).await?;
-    watch.check(tx).await?;
+    watch.block(tx, by).await?;
     Ok(made)
 }
 
 /// Writes `new` as the policy `id` of the locked `tag`.
-async fn insert(
+pub(crate) async fn insert(
     tx: &mut TenantTx,
     workspace: Uuid,
     tag: &Row,

@@ -30,8 +30,9 @@
 //! what carries it, so either also raises the workspace's permission version and writes one
 //! `tag.assignment_changed` event, in the same transaction.
 //!
-//! A write that would bring one of the tag's policies to a table whose rows a pipeline has copied is refused with a
-//! `409` ([`crate::policy::dependents`]); so is a `DELETE` that lets the assignment of the schema or catalog do so.
+//! A write that brings one of the tag's policies to a table whose rows a pipeline has copied blocks the pipeline's view
+//! until the block is released ([`crate::policy::dependents`]); so does a `DELETE` that lets the assignment of the
+//! schema or catalog do so.
 //!
 //! **Listing a tag's assignments** needs `USE` on the tag (else the `404` of a tag that is not there) and holds
 //! only the objects the caller sees (`GrantRoutes::visible`), by `(assigned_at, id)`, in rounds of
@@ -63,7 +64,7 @@ use crate::decide::failure;
 use crate::decision::{Kind, Node, Outcome, Verb};
 use crate::grant_read::{Named, principal_refs};
 use crate::grant_routes::{GrantRoutes, hidden, problem, signed_in, workspace_of};
-use crate::policy::dependents::Watch;
+use crate::policy::dependents::{Watch, Would};
 use crate::read::{decide_many_in, lock_permissions, lock_principal};
 use crate::shared::{ROUND, ROUNDS};
 use crate::tag_routes::{MAX_WORD, Refusal, TagRoutes, db, denied, has_control, tag_nodes, tag_of};
@@ -334,6 +335,73 @@ impl TagAssignmentRoutes {
         Ok((tx, Allowed { tag, path }))
     }
 
+    /// What putting `tag` on `object` (`<type>/<id>`) or its column, with the value of `body`, would bring a policy to;
+    /// with `remove`, taking it off. Decided as the write is, and taken back.
+    pub(crate) async fn would(
+        &self,
+        caller: Caller,
+        recorder: &Recorder,
+        (workspace, object, wire): (Uuid, &str, &str),
+        body: TagAssignmentBody,
+        remove: bool,
+    ) -> Result<(TenantTx, Would), ApiError> {
+        let (kind, id) = object.split_once('/').unwrap_or((object, ""));
+        let target = target_of(kind, id, body.column.as_deref())?;
+        let entry = if remove {
+            &tags::TAG_UNASSIGN
+        } else {
+            &tags::TAG_ASSIGN
+        };
+        let (mut tx, allowed) = self
+            .allowed(caller, recorder, (workspace, wire), &target, entry)
+            .await?;
+        let node = allowed
+            .path
+            .last()
+            .map_or("", |n| n.node.id.as_str())
+            .to_owned();
+        let watch = Watch::assignment(&mut tx, allowed.tag.0).await?;
+        let before = Watch::tables(&mut tx, allowed.tag.0).await?;
+        sqlx::query("SAVEPOINT would")
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
+        if remove {
+            sqlx::query(
+                "DELETE FROM tag_assignments WHERE tag_id = $1 AND object_type = $2 AND object_id = $3 \
+                 AND column_name = $4",
+            )
+            .bind(allowed.tag.0)
+            .bind(target.kind.word())
+            .bind(&node)
+            .bind(&target.column)
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
+        } else {
+            let value = value_of(&allowed.tag, body.value.as_deref().map(nfc))?;
+            let put = Put {
+                tag: allowed.tag.0,
+                kind: target.kind.word(),
+                object_id: &node,
+                column: &target.column,
+                value: &value,
+            };
+            put_row(&mut tx, caller, workspace, &put).await?;
+        }
+        let would = watch.would(&mut tx, &before).await?;
+        sqlx::query("ROLLBACK TO SAVEPOINT would")
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
+        Ok((tx, would))
+    }
+
+    /// The routes the objects of a tag are resolved with, and the tags'.
+    pub(crate) const fn parts(&self) -> (&TagRoutes, &GrantRoutes) {
+        (&self.tags, &self.objects)
+    }
+
     /// `PUT …/objects/{type}/{id}/tags/{tag}`.
     async fn assign(
         &self,
@@ -452,6 +520,7 @@ impl TagAssignmentRoutes {
         let mut attempt = Attempt::begin(tx).await.map_err(|e| e.0)?;
         let (value, removed) = take_off(
             attempt.tx(),
+            caller.principal_id,
             allowed.tag.0,
             (target.kind.word(), &node_id, &target.column),
         )
@@ -687,7 +756,7 @@ async fn put_row(
     Ok((row, true))
 }
 
-/// [`put_row`], refused when it brings a policy to a table that pipelines have copied.
+/// [`put_row`], and blocks the datasets that hold rows of a table it brings a policy to.
 async fn put_watched(
     tx: &mut TenantTx,
     caller: Caller,
@@ -697,16 +766,17 @@ async fn put_watched(
     let watch = Watch::assignment(tx, put.tag).await?;
     let made = put_row(tx, caller, workspace, put).await?;
     if made.1 {
-        watch.check(tx).await?;
+        watch.block(tx, caller.principal_id).await?;
     }
     Ok(made)
 }
 
 /// Takes `tag` off the object or the column `on` (type, id, column): the value it had there (empty for none, kept for
-/// the record of a refusal), and whether it was there. Refused when the assignment above it then brings a policy to a
-/// table that pipelines have copied.
+/// the record of a refusal), and whether it was there. Blocks the datasets that hold rows of a table to which the
+/// assignment above it then brings a policy.
 async fn take_off(
     tx: &mut TenantTx,
+    by: Uuid,
     tag: Uuid,
     on: (&str, &str, &str),
 ) -> (String, Result<bool, ApiError>) {
@@ -726,7 +796,7 @@ async fn take_off(
     .await
     .map_err(db);
     match removed {
-        Ok(Some(value)) => (value, watch.check(tx).await.map(|()| true)),
+        Ok(Some(value)) => (value, watch.block(tx, by).await.map(|()| true)),
         Ok(None) => (String::new(), Ok(false)),
         Err(error) => (String::new(), Err(error)),
     }

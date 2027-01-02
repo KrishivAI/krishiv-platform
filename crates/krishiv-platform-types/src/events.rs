@@ -181,6 +181,7 @@ const CONSOLE_ROUTES: &[&str] = &[
     "/w/{ws}/notebooks/{file}",
     "/w/{ws}/onboarding",
     "/w/{ws}/pipelines",
+    "/w/{ws}/pipelines/views",
     "/w/{ws}/pipelines/{pipeline}",
     "/w/{ws}/pipelines/{pipeline}/edit",
     "/w/{ws}/pipelines/{pipeline}/runs/{run}",

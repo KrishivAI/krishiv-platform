@@ -7,6 +7,12 @@ use super::Class;
 /// The public `GET`s of the area, classified.
 pub(crate) const CLASSES: &[(&str, Class)] = &[
     (
+        "/api/v1/w/{ws}/datasets",
+        Class::NotInSuite(
+            "pipelines: the module's `tests/dataset_pages.rs` has the two organizations",
+        ),
+    ),
+    (
         "/api/v1/w/{ws}/datasets/{full_name}/state",
         Class::NotInSuite(
             "pipelines: the module's `tests/dataset_pages.rs` has the two organizations",

@@ -106,11 +106,16 @@ pub enum IcebergError {
     #[error("{0}")]
     PrincipalRequired(&'static str),
     /// A row filter or a column mask applies to the caller's read of this table, and an Iceberg client would get
-    /// its files whole.
+    /// its files whole. Or one on a table it is made from blocks it.
     #[error(
-        "a row filter or a column mask applies to your reads of `{0}`, so its files are not handed out; read it through a compute"
+        "a row filter or a column mask applies to your reads of `{0}` or of a table it is made from, so its files are not handed out"
     )]
     PolicyRequiresEngine(String),
+    /// A commit to a table of a pipeline that a policy on one of its sources blocks, or blocked since the run started.
+    #[error(
+        "a new row filter or column mask reached a table this one is made from, so it takes no rows that were read before"
+    )]
+    PolicyBlocked,
     /// The admission gate refused the commit.
     #[error("{0}")]
     Admission(#[from] AdmissionRefusal),
@@ -265,6 +270,7 @@ impl IcebergError {
             | Self::ViewOwnerOnly(_)
             | Self::PrincipalRequired(_)
             | Self::PolicyRequiresEngine(_)
+            | Self::PolicyBlocked
             | Self::KeyRefused => 403,
             Self::TooManyKeys { .. } => 429,
             Self::KeysUnavailable(_) => 503,
@@ -315,6 +321,7 @@ impl IcebergError {
             | Self::Forbidden(_)
             | Self::PrincipalRequired(_)
             | Self::PolicyRequiresEngine(_)
+            | Self::PolicyBlocked
             | Self::KeyRefused
             | Self::ViewOwnerOnly(_)
             | Self::Hook(_) => "ForbiddenException",
@@ -346,6 +353,7 @@ impl IcebergError {
             Self::CommitDeadline => Some("KRISHIV_COMMIT_DEADLINE"),
             Self::PrincipalRequired(_) => Some(PRINCIPAL_REQUIRED),
             Self::PolicyRequiresEngine(_) => Some("KRISHIV_POLICY_REQUIRES_ENGINE"),
+            Self::PolicyBlocked => Some("KRISHIV_DATASET_BLOCKED"),
             Self::KeyRefused => Some("KRISHIV_STORAGE_KEY_REFUSED"),
             Self::MetricViewTooLarge(_) => Some("KRISHIV_METRIC_VIEW_TOO_LARGE"),
             Self::KeysUnavailable(_) => Some("KRISHIV_STORAGE_KEYS_UNAVAILABLE"),
@@ -574,6 +582,7 @@ mod tests {
                 "CommitFailedException",
             ),
             (IcebergError::NotAuthorized, 401, "NotAuthorizedException"),
+            (IcebergError::PolicyBlocked, 403, "ForbiddenException"),
             (
                 IcebergError::Forbidden("no".into()),
                 403,

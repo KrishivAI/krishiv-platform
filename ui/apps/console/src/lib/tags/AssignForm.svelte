@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- Puts a tag on data named by its full name, or changes the value where the tag already is. -->
+<!-- Puts a tag on data named by its full name, or changes the value where the tag already is. Where that
+     blocks views, the form says which first, and saves when it is sent again. -->
 <script lang="ts">
   import { createMutation, useQueryClient } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
@@ -9,6 +10,8 @@
   import Field from "#lib/ui/Field.svelte";
   import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import Affected from "./Affected.svelte";
+  import { affectedBy, type AffectedViews, goOn } from "./affected.ts";
   import {
     assignBody,
     type AssignProblems,
@@ -89,10 +92,25 @@
     return undefined;
   }
 
+  const asked = (): Asked => ({
+    name: draft.object.trim(),
+    which,
+    column: draft.column,
+    body: assignBody(draft, tag, at),
+  });
+  /** What the form that was last sent would block. An edit makes it another change, which is asked about again. */
+  let shown = $state.raw<{ of: string; would: AffectedViews } | undefined>();
+  const would = $derived(shown?.of === JSON.stringify(asked()) ? shown.would : undefined);
+
   const save = createMutation(() => ({
-    mutationFn: async (asked: Asked) => {
+    mutationFn: async ({ asked, seen }: { asked: Asked; seen: boolean }) => {
       const on = await target(asked);
-      return on ? assignTag(ws, tag.id, on, asked.body) : undefined;
+      if (!on) return undefined;
+      const object = `${on.kind}/${on.id}`;
+      const blocks = seen ? undefined : await affectedBy(ws, tag.id, { change: "assign", object, ...asked.body });
+      if (!blocks) return assignTag(ws, tag.id, on, asked.body);
+      shown = { of: JSON.stringify(asked), would: blocks };
+      return undefined;
     },
     onSuccess: (now: TagAssignment | undefined) => {
       if (!now) return;
@@ -106,14 +124,14 @@
   function submit() {
     wrong = assignProblems(draft, tag);
     if (Object.keys(wrong).length > 0) return;
-    save.mutate({ name: draft.object.trim(), which, column: draft.column, body: assignBody(draft, tag, at) });
+    save.mutate({ asked: asked(), seen: would !== undefined });
   }
 </script>
 
 <FormDialog
   open
   title={at ? m.changeTitle({ place }) : m.assignTitle({ key: tag.key })}
-  action={save.isPending ? m.saving() : at ? m.save() : m.assign()}
+  action={save.isPending ? m.saving() : would ? goOn() : at ? m.save() : m.assign()}
   busy={save.isPending}
   onsubmit={submit}
   {onclose}
@@ -175,6 +193,7 @@
       {/snippet}
     </Field>
   {/if}
+  {#if would}<Affected {would} />{/if}
 </FormDialog>
 
 {#snippet notice()}

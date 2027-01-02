@@ -27,7 +27,11 @@ use krishiv_platform_access::grant_read::Named;
 use krishiv_platform_access::grant_routes::{
     GrantRoutes, Listed, ListedFuture, ObjectPath, PathFuture, mount_grants, workspace_named,
 };
+use krishiv_platform_access::policy::dependents::{leaving, placed};
 use krishiv_platform_access::policy::{Outcome, Refused, RowColumnPolicy, read};
+use krishiv_platform_access::policy_block_routes::{
+    AFFECTED_VIEWS, POLICY_BLOCK_RELEASE, POLICY_BLOCKS, PolicyBlockRoutes, mount_policy_blocks,
+};
 use krishiv_platform_access::policy_routes::{TagPolicyRoutes, mount_tag_policies};
 use krishiv_platform_access::purge::purge_grants;
 use krishiv_platform_access::tag_assignment_routes::{TagAssignmentRoutes, mount_tag_assignments};
@@ -40,7 +44,7 @@ use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteTable}
 use krishiv_platform_store::Store;
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::{
-    PersonId, PlatformId, ServicePrincipalId, TagId, TagPolicyId, TeamId, WorkspaceId,
+    PersonId, PlatformId, ServicePrincipalId, TableId, TagId, TagPolicyId, TeamId, WorkspaceId,
 };
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -69,8 +73,10 @@ impl ObjectPath for TableObject {
     ) -> PathFuture<'a> {
         Box::pin(async move {
             let id = id
-                .parse::<Uuid>()
+                .parse::<TableId>()
+                .map(|id| id.as_uuid())
                 .ok()
+                .or_else(|| id.parse::<Uuid>().ok())
                 .filter(|id| self.tables.contains(id));
             Ok(id.map(|id| {
                 vec![
@@ -262,6 +268,9 @@ impl World {
             &tags::TAG_POLICIES,
             &tags::TAG_POLICY_CREATE,
             &tags::TAG_POLICY_DELETE,
+            &AFFECTED_VIEWS,
+            &POLICY_BLOCKS,
+            &POLICY_BLOCK_RELEASE,
             &grants::GRANTS,
             &grants::GRANT_ADD,
             &grants::GRANT_REMOVE,
@@ -295,8 +304,9 @@ impl World {
         let certification_routes =
             CertificationRoutes::new(tag_routes.clone(), grant_routes.clone());
         let router = mount_certifications(router, &certification_routes)?;
-        let router =
-            mount_tag_assignments(router, &TagAssignmentRoutes::new(tag_routes, grant_routes))?;
+        let assignments = TagAssignmentRoutes::new(tag_routes, grant_routes);
+        let router = mount_tag_assignments(router, &assignments)?;
+        let router = mount_policy_blocks(router, &PolicyBlockRoutes::new(assignments))?;
         Ok(router.finish((), FrameConfig::default())?)
     }
 
@@ -1642,6 +1652,15 @@ impl World {
         who: Uuid,
         table: usize,
     ) -> Result<(Outcome, Vec<Uuid>), Box<dyn Error>> {
+        self.outcome_of(who, self.tables[table]).await
+    }
+
+    /// As [`Self::outcome`], for the table with the id `table`.
+    async fn outcome_of(
+        &self,
+        who: Uuid,
+        table: Uuid,
+    ) -> Result<(Outcome, Vec<Uuid>), Box<dyn Error>> {
         let node = |kind, id| Node {
             kind,
             id,
@@ -1649,7 +1668,7 @@ impl World {
         };
         let path = [
             node(Kind::Workspace, self.ws.to_string()),
-            node(Kind::Table, self.table(table)),
+            node(Kind::Table, table.to_string()),
         ];
         let mut tx = self.db.store.workspace(self.org, self.ws).await?;
         let outcome = read::decide(&mut tx, self.ws, who, &path).await?;
@@ -2120,19 +2139,84 @@ async fn the_reserved_tag_is_not_made_changed_assigned_or_given_a_policy() -> Te
     Ok(())
 }
 
+/// What a dataset reads in a test.
+enum From<'a> {
+    /// A table of the world.
+    Table(usize),
+    /// A folder.
+    Path(&'a str),
+    /// A table by its id.
+    Id(Uuid),
+}
+
 impl World {
-    /// Dataset rows that say a pipeline copied `table`: by its id, or by `path` when one is given.
-    async fn copied(&self, table: usize, path: Option<&str>, retired: bool) -> TestResult {
+    /// A pipeline with one dataset that reads `from` and fills the table `into`; `retired` when it no longer reads it.
+    /// The dataset's id.
+    async fn dataset(
+        &self,
+        from: From<'_>,
+        into: Option<Uuid>,
+        retired: bool,
+    ) -> Result<Uuid, Box<dyn Error>> {
+        let (pipeline, dataset) = (Uuid::now_v7(), Uuid::now_v7());
         let mut tx = self.db.store.workspace(self.org, self.ws).await?;
         sqlx::query(
-            "INSERT INTO dataset_sources (org_id, workspace_id, id, pipeline_id, dataset_id, dataset_name, \
-                                          source_table_id, source_name, source_path, version, retired_at) \
-             VALUES ($1, $2, gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'd', $3, 's', $4, 1, \
-                     CASE WHEN $5 THEN now() END)",
+            "WITH p AS (INSERT INTO pipelines (org_id, workspace_id, id, name, name_key, owner_principal, storage_uri, \
+                                               current_version_id, created_by, sources_complete) \
+                        VALUES ($1, $2, $3, $3::text, $3::text, $4, 's3://b/p/' || $3::text, $3, $4, true) \
+                        RETURNING id) \
+             INSERT INTO pipeline_versions (org_id, workspace_id, id, pipeline_id, number, files, source, created_by) \
+             SELECT $1, $2, id, id, 1, '[]', 'api', $4 FROM p",
         )
         .bind(self.org)
         .bind(self.ws)
-        .bind(path.is_none().then_some(self.tables[table]))
+        .bind(pipeline)
+        .bind(self.admin)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO pipeline_datasets (org_id, workspace_id, id, pipeline_id, name, kind, table_id) \
+             VALUES ($1, $2, $3, $4, 'd', 'materialized_view', $5)",
+        )
+        .bind(self.org)
+        .bind(self.ws)
+        .bind(dataset)
+        .bind(pipeline)
+        .bind(into)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        self.source(pipeline, dataset, from, into, retired).await?;
+        Ok(dataset)
+    }
+
+    /// Says that `dataset` reads `from`, without a row of the dataset itself.
+    async fn source(
+        &self,
+        pipeline: Uuid,
+        dataset: Uuid,
+        from: From<'_>,
+        into: Option<Uuid>,
+        retired: bool,
+    ) -> TestResult {
+        let (table, path) = match from {
+            From::Table(at) => (Some(self.tables[at]), None),
+            From::Id(id) => (Some(id), None),
+            From::Path(path) => (None, Some(path)),
+        };
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        sqlx::query(
+            "INSERT INTO dataset_sources (org_id, workspace_id, id, pipeline_id, dataset_id, dataset_name, \
+                                          target_table_id, source_table_id, source_name, source_path, version, \
+                                          retired_at) \
+             VALUES ($1, $2, gen_random_uuid(), $3, $4, 'd', $5, $6, 's', $7, 1, CASE WHEN $8 THEN now() END)",
+        )
+        .bind(self.org)
+        .bind(self.ws)
+        .bind(pipeline)
+        .bind(dataset)
+        .bind(into)
+        .bind(table)
         .bind(path)
         .bind(retired)
         .execute(&mut *tx)
@@ -2141,43 +2225,148 @@ impl World {
         Ok(())
     }
 
-    /// Asserts that `sent` is the refusal, and that it says `datasets`.
-    fn refused_for(sent: (StatusCode, Value), datasets: &str) {
-        assert_eq!(sent.0, StatusCode::CONFLICT, "{}", sent.1);
-        assert_eq!(
-            class(&sent.1),
-            "KRISHIV_POLICY_HAS_DEPENDENT_DATASETS",
-            "{}",
-            sent.1
+    /// The open blocks, `(dataset, policy, source)`, in order.
+    async fn blocks(&self) -> Result<Vec<(Uuid, Uuid, Uuid)>, Box<dyn Error>> {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        let rows = sqlx::query_as(
+            "SELECT d.id, (e->>'policy')::uuid, (e->>'source')::uuid \
+             FROM pipeline_datasets d CROSS JOIN LATERAL jsonb_array_elements(d.policy_block) e \
+             WHERE e->>'released_at' IS NULL ORDER BY 1, 2, 3",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows)
+    }
+
+    /// The datasets with an open block, in order.
+    async fn blocked(&self) -> Result<Vec<Uuid>, Box<dyn Error>> {
+        let mut ids: Vec<Uuid> = self.blocks().await?.into_iter().map(|b| b.0).collect();
+        ids.dedup();
+        Ok(ids)
+    }
+
+    /// The id of the open block of `policy` on `dataset` for the source `source`; an id of none when it has none.
+    async fn block_id(
+        &self,
+        dataset: Uuid,
+        source: Uuid,
+        policy: Uuid,
+    ) -> Result<Uuid, Box<dyn Error>> {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        let id: Option<Uuid> = sqlx::query_scalar(
+            "SELECT (e->>'id')::uuid FROM pipeline_datasets d CROSS JOIN LATERAL jsonb_array_elements(d.policy_block) e \
+             WHERE d.id = $1 AND e->>'source' = $2::text AND e->>'policy' = $3::text AND e->>'released_at' IS NULL",
+        )
+        .bind(dataset)
+        .bind(source)
+        .bind(policy)
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(id.unwrap_or_else(Uuid::now_v7))
+    }
+
+    /// `POST …/policy-blocks:release` of the open block of `policy` for the source `table`.
+    async fn release(
+        &self,
+        who: Uuid,
+        dataset: Uuid,
+        table: usize,
+        policy: Uuid,
+        reason: &str,
+    ) -> Result<(StatusCode, Value), Box<dyn Error>> {
+        let block = self.block_id(dataset, self.tables[table], policy).await?;
+        self.release_block(who, dataset, table, block, reason).await
+    }
+
+    /// `POST …/policy-blocks:release` of the block `block`.
+    async fn release_block(
+        &self,
+        who: Uuid,
+        dataset: Uuid,
+        table: usize,
+        block: Uuid,
+        reason: &str,
+    ) -> Result<(StatusCode, Value), Box<dyn Error>> {
+        let uri = format!(
+            "/api/v1/w/{}/policy-blocks:release",
+            WorkspaceId::from_uuid(self.ws)
         );
-        assert!(sent.1.to_string().contains(datasets), "{}", sent.1);
+        let body = json!({
+            "dataset_id": dataset.to_string(),
+            "source": TableId::from_uuid(self.tables[table]).to_string(),
+            "block_id": block.to_string(),
+            "reason": reason,
+        });
+        self.send(who, "POST", &uri, Some(body)).await
+    }
+
+    /// `GET …/policy-blocks?source=`.
+    async fn listed_blocks(
+        &self,
+        who: Uuid,
+        table: usize,
+    ) -> Result<(StatusCode, Value), Box<dyn Error>> {
+        let uri = format!(
+            "/api/v1/w/{}/policy-blocks?source={}",
+            WorkspaceId::from_uuid(self.ws),
+            TableId::from_uuid(self.tables[table])
+        );
+        self.send(who, "GET", &uri, None).await
+    }
+
+    /// Gives `sp` `USE` on the catalog and the schema of the tables.
+    async fn enter(&self) -> TestResult {
+        exec(
+            &self.db,
+            self.org,
+            Some(self.ws),
+            "INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, granted_by) \
+             SELECT org_id, workspace_id, gen_random_uuid(), 'catalog', id::text, 'USE', '', $1, $2 FROM catalogs \
+             UNION ALL \
+             SELECT org_id, workspace_id, gen_random_uuid(), 'schema', id::text, 'USE', '', $1, $2 FROM schemas",
+            &[self.sp, self.admin],
+        )
+        .await
+    }
+
+    /// `POST …/tags/{tag}/affected-views`.
+    async fn affected(
+        &self,
+        who: Uuid,
+        tag: &str,
+        body: Value,
+    ) -> Result<(StatusCode, Value), Box<dyn Error>> {
+        let uri = format!("{}/{tag}/affected-views", self.base());
+        self.send(who, "POST", &uri, Some(body)).await
+    }
+
+    /// A tag `region` that filters every table that carries it, for all but `except`: the tag and its policy.
+    async fn filtering(&self, except: &[&str]) -> Result<(String, Uuid), Box<dyn Error>> {
+        let tag = self.made("region", &[]).await?;
+        let filter = json!({"kind": "row_filter", "expression": FILTER, "except_teams": except});
+        let policy = self.policy(&tag, filter).await?;
+        Ok((tag, policy))
     }
 }
 
 const FILTER: &str = "region = 'eu'";
 
+/// The refusal of a read that `policy` blocks.
+fn blocked_by(policy: Uuid) -> Outcome {
+    Outcome::Deny(Refused::Blocked { policy })
+}
+
 #[tokio::test]
-async fn a_policy_is_refused_while_datasets_hold_rows_of_a_table_it_reaches() -> TestResult {
+async fn a_policy_blocks_the_datasets_that_hold_rows_of_a_table_it_reaches() -> TestResult {
     let w = world().await?;
     let tag = w.made("region", &["eu", "us"]).await?;
     w.tag_table(0, &tag, json!({"value": "eu"})).await?;
-    w.copied(0, None, false).await?;
+    let view = w.dataset(From::Table(0), Some(w.tables[1]), false).await?;
     // A source that is no longer read still has its rows in the dataset.
-    w.copied(0, None, true).await?;
+    let old = w.dataset(From::Table(0), None, true).await?;
     let filter = |value: &str| json!({"value": value, "kind": "row_filter", "expression": FILTER});
-    let sent = w.add_policy(w.admin, &tag, filter("eu")).await?;
-    World::refused_for(sent, "2 pipeline datasets hold");
-    // Nothing is left of it, and the refusal is on record.
-    assert_eq!(
-        texts(&w, "SELECT id::text FROM tag_policies").await?.len(),
-        0
-    );
-    let refusals = texts(
-        &w,
-        "SELECT outcome FROM audit_records WHERE action = 'policy.create'",
-    )
-    .await?;
-    assert_eq!(refusals.len(), 1, "{refusals:?}");
     // The table does not carry the other value, and a mask is for columns.
     w.policy(&tag, filter("us")).await?;
     w.policy(
@@ -2185,41 +2374,93 @@ async fn a_policy_is_refused_while_datasets_hold_rows_of_a_table_it_reaches() ->
         json!({"value": "eu", "kind": "mask", "expression": "NULL"}),
     )
     .await?;
+    assert_eq!(w.blocks().await?, []);
+    assert_eq!(w.outcome(w.admin, 1).await?.0, Outcome::Allow);
+
+    let policy = w.policy(&tag, filter("eu")).await?;
+    let source = w.tables[0];
+    assert_eq!(
+        w.blocks().await?,
+        [(view, policy, source), (old, policy, source)]
+    );
+    // Its owner does not read it, and a copy of it is not made.
+    assert_eq!(
+        w.outcome(w.admin, 1).await?,
+        (blocked_by(policy), vec![policy])
+    );
+    assert_eq!(w.reaching(1).await?, [policy]);
+    let records = texts(
+        &w,
+        "SELECT action || ' ' || outcome FROM audit_records WHERE action LIKE 'view.%'",
+    )
+    .await?;
+    assert_eq!(records, ["view.policy_blocked allowed"; 2]);
+    // The end of the policy does not open the view: that takes a release.
+    assert_eq!(
+        w.drop_policy(w.admin, &tag, policy).await?.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(w.blocks().await?.len(), 2);
     Ok(())
 }
 
 #[tokio::test]
-async fn a_tag_with_a_policy_is_refused_on_a_table_that_datasets_copied() -> TestResult {
+async fn a_dataset_with_a_table_and_no_row_to_block_refuses_the_policy() -> TestResult {
+    let w = world().await?;
+    let tag = w.made("region", &[]).await?;
+    w.tag_table(0, &tag, json!({})).await?;
+    let (pipeline, dataset) = (Uuid::now_v7(), Uuid::now_v7());
+    // A temporary view has no table: what reads through it has a row of its own.
+    w.source(pipeline, Uuid::now_v7(), From::Table(0), None, false)
+        .await?;
+    let filter = json!({"kind": "row_filter", "expression": FILTER});
+    let first = w.policy(&tag, filter.clone()).await?;
+    w.source(pipeline, dataset, From::Table(0), Some(w.tables[1]), false)
+        .await?;
+    let (status, answer) = w.add_policy(w.admin, &tag, filter).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+    assert_eq!(class(&answer), "KRISHIV_POLICY_HAS_DEPENDENT_DATASETS");
+    assert!(
+        answer.to_string().contains("1 pipeline dataset holds"),
+        "{answer}"
+    );
+    assert_eq!(
+        texts(&w, "SELECT id::text FROM tag_policies").await?,
+        [first.to_string()]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_tag_with_a_policy_blocks_the_datasets_of_the_table_it_is_put_on() -> TestResult {
     let w = world().await?;
     let tag = w.made("region", &["eu", "us"]).await?;
-    w.policy(
-        &tag,
-        json!({"value": "eu", "kind": "row_filter", "expression": FILTER}),
-    )
-    .await?;
-    w.copied(0, None, false).await?;
-    let sent = w.put(w.admin, 0, &tag, json!({"value": "eu"})).await?;
-    World::refused_for(sent, "1 pipeline dataset holds");
-    assert_eq!(w.assigned(w.admin, &tag, 10).await?, vec![]);
-    // The other value has no policy; changing it to the one that has is refused and changes nothing.
+    let filter = json!({"value": "eu", "kind": "row_filter", "expression": FILTER});
+    let filter = w.policy(&tag, filter).await?;
+    let view = w.dataset(From::Table(0), None, false).await?;
+    // The other value has no policy, and a filter is not for a column.
     w.tag_table(0, &tag, json!({"value": "us"})).await?;
-    let sent = w.put(w.admin, 0, &tag, json!({"value": "eu"})).await?;
-    World::refused_for(sent, "1 pipeline dataset holds");
-    assert_eq!(
-        texts(&w, "SELECT value FROM tag_assignments").await?,
-        vec!["us"]
-    );
-    // A filter is not for a column. The table that nothing copied takes the tag.
     w.tag_table(0, &tag, json!({"column": "r", "value": "eu"}))
         .await?;
+    // Nothing copied the second table.
     w.tag_table(1, &tag, json!({"value": "eu"})).await?;
-    // A mask is for a column.
+    assert_eq!(w.blocks().await?, []);
+    w.tag_table(0, &tag, json!({"value": "eu"})).await?;
+    assert_eq!(w.blocks().await?, [(view, filter, w.tables[0])]);
+
+    // A tag that carries a mask, put on a column.
     let pii = w.made("pii", &[]).await?;
-    w.policy(&pii, json!({"kind": "mask", "expression": "NULL"}))
-        .await?;
+    let mask = json!({"kind": "mask", "expression": "NULL"});
+    let mask = w.policy(&pii, mask).await?;
     w.tag_table(0, &pii, json!({})).await?;
-    let sent = w.put(w.admin, 0, &pii, json!({"column": "mail"})).await?;
-    World::refused_for(sent, "1 pipeline dataset holds");
+    assert_eq!(w.blocks().await?.len(), 1);
+    w.tag_table(0, &pii, json!({"column": "mail"})).await?;
+    let mut both = vec![(view, filter, w.tables[0]), (view, mask, w.tables[0])];
+    both.sort();
+    assert_eq!(w.blocks().await?, both);
+    // The mask on one more column of the source is the same source and policy.
+    w.tag_table(0, &pii, json!({"column": "phone"})).await?;
+    assert_eq!(w.blocks().await?, both);
     Ok(())
 }
 
@@ -2236,39 +2477,36 @@ async fn a_source_read_by_its_path_counts_at_above_and_below_the_tables_location
         &[w.org, w.ws, w.tables[0], w.tables[1], w.admin],
     )
     .await?;
-    let tag = w.made("region", &[]).await?;
-    w.policy(&tag, json!({"kind": "row_filter", "expression": FILTER}))
-        .await?;
+    let (tag, _) = w.filtering(&[]).await?;
     // A folder whose name only starts the same is another folder.
-    w.copied(0, Some("s3://b/lake/t10"), false).await?;
-    w.tag_table(0, &tag, json!({})).await?;
-    let uri = w.on("table", &w.table(0), &tag);
-    let (status, answer) = w.send(w.admin, "DELETE", &uri, None).await?;
-    assert!(status.is_success(), "{answer}");
-    for (n, path) in ["s3://b/lake/t1", "s3://b/lake/t1/data/p=1", "s3://b/lake/"]
-        .into_iter()
-        .enumerate()
-    {
-        w.copied(0, Some(path), false).await?;
-        let sent = w.put(w.admin, 0, &tag, json!({})).await?;
-        World::refused_for(sent, &format!("{} pipeline dataset", n + 1));
+    w.dataset(From::Path("s3://b/lake/t10"), None, false)
+        .await?;
+    let mut hit = Vec::new();
+    for path in ["s3://b/lake/t1", "s3://b/lake/t1/data/p=1", "s3://b/lake/"] {
+        hit.push(w.dataset(From::Path(path), None, false).await?);
     }
+    w.tag_table(0, &tag, json!({})).await?;
+    assert_eq!(w.blocked().await?, hit);
     // The last path is above the second table too.
-    let sent = w.put(w.admin, 1, &tag, json!({})).await?;
-    World::refused_for(sent, "1 pipeline dataset holds");
+    w.tag_table(1, &tag, json!({})).await?;
+    let second: Vec<Uuid> = w
+        .blocks()
+        .await?
+        .into_iter()
+        .filter(|b| b.2 == w.tables[1])
+        .map(|b| b.0)
+        .collect();
+    assert_eq!(second, [hit[2]]);
     Ok(())
 }
 
 #[tokio::test]
-async fn taking_a_tag_off_is_refused_when_the_schemas_value_then_filters_a_copied_table()
--> TestResult {
+async fn taking_a_tag_off_blocks_when_the_schemas_value_then_filters_a_copied_table() -> TestResult
+{
     let w = world().await?;
     let tag = w.made("region", &["eu", "us"]).await?;
-    w.policy(
-        &tag,
-        json!({"value": "eu", "kind": "row_filter", "expression": FILTER}),
-    )
-    .await?;
+    let filter = json!({"value": "eu", "kind": "row_filter", "expression": FILTER});
+    let filter = w.policy(&tag, filter).await?;
     w.tag_table(0, &tag, json!({"value": "us"})).await?;
     w.tag_table(1, &tag, json!({"value": "us"})).await?;
     exec(
@@ -2280,21 +2518,773 @@ async fn taking_a_tag_off_is_refused_when_the_schemas_value_then_filters_a_copie
         &[w.org, w.ws, w.admin],
     )
     .await?;
-    w.copied(0, None, false).await?;
-    let uri = w.on("table", &w.table(0), &tag);
-    let sent = w.send(w.admin, "DELETE", &uri, None).await?;
-    World::refused_for(sent, "1 pipeline dataset holds");
-    // Nothing copied the other table.
-    let uri = w.on("table", &w.table(1), &tag);
-    let (status, answer) = w.send(w.admin, "DELETE", &uri, None).await?;
-    assert!(status.is_success(), "{answer}");
+    let view = w.dataset(From::Table(0), None, false).await?;
+    // Nothing copied the second table.
+    for (table, blocks) in [(1, vec![]), (0, vec![(view, filter, w.tables[0])])] {
+        let uri = w.on("table", &w.table(table), &tag);
+        let (status, answer) = w.send(w.admin, "DELETE", &uri, None).await?;
+        assert!(status.is_success(), "{answer}");
+        assert_eq!(w.blocks().await?, blocks);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_view_on_a_view_is_blocked_with_it() -> TestResult {
+    let w = world().await?;
+    let (tag, policy) = w.filtering(&[]).await?;
+    let first = w.dataset(From::Table(0), Some(w.tables[1]), false).await?;
+    let second_table = Uuid::now_v7();
+    let second = w.dataset(From::Table(1), Some(second_table), false).await?;
+    let third = w.dataset(From::Id(second_table), None, false).await?;
+    w.dataset(From::Id(Uuid::now_v7()), None, false).await?;
+    w.tag_table(0, &tag, json!({})).await?;
+    let source = w.tables[0];
     assert_eq!(
-        texts(
-            &w,
-            "SELECT object_type || ' ' || value FROM tag_assignments ORDER BY 1"
-        )
-        .await?,
-        vec!["schema eu", "table us"]
+        w.blocks().await?,
+        [
+            (first, policy, source),
+            (second, policy, source),
+            (third, policy, source)
+        ]
     );
+    // Each is released for itself.
+    let (status, answer) = w.release(w.admin, first, 0, policy, "no names").await?;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{answer}");
+    assert_eq!(w.blocked().await?, [second, third]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_view_on_a_blocked_view_stays_closed_until_that_view_opens() -> TestResult {
+    let w = world().await?;
+    let (tag, policy) = w.filtering(&[]).await?;
+    let first = w.dataset(From::Table(0), Some(w.tables[1]), false).await?;
+    w.tag_table(0, &tag, json!({})).await?;
+    // The second view was made when the first was blocked, so its one block is of a policy on the first.
+    let other = w.made("other", &[]).await?;
+    let own = json!({"kind": "row_filter", "expression": FILTER});
+    let own = w.policy(&other, own).await?;
+    let second = Uuid::now_v7();
+    let view = w.dataset(From::Table(1), Some(second), false).await?;
+    w.tag_table(1, &other, json!({})).await?;
+    assert_eq!(w.outcome_of(w.admin, second).await?.0, blocked_by(own));
+    // They read the first view but not its source.
+    let sp = ServicePrincipalId::from_uuid(w.sp).to_string();
+    w.grant_on(&format!("table/{}", w.table(1)), &sp, &["READ"])
+        .await?;
+    w.enter().await?;
+
+    // The source of the second view is filtered no more, and is blocked itself.
+    let assigned = w.on("table", &w.table(1), &other);
+    let (status, _) = w.send(w.admin, "DELETE", &assigned, None).await?;
+    assert!(status.is_success());
+    assert_eq!(w.outcome(w.sp, 1).await?.0, blocked_by(policy));
+    assert_eq!(w.outcome_of(w.sp, second).await?.0, blocked_by(own));
+
+    let (status, answer) = w.release(w.admin, first, 0, policy, "only sums").await?;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{answer}");
+    assert_eq!(w.outcome(w.sp, 1).await?.0, Outcome::Allow);
+    // Now they read all of the source of the second view too.
+    assert_eq!(w.outcome_of(w.sp, second).await?.0, Outcome::Allow);
+    let (status, answer) = w.release(w.admin, view, 1, own, "only sums").await?;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{answer}");
+    assert_eq!(w.outcome_of(w.sp, second).await?, (Outcome::Allow, vec![]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn views_that_read_each_other_end_the_search() -> TestResult {
+    let w = world().await?;
+    let (tag, policy) = w.filtering(&[]).await?;
+    w.dataset(From::Table(0), Some(w.tables[1]), false).await?;
+    w.dataset(From::Table(1), Some(w.tables[0]), false).await?;
+    w.tag_table(0, &tag, json!({})).await?;
+    for table in [0, 1] {
+        assert_eq!(w.outcome(w.admin, table).await?.0, blocked_by(policy));
+    }
+    // Nothing filters the source now, and it is blocked for what comes from itself: who reads all of it reads on.
+    let uri = w.on("table", &w.table(0), &tag);
+    let (status, _) = w.send(w.admin, "DELETE", &uri, None).await?;
+    assert!(status.is_success());
+    for table in [0, 1] {
+        assert_eq!(w.outcome(w.admin, table).await?.0, Outcome::Allow);
+        assert_eq!(w.outcome(w.sp, table).await?.0, blocked_by(policy));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_release_opens_the_block_it_names_and_no_later_one() -> TestResult {
+    let w = world().await?;
+    let (tag, policy) = w.filtering(&[]).await?;
+    let view = w.dataset(From::Table(0), Some(w.tables[1]), false).await?;
+    w.tag_table(0, &tag, json!({})).await?;
+    let seen = w.block_id(view, w.tables[0], policy).await?;
+    let (_, answer) = w.listed_blocks(w.admin, 0).await?;
+    assert_eq!(answer["items"][0]["block_id"], json!(seen.to_string()));
+    let (status, _) = w
+        .release_block(w.admin, view, 0, Uuid::now_v7(), "another")
+        .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, answer) = w.release_block(w.admin, view, 0, seen, "only sums").await?;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{answer}");
+
+    // The same policy reaches the source again. Who still has the first block on their page does not open the second.
+    let uri = w.on("table", &w.table(0), &tag);
+    let (status, _) = w.send(w.admin, "DELETE", &uri, None).await?;
+    assert!(status.is_success());
+    w.tag_table(0, &tag, json!({})).await?;
+    let again = w.block_id(view, w.tables[0], policy).await?;
+    assert_ne!(again, seen);
+    let (status, _) = w.release_block(w.admin, view, 0, seen, "only sums").await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(w.blocks().await?, [(view, policy, w.tables[0])]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_pipeline_without_all_its_sources_recorded_refuses_the_policy_and_the_question()
+-> TestResult {
+    let w = world().await?;
+    let tag = w.made("region", &[]).await?;
+    w.tag_table(0, &tag, json!({})).await?;
+    let filter = json!({"kind": "row_filter", "expression": FILTER});
+    let create = json!({"change": "create_policy", "policy": filter.clone()});
+    // A dataset that fills a table, and a temporary view that reads the source; that the one reads the other is not known.
+    let view = w.dataset(From::Table(1), None, false).await?;
+    let pipeline: Uuid = texts(&w, "SELECT id::text FROM pipelines").await?[0].parse()?;
+    w.source(pipeline, Uuid::now_v7(), From::Table(0), None, false)
+        .await?;
+    let recorded = |complete: bool| {
+        let statement = if complete {
+            "UPDATE pipelines SET sources_complete = true"
+        } else {
+            "UPDATE pipelines SET sources_complete = false"
+        };
+        exec(&w.db, w.org, Some(w.ws), statement, &[])
+    };
+    recorded(false).await?;
+    let (status, answer) = w.add_policy(w.admin, &tag, filter.clone()).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+    assert_eq!(class(&answer), "KRISHIV_POLICY_HAS_DEPENDENT_DATASETS");
+    let (status, answer) = w.affected(w.admin, &tag, create.clone()).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+    assert_eq!(w.blocks().await?, []);
+    assert!(
+        texts(&w, "SELECT id::text FROM tag_policies")
+            .await?
+            .is_empty()
+    );
+
+    // A pipeline that recorded it from the start: the dataset reads the source through the view, no longer the other.
+    exec(
+        &w.db,
+        w.org,
+        Some(w.ws),
+        "UPDATE dataset_sources SET retired_at = now() WHERE dataset_id = $1",
+        &[view],
+    )
+    .await?;
+    w.source(pipeline, view, From::Table(0), None, false)
+        .await?;
+    recorded(true).await?;
+    let (status, answer) = w.affected(w.admin, &tag, create).await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    // The temporary view is no view that people read.
+    assert_eq!(answer["count"], json!(1));
+    let policy = w.policy(&tag, filter).await?;
+    assert_eq!(w.blocks().await?, [(view, policy, w.tables[0])]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_policy_on_the_table_of_such_a_pipeline_is_refused_when_it_has_another_dataset()
+-> TestResult {
+    let w = world().await?;
+    let (tag, policy) = w.filtering(&[]).await?;
+    w.dataset(From::Id(Uuid::now_v7()), Some(w.tables[0]), false)
+        .await?;
+    let pipeline: Uuid = texts(&w, "SELECT id::text FROM pipelines").await?[0].parse()?;
+    exec(
+        &w.db,
+        w.org,
+        Some(w.ws),
+        "INSERT INTO pipeline_datasets (org_id, workspace_id, id, pipeline_id, name, kind) \
+         VALUES ($1, $2, $3, $4, 'e', 'materialized_view')",
+        &[w.org, w.ws, Uuid::now_v7(), pipeline],
+    )
+    .await?;
+    exec(
+        &w.db,
+        w.org,
+        Some(w.ws),
+        "UPDATE pipelines SET sources_complete = false",
+        &[],
+    )
+    .await?;
+    let uri = w.on("table", &w.table(0), &tag);
+    let (status, answer) = w.send(w.admin, "PUT", &uri, Some(json!({}))).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+    exec(
+        &w.db,
+        w.org,
+        Some(w.ws),
+        "UPDATE pipelines SET sources_complete = true",
+        &[],
+    )
+    .await?;
+    w.tag_table(0, &tag, json!({})).await?;
+    // The other dataset is known not to read it, and the table's own dataset is no copy of it.
+    assert_eq!(w.blocks().await?, []);
+    assert_eq!(w.reaching(0).await?, [policy]);
+    Ok(())
+}
+
+impl World {
+    async fn run(&self, statement: &'static str, binds: &[Uuid]) -> TestResult {
+        exec(&self.db, self.org, Some(self.ws), statement, binds).await
+    }
+
+    async fn pipeline_of(&self, dataset: Uuid) -> Result<Uuid, Box<dyn Error>> {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        let id = sqlx::query_scalar("SELECT pipeline_id FROM pipeline_datasets WHERE id = $1")
+            .bind(dataset)
+            .fetch_one(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(id)
+    }
+
+    /// A deleted pipeline of before all sources were recorded. Its dataset fills `into`, and a temporary view of it reads
+    /// the first table: that the dataset reads the view is not recorded. The pipeline's id and the dataset's.
+    async fn older(&self, into: Uuid) -> Result<(Uuid, Uuid), Box<dyn Error>> {
+        let dataset = self
+            .dataset(From::Id(Uuid::now_v7()), Some(into), false)
+            .await?;
+        let pipeline = self.pipeline_of(dataset).await?;
+        self.source(pipeline, Uuid::now_v7(), From::Table(0), None, false)
+            .await?;
+        self.run(
+            "UPDATE pipelines SET sources_complete = false, deleted_at = now() WHERE id = $1",
+            &[pipeline],
+        )
+        .await?;
+        Ok((pipeline, dataset))
+    }
+
+    /// Another table of the world's schema, by its id.
+    async fn another_table(&self) -> Result<Uuid, Box<dyn Error>> {
+        let id = Uuid::new_v4();
+        self.run(
+            "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, \
+                                  created_by) \
+             SELECT org_id, workspace_id, $1, id, 'table', 'relation', $1::text, $1::text, owner_id, owner_id \
+             FROM schemas",
+            &[id],
+        )
+        .await?;
+        Ok(id)
+    }
+
+    /// The table is gone for good.
+    async fn gone(&self, table: Uuid) -> TestResult {
+        self.run("DELETE FROM objects WHERE id = $1", &[table])
+            .await
+    }
+
+    /// Puts `tag` on the first table: the status.
+    async fn tagging(&self, tag: &str) -> Result<StatusCode, Box<dyn Error>> {
+        let uri = self.on("table", &self.table(0), tag);
+        let (status, answer) = self.send(self.admin, "PUT", &uri, Some(json!({}))).await?;
+        if status == StatusCode::CONFLICT {
+            assert_eq!(class(&answer), "KRISHIV_POLICY_HAS_DEPENDENT_DATASETS");
+        }
+        Ok(status)
+    }
+}
+
+#[tokio::test]
+async fn an_older_pipeline_refuses_until_it_is_deleted_and_its_tables_are_gone() -> TestResult {
+    let w = world().await?;
+    let (tag, _) = w.filtering(&[]).await?;
+    let table = w.another_table().await?;
+    let former = w.another_table().await?;
+    let (pipeline, dataset) = w.older(table).await?;
+    w.run(
+        "UPDATE pipeline_datasets SET former_table_ids = ARRAY[$2] WHERE id = $1",
+        &[dataset, former],
+    )
+    .await?;
+    assert_eq!(w.tagging(&tag).await?, StatusCode::CONFLICT);
+    w.gone(table).await?;
+    assert_eq!(w.tagging(&tag).await?, StatusCode::CONFLICT, "the former");
+    w.run(
+        "UPDATE objects SET deleted_at = now(), purge_after = now() + interval '7 days' WHERE id = $1",
+        &[former],
+    )
+    .await?;
+    assert_eq!(w.tagging(&tag).await?, StatusCode::CONFLICT, "in the trash");
+    w.gone(former).await?;
+    // It can be taken back and run, and then nobody knows what it reads.
+    w.run(
+        "UPDATE pipelines SET deleted_at = NULL WHERE id = $1",
+        &[pipeline],
+    )
+    .await?;
+    assert_eq!(w.tagging(&tag).await?, StatusCode::CONFLICT, "not deleted");
+    w.run(
+        "UPDATE pipelines SET deleted_at = now() WHERE id = $1",
+        &[pipeline],
+    )
+    .await?;
+    assert!(w.tagging(&tag).await?.is_success());
+    Ok(())
+}
+
+/// A dataset of which only the sources are left has no row for a block; it refuses as long as its table is there.
+#[tokio::test]
+async fn a_dataset_without_a_row_refuses_until_its_table_is_gone() -> TestResult {
+    let w = world().await?;
+    let (tag, _) = w.filtering(&[]).await?;
+    let table = w.another_table().await?;
+    let (pipeline, _) = w.older(Uuid::now_v7()).await?;
+    w.source(pipeline, Uuid::now_v7(), From::Table(0), Some(table), true)
+        .await?;
+    assert_eq!(w.tagging(&tag).await?, StatusCode::CONFLICT);
+    w.gone(table).await?;
+    assert!(w.tagging(&tag).await?.is_success());
+    Ok(())
+}
+
+/// Nothing recorded leads from the source to a copy that another pipeline made of the older one's table.
+#[tokio::test]
+async fn an_older_pipeline_refuses_while_another_has_a_copy_of_its_table() -> TestResult {
+    let w = world().await?;
+    let (tag, _) = w.filtering(&[]).await?;
+    let (table, copy, copy_of_copy) = (
+        w.another_table().await?,
+        w.another_table().await?,
+        w.another_table().await?,
+    );
+    w.older(table).await?;
+    w.dataset(From::Id(table), Some(copy), true).await?;
+    w.dataset(From::Id(copy), Some(copy_of_copy), false).await?;
+    w.gone(table).await?;
+    assert_eq!(w.tagging(&tag).await?, StatusCode::CONFLICT);
+    w.gone(copy).await?;
+    assert_eq!(w.tagging(&tag).await?, StatusCode::CONFLICT, "at any depth");
+    w.gone(copy_of_copy).await?;
+    assert!(w.tagging(&tag).await?.is_success());
+    assert_eq!(w.blocks().await?, []);
+    Ok(())
+}
+
+/// A table that was renamed between two datasets, and made again under its name, before former tables were recorded.
+#[tokio::test]
+async fn an_older_pipeline_refuses_while_a_renamed_table_of_it_is_there() -> TestResult {
+    let w = world().await?;
+    let (tag, _) = w.filtering(&[]).await?;
+    let (table, renamed) = (w.another_table().await?, w.another_table().await?);
+    w.older(table).await?;
+    w.run(
+        "INSERT INTO lineage_edges (org_id, workspace_id, source_node, target_node, kind, source_kind, source_id, \
+                                    target_kind, target_id, target_name, first_seen_at, last_seen_at, event_count, \
+                                    last_event_id, last_principal_id) \
+         VALUES ($1, $2, 's', 't', 'pipeline', 'table', $2, 'table', $3, 'd', now(), now(), 1, $2, 'x')",
+        &[w.org, w.ws, renamed],
+    )
+    .await?;
+    w.gone(table).await?;
+    assert_eq!(w.tagging(&tag).await?, StatusCode::CONFLICT);
+
+    // Once a new pipeline is known to fill it, it is that one's.
+    let again = w.dataset(From::Table(0), Some(renamed), false).await?;
+    assert!(w.tagging(&tag).await?.is_success());
+    assert_eq!(w.blocked().await?, [again]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_older_pipeline_refuses_while_a_table_with_the_name_of_its_dataset_is_there()
+-> TestResult {
+    let w = world().await?;
+    let (tag, _) = w.filtering(&[]).await?;
+    let (_, dataset) = w.older(Uuid::now_v7()).await?;
+    w.run(
+        "UPDATE pipeline_datasets SET name = 'C.s.T2' WHERE id = $1",
+        &[dataset],
+    )
+    .await?;
+    assert_eq!(w.tagging(&tag).await?, StatusCode::CONFLICT);
+    w.gone(w.tables[1]).await?;
+    assert!(w.tagging(&tag).await?.is_success());
+    Ok(())
+}
+
+/// An older pipeline whose datasets read each other: the table between them was renamed, and the second one still
+/// counts as a copy of the source.
+#[tokio::test]
+async fn an_older_pipeline_refuses_after_the_table_between_its_datasets_was_renamed() -> TestResult
+{
+    let w = world().await?;
+    let (tag, _) = w.filtering(&[]).await?;
+    let (between, last) = (w.another_table().await?, w.another_table().await?);
+    let first = w.dataset(From::Table(0), Some(between), false).await?;
+    let pipeline = w.pipeline_of(first).await?;
+    // The second dataset read the renamed table, of which its pipeline has no record.
+    let renamed = Uuid::now_v7();
+    w.source(
+        pipeline,
+        Uuid::now_v7(),
+        From::Id(renamed),
+        Some(last),
+        false,
+    )
+    .await?;
+    w.run(
+        "UPDATE pipelines SET sources_complete = false WHERE id = $1",
+        &[pipeline],
+    )
+    .await?;
+    assert_eq!(w.tagging(&tag).await?, StatusCode::CONFLICT);
+    w.run(
+        "UPDATE pipelines SET deleted_at = now() WHERE id = $1",
+        &[pipeline],
+    )
+    .await?;
+    w.gone(between).await?;
+    assert_eq!(w.tagging(&tag).await?, StatusCode::CONFLICT, "the second");
+    w.gone(last).await?;
+    assert!(w.tagging(&tag).await?.is_success());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_table_known_only_from_its_dataset_is_named_among_the_views() -> TestResult {
+    let w = world().await?;
+    let (tag, _) = w.filtering(&[]).await?;
+    let view = w.dataset(From::Table(0), None, false).await?;
+    // The table was made after the sources were written, so only the dataset's own row names it.
+    exec(
+        &w.db,
+        w.org,
+        Some(w.ws),
+        "UPDATE pipeline_datasets SET table_id = $1 WHERE id = $2",
+        &[w.tables[1], view],
+    )
+    .await?;
+    let object = format!("table/{}", w.table(0));
+    let assign = json!({"change": "assign", "object": object});
+    let (status, answer) = w.affected(w.admin, &tag, assign).await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["count"], json!(1));
+    assert_eq!(answer["views"][0]["name"], json!("c.s.t2"), "{answer}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_release_decides_on_where_the_source_is_after_a_move_that_runs() -> TestResult {
+    let w = world().await?;
+    let (tag, policy) = w.filtering(&[]).await?;
+    let view = w.dataset(From::Table(0), Some(w.tables[1]), false).await?;
+    w.tag_table(0, &tag, json!({})).await?;
+    let block = w.block_id(view, w.tables[0], policy).await?;
+    // They manage the source through its schema, and nothing on the table itself.
+    w.enter().await?;
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query(
+        "INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, granted_by) \
+         SELECT org_id, workspace_id, gen_random_uuid(), 'schema', id::text, 'MANAGE', '', $1, $2 FROM schemas",
+    )
+    .bind(w.sp)
+    .bind(w.admin)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    assert_eq!(w.listed_blocks(w.sp, 0).await?.0, StatusCode::OK);
+
+    let mut mover = w.db.store.workspace(w.org, w.ws).await?;
+    let schema = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, created_by) \
+         SELECT org_id, workspace_id, $1, catalog_id, 'f', 'f', owner_id, created_by FROM schemas LIMIT 1",
+    )
+    .bind(schema)
+    .execute(&mut *mover)
+    .await?;
+    sqlx::query("UPDATE objects SET schema_id = $1 WHERE id = $2")
+        .bind(schema)
+        .bind(w.tables[0])
+        .execute(&mut *mover)
+        .await?;
+    let asked = w.release_block(w.sp, view, 0, block, "only sums");
+    tokio::pin!(asked);
+    // It waits for the move.
+    tokio::select! {
+        answer = &mut asked => return Err(format!("did not wait: {answer:?}").into()),
+        () = tokio::time::sleep(std::time::Duration::from_millis(700)) => {}
+    }
+    mover.commit().await?;
+    let (status, answer) = asked.await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{answer}");
+    assert_eq!(w.blocks().await?, [(view, policy, w.tables[0])]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_view_opens_when_the_last_of_its_blocks_is_released() -> TestResult {
+    let w = world().await?;
+    let tag = w.made("region", &[]).await?;
+    w.tag_table(0, &tag, json!({})).await?;
+    let view = w.dataset(From::Table(0), Some(w.tables[1]), false).await?;
+    let filter = json!({"kind": "row_filter", "expression": FILTER});
+    let first = w.policy(&tag, filter.clone()).await?;
+    let second = w.policy(&tag, filter).await?;
+    for reason in ["", "  ", &"x".repeat(1001)] {
+        let (status, _) = w.release(w.admin, view, 0, first, reason).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    // The view is not the source.
+    let (status, _) = w.release(w.admin, view, 1, first, "ok").await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(w.blocks().await?.len(), 2);
+
+    let (status, answer) = w.release(w.admin, view, 0, first, " only sums ").await?;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{answer}");
+    assert_eq!(
+        w.outcome(w.admin, 1).await?,
+        (blocked_by(second), vec![second])
+    );
+    // It is released once.
+    let (status, _) = w.release(w.admin, view, 0, first, "again").await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, answer) = w.release(w.admin, view, 0, second, "only sums").await?;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{answer}");
+    assert_eq!(w.outcome(w.admin, 1).await?, (Outcome::Allow, vec![]));
+    assert!(w.reaching(1).await?.is_empty());
+
+    // Who released it and why stay with the view and in the audit log, and caches of access are told.
+    let kept = texts(
+        &w,
+        "SELECT (e->>'released_by') || ' ' || (e->>'reason') FROM pipeline_datasets, \
+         jsonb_array_elements(policy_block) e",
+    )
+    .await?;
+    assert_eq!(kept, vec![format!("{} only sums", w.admin); 2]);
+    let released = texts(
+        &w,
+        "SELECT outcome FROM audit_records WHERE action = 'view.policy_released' AND outcome = 'allowed'",
+    )
+    .await?;
+    assert_eq!(released.len(), 2);
+    let events = texts(
+        &w,
+        "SELECT type FROM outbox WHERE type = 'policy.block_released'",
+    )
+    .await?;
+    assert_eq!(events.len(), 2);
+
+    // A policy that reaches the source again blocks again.
+    let uri = w.on("table", &w.table(0), &tag);
+    let (status, _) = w.send(w.admin, "DELETE", &uri, None).await?;
+    assert!(status.is_success());
+    assert_eq!(w.blocks().await?, []);
+    w.tag_table(0, &tag, json!({})).await?;
+    assert_eq!(w.blocks().await?.len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_blocked_view_is_read_only_by_who_reads_all_of_its_source() -> TestResult {
+    let w = world().await?;
+    let team = w.team().await?;
+    let (tag, policy) = w.filtering(&[&team]).await?;
+    w.dataset(From::Table(0), Some(w.tables[1]), false).await?;
+    w.tag_table(0, &tag, json!({})).await?;
+    // The view's owner, who is not in the team.
+    exec(
+        &w.db,
+        w.org,
+        Some(w.ws),
+        "UPDATE objects SET owner_id = $1 WHERE id = $2",
+        &[w.viewer, w.tables[1]],
+    )
+    .await?;
+    for who in [w.admin, w.viewer] {
+        assert_eq!(w.outcome(who, 1).await?.0, blocked_by(policy));
+    }
+    // The team is left out of the policy, which alone gives nothing on the source.
+    assert_eq!(w.outcome(w.sp, 1).await?.0, blocked_by(policy));
+    let sp = ServicePrincipalId::from_uuid(w.sp).to_string();
+    w.grant_on(&format!("table/{}", w.table(0)), &sp, &["READ"])
+        .await?;
+    // Without `USE` on the schema and the catalog they do not read the source, so the view stays blocked.
+    assert_eq!(w.outcome(w.sp, 1).await?.0, blocked_by(policy));
+    w.enter().await?;
+    assert_eq!(w.outcome(w.sp, 1).await?, (Outcome::Allow, vec![]));
+    // A copy of the view would be read by others.
+    assert_eq!(w.reaching(1).await?, [policy]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn blocks_are_seen_and_released_by_who_manages_the_source() -> TestResult {
+    let w = world().await?;
+    let (tag, policy) = w.filtering(&[]).await?;
+    let view = w.dataset(From::Table(0), Some(w.tables[1]), false).await?;
+    w.tag_table(0, &tag, json!({})).await?;
+    let sp = ServicePrincipalId::from_uuid(w.sp).to_string();
+    // The source is hidden from them, whatever they have on the view.
+    w.grant_on(&format!("table/{}", w.table(1)), &sp, &["MANAGE"])
+        .await?;
+    let (status, _) = w.release(w.sp, view, 0, policy, "mine").await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(w.listed_blocks(w.sp, 0).await?.0, StatusCode::NOT_FOUND);
+    // Nor is it seen with a right on it alone, which takes `USE` on its schema and catalog too.
+    w.grant_on(&format!("table/{}", w.table(0)), &sp, &["READ"])
+        .await?;
+    let (status, _) = w.release(w.sp, view, 0, policy, "mine").await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // To read it is not to manage it; the refusal is on record.
+    w.enter().await?;
+    let (status, _) = w.release(w.sp, view, 0, policy, "mine").await?;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(w.listed_blocks(w.sp, 0).await?.0, StatusCode::FORBIDDEN);
+    let refused = texts(
+        &w,
+        "SELECT privilege FROM audit_records WHERE action = 'view.policy_released' AND outcome = 'denied'",
+    )
+    .await?;
+    // Two of the source that is hidden from them, one of the source they only read.
+    assert_eq!(refused, ["MANAGE", "MANAGE", "MANAGE"]);
+    assert_eq!(w.blocks().await?.len(), 1);
+
+    w.grant_on(&format!("table/{}", w.table(0)), &sp, &["MANAGE"])
+        .await?;
+    exec(
+        &w.db,
+        w.org,
+        Some(w.ws),
+        "DELETE FROM grants WHERE object_id = $1::uuid::text",
+        &[w.tables[1]],
+    )
+    .await?;
+    let (status, answer) = w.listed_blocks(w.sp, 0).await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["items"][0]["dataset_id"], json!(view.to_string()));
+    // The view is named only to who sees it.
+    assert_eq!(answer["items"][0].get("view"), None, "{answer}");
+    w.grant_on(&format!("table/{}", w.table(1)), &sp, &["READ"])
+        .await?;
+    let (_, answer) = w.listed_blocks(w.sp, 0).await?;
+    assert_eq!(answer["items"][0]["view"]["name"], json!("c.s.t2"));
+    assert_eq!(
+        answer["items"][0]["policy"],
+        json!(TagPolicyId::from_uuid(policy).to_string())
+    );
+    let (status, answer) = w.release(w.sp, view, 0, policy, "sums").await?;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{answer}");
+    assert_eq!(w.listed_blocks(w.sp, 0).await?.1["items"], json!([]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn asking_what_a_change_would_block_counts_all_names_the_seen_and_changes_nothing()
+-> TestResult {
+    let w = world().await?;
+    let tag = w.made("region", &[]).await?;
+    w.dataset(From::Table(0), Some(w.tables[1]), false).await?;
+    w.dataset(From::Table(0), None, false).await?;
+    let object = format!("table/{}", w.table(0));
+    let assign = json!({"change": "assign", "object": object});
+    // No policy, nothing to block.
+    let (status, answer) = w.affected(w.admin, &tag, assign.clone()).await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["count"], json!(0));
+
+    let filter = json!({"kind": "row_filter", "expression": FILTER});
+    w.policy(&tag, filter.clone()).await?;
+    let (status, answer) = w.affected(w.admin, &tag, assign).await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["count"], json!(2));
+    assert_eq!(answer["views"][0]["name"], json!("c.s.t2"));
+    assert_eq!(answer["credentials_valid_seconds"], json!(900));
+    assert_eq!(w.blocks().await?, []);
+    assert_eq!(w.assigned(w.admin, &tag, 10).await?, vec![]);
+
+    w.tag_table(0, &tag, json!({})).await?;
+    let create = json!({"change": "create_policy", "policy": filter});
+    let (status, answer) = w.affected(w.admin, &tag, create.clone()).await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["count"], json!(2));
+    assert_eq!(
+        texts(&w, "SELECT id::text FROM tag_policies").await?.len(),
+        1
+    );
+    // It needs what the change needs.
+    let sp = ServicePrincipalId::from_uuid(w.sp).to_string();
+    w.grant(&tag, &sp, &["USE"]).await?;
+    let (status, _) = w.affected(w.sp, &tag, create.clone()).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    // Who manages the tag and sees neither view is told how many there are, and no names.
+    w.grant(&tag, &sp, &["MANAGE"]).await?;
+    let (status, answer) = w.affected(w.sp, &tag, create).await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["count"], json!(2));
+    assert_eq!(answer["views"], json!([]));
+    for bad in [
+        json!({"change": "assign"}),
+        json!({"change": "create_policy"}),
+        json!({"change": "unassign", "object": "table/x", "value": "eu"}),
+    ] {
+        let (status, _) = w.affected(w.admin, &tag, bad).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_table_that_moves_to_a_place_with_a_policy_blocks_its_copies() -> TestResult {
+    let w = world().await?;
+    let (_, policy) = w.filtering(&[]).await?;
+    let view = w.dataset(From::Table(0), None, false).await?;
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let before = leaving(&mut tx, w.tables[0]).await?;
+    assert!(before.is_empty());
+    // The table's new schema carries the tag.
+    let schema = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, created_by) \
+         SELECT org_id, workspace_id, $1, catalog_id, 'f', 'f', owner_id, created_by FROM schemas",
+    )
+    .bind(schema)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO tag_assignments (org_id, workspace_id, id, tag_id, object_type, object_id, assigned_by) \
+         SELECT org_id, workspace_id, gen_random_uuid(), id, 'schema', $1, $2 FROM tags",
+    )
+    .bind(schema.to_string())
+    .bind(w.admin)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("UPDATE objects SET schema_id = $1 WHERE id = $2")
+        .bind(schema)
+        .bind(w.tables[0])
+        .execute(&mut *tx)
+        .await?;
+    placed(&mut tx, w.admin, w.tables[0], &before).await?;
+    tx.commit().await?;
+    assert_eq!(w.blocks().await?, [(view, policy, w.tables[0])]);
+    // A move that leaves the policy as it was writes nothing new.
+    let (status, answer) = w.release(w.admin, view, 0, policy, "sums").await?;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{answer}");
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let before = leaving(&mut tx, w.tables[0]).await?;
+    assert_eq!(before, [policy]);
+    placed(&mut tx, w.admin, w.tables[0], &before).await?;
+    tx.commit().await?;
+    assert_eq!(w.blocks().await?, []);
     Ok(())
 }

@@ -72,6 +72,33 @@ class AdmitAgent(TypedDict):
     agent: Required["ServicePrincipalId"]
 
 
+class AffectedView(TypedDict):
+    """A table of a pipeline that the caller may see."""
+
+    name: Required[str]
+    table: Required[str]
+
+
+class AffectedViews(TypedDict):
+    """What a change of a tag would block."""
+
+    count: Required[int]
+    credentials_valid_seconds: Required[int]
+    uncovered: Required[list["AffectedView"]]
+    uncovered_count: Required[int]
+    views: Required[list["AffectedView"]]
+
+
+class AffectedViewsQuestion(TypedDict):
+    """The body of `POST /api/v1/w/{ws}/tags/{tag}/affected-views`."""
+
+    change: Required["TagChange"]
+    column: NotRequired[str]
+    object: NotRequired[str]
+    policy: NotRequired["NewTagPolicy"]
+    value: NotRequired[str]
+
+
 class Agent(TypedDict):
     """An agent."""
 
@@ -1558,10 +1585,23 @@ class DashboardVersion(TypedDict):
     saved_at: Required[str]
 
 
+class DatasetBlock(TypedDict):
+    """A row filter or a column mask that reached a table the dataset is made from, and blocks its reads."""
+
+    block_id: Required[str]
+    may_release: Required[bool]
+    policy: NotRequired[str]
+    since: Required[str]
+    source: NotRequired[str]
+    source_name: NotRequired[str]
+
+
 class DatasetPipeline(TypedDict):
     """A pipeline as a dataset names it."""
 
+    dataset: Required[str]
     id: Required[str]
+    may_run: Required[bool]
     name: Required[str]
 
 
@@ -1573,6 +1613,7 @@ class DatasetRefresh(TypedDict):
     method: NotRequired[str]
     name: Required[str]
     reason: NotRequired[str]
+    reasons: Required[list[str]]
     state: Required[str]
 
 
@@ -1586,6 +1627,8 @@ class DatasetRefreshEntry(TypedDict):
     method: NotRequired[str]
     queued_at: Required[str]
     reason: NotRequired[str]
+    reason_text: NotRequired[str]
+    reasons: Required[list[str]]
     started_at: NotRequired[str]
     state: Required[str]
 
@@ -1593,6 +1636,8 @@ class DatasetRefreshEntry(TypedDict):
 class DatasetState(TypedDict):
     """How a materialized view or a streaming table stands, as the platform last saw it."""
 
+    blocks: Required[list["DatasetBlock"]]
+    dataset_id: Required[str]
     filled: Required[bool]
     full_name: Required[str]
     kind: Required[str]
@@ -1602,6 +1647,20 @@ class DatasetState(TypedDict):
     refreshing: Required[bool]
     seen_at: NotRequired[str]
     state: Required[str]
+
+
+class DatasetSummary(TypedDict):
+    """A materialized view or a streaming table in the list of a workspace."""
+
+    full_name: Required[str]
+    kind: Required[str]
+    last_method: NotRequired[str]
+    last_refresh_at: NotRequired[str]
+    pipeline: NotRequired["DatasetPipeline"]
+    refreshing: Required[bool]
+    state: Required[str]
+    table: Required[str]
+    usage: NotRequired["DatasetUse"]
 
 
 class DatasetUsage(TypedDict):
@@ -1615,6 +1674,15 @@ class DatasetUsageDay(TypedDict):
     """One day of use. A day without an entry is one the platform knows nothing of."""
 
     day: Required[str]
+    last_read_at: NotRequired[str]
+    reads: NotRequired[int]
+    refresh_compute_ms: NotRequired[int]
+
+
+class DatasetUse(TypedDict):
+    """The use of a dataset in the last 30 days, added up over the days that are known."""
+
+    days_known: Required[int]
     last_read_at: NotRequired[str]
     reads: NotRequired[int]
     refresh_compute_ms: NotRequired[int]
@@ -3553,6 +3621,32 @@ class PointsBody(TypedDict):
     remaining: Required[int]
 
 
+class PolicyBlock(TypedDict):
+    """An open block on a view."""
+
+    block_id: Required[str]
+    dataset_id: Required[str]
+    policy: Required[str]
+    since: Required[str]
+    source: Required[str]
+    view: NotRequired["AffectedView"]
+
+
+class PolicyBlockRelease(TypedDict):
+    """The body of `POST /api/v1/w/{ws}/policy-blocks:release`."""
+
+    block_id: Required[str]
+    dataset_id: Required[str]
+    reason: Required[str]
+    source: Required[str]
+
+
+class PolicyBlocks(TypedDict):
+    """`GET /api/v1/w/{ws}/policy-blocks`."""
+
+    items: Required[list["PolicyBlock"]]
+
+
 class PrincipalChoice(TypedDict):
     """One principal the Share picker offers: nothing else of it (no state, credentials or bindings)."""
 
@@ -5386,6 +5480,8 @@ TablesUpdated: TypeAlias = Union[Literal["any_of", "all_of"], str]
 
 TagAssignmentId: TypeAlias = str
 
+TagChange: TypeAlias = Literal["create_policy", "assign", "unassign"]
+
 TagPolicyId: TypeAlias = str
 
 TagPolicyKind: TypeAlias = Union[Literal["mask", "row_filter"], str]
@@ -5436,6 +5532,9 @@ __all__ = [
     "AccessRequestState",
     "AddedPerson",
     "AdmitAgent",
+    "AffectedView",
+    "AffectedViews",
+    "AffectedViewsQuestion",
     "Agent",
     "AgentCredential",
     "AgentCredentialId",
@@ -5609,14 +5708,17 @@ __all__ = [
     "DashboardObject",
     "DashboardRun",
     "DashboardVersion",
+    "DatasetBlock",
     "DatasetClass",
     "DatasetKind",
     "DatasetPipeline",
     "DatasetRefresh",
     "DatasetRefreshEntry",
     "DatasetState",
+    "DatasetSummary",
     "DatasetUsage",
     "DatasetUsageDay",
+    "DatasetUse",
     "Deactivate",
     "Decision",
     "DefinitionProblems",
@@ -5889,6 +5991,9 @@ __all__ = [
     "PlanRequest",
     "PlannedDataset",
     "PointsBody",
+    "PolicyBlock",
+    "PolicyBlockRelease",
+    "PolicyBlocks",
     "PrincipalChoice",
     "PrincipalChoices",
     "PrincipalKind",
@@ -6030,6 +6135,7 @@ __all__ = [
     "TagAssignmentBody",
     "TagAssignmentId",
     "TagAssignmentPage",
+    "TagChange",
     "TagPatch",
     "TagPolicy",
     "TagPolicyId",
@@ -6347,6 +6453,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "issue_cli_token": ("POST", "/api/v1/auth/token"),
     "issue_mcp_token": ("POST", "/api/v1/auth/mcp-token"),
     "list_access_requests": ("GET", "/api/v1/w/{ws}/access-requests"),
+    "list_affected_views": ("POST", "/api/v1/w/{ws}/tags/{tag}/affected-views"),
     "list_agent_credentials": ("GET", "/api/v1/org/agents/{agent}/credentials"),
     "list_agents": ("GET", "/api/v1/org/agents"),
     "list_alert_evaluations": ("GET", "/api/v1/w/{ws}/alerts/{alert}/evaluations"),
@@ -6376,6 +6483,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_dashboard_versions": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/versions"),
     "list_dashboards": ("GET", "/api/v1/w/{ws}/dashboards"),
     "list_dataset_refreshes": ("GET", "/api/v1/w/{ws}/datasets/{full_name}/refreshes"),
+    "list_datasets": ("GET", "/api/v1/w/{ws}/datasets"),
     "list_dropped": ("GET", "/api/v1/w/{ws}/dropped"),
     "list_external_locations": ("GET", "/api/v1/w/{ws}/external-locations"),
     "list_file_versions": ("GET", "/api/v1/w/{ws}/volumes/{vol}/files/{path}/versions"),
@@ -6402,6 +6510,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_pipeline_updates": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}/updates"),
     "list_pipeline_versions": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}/versions"),
     "list_pipelines": ("GET", "/api/v1/w/{ws}/pipelines"),
+    "list_policy_blocks": ("GET", "/api/v1/w/{ws}/policy-blocks"),
     "list_project_deployments": ("GET", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments"),
     "list_project_targets": ("GET", "/api/v1/w/{ws}/projects"),
     "list_proposals": ("GET", "/api/v1/w/{ws}/proposals"),
@@ -6463,6 +6572,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "reinvite_person": ("POST", "/api/v1/org/people/{person}:reinvite"),
     "reject_proposal": ("POST", "/api/v1/w/{ws}/proposals/{proposal}:reject"),
     "release_notebook_presence": ("DELETE", "/api/v1/w/{ws}/notebook-presence/{file}"),
+    "release_policy_block": ("POST", "/api/v1/w/{ws}/policy-blocks:release"),
     "remove_agent": ("DELETE", "/api/v1/w/{ws}/agents/{agent}"),
     "remove_certification": ("DELETE", "/api/v1/w/{ws}/objects/{type}/{id}/certification"),
     "remove_grants": ("DELETE", "/api/v1/w/{ws}/grants"),

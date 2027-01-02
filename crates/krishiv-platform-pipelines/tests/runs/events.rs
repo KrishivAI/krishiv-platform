@@ -345,3 +345,37 @@ async fn a_source_that_the_setter_cannot_read_is_refused() -> Fallible {
     }
     Ok(())
 }
+
+/// The tables of a pipeline's own datasets, also those it wrote before, start no run of it.
+#[tokio::test]
+async fn an_update_of_an_own_table_starts_no_run_and_cannot_be_a_trigger() -> Fallible {
+    let (it, _) = heard(json!([updated("any_of")])).await?;
+    it.sql(
+        "UPDATE pipeline_datasets SET table_id = '00000000-0000-0000-0000-00000000000a', \
+         former_table_ids = ARRAY['00000000-0000-0000-0000-00000000000b'::uuid]",
+    )
+    .await?;
+    it.commit(ORDERS, 1).await?;
+    it.commit(ITEMS, 2).await?;
+    assert_eq!(it.fire().await?, 0);
+    for table in ["main.sales.orders", "main.sales.items"] {
+        let mut trigger = updated("any_of");
+        trigger["tables"] = json!([table]);
+        let answer = it.put(json!([trigger])).await?;
+        assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{}", answer.body);
+        assert!(
+            answer
+                .body
+                .to_string()
+                .contains("that this pipeline writes"),
+            "{}",
+            answer.body
+        );
+    }
+
+    it.sql("UPDATE pipeline_datasets SET table_id = gen_random_uuid(), former_table_ids = '{}'")
+        .await?;
+    it.commit(ORDERS, 3).await?;
+    assert_eq!(it.fire().await?, 1);
+    Ok(())
+}

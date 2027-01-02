@@ -1,0 +1,19 @@
+{
+  "blocked": {
+    "one": "[Thîš blöçkš {count} vîéw thát îš büîlt öñ thé dátá. Üñtîl šöméöñé whö máñágéš thé dátá réléášéš ît, öñlý péöplé whö máý réád áll öf thát dátá çáñ réád thé vîéw. ······························································]",
+    "other": "[Thîš blöçkš {count} vîéwš thát áré büîlt öñ thé dátá. Üñtîl šöméöñé whö máñágéš thé dátá réléášéš thém, öñlý péöplé whö máý réád áll öf thát dátá çáñ réád thé vîéwš. ································································]"
+  },
+  "credentials": "[Prögrámš thát álréádý hávé áççéšš tö á vîéw'š fîléš kéép ît för üp tö {minutes} mîñütéš. ··································]",
+  "uncovered": {
+    "one": "[{count} táblé öf thé šámé pîpélîñéš höldš röwš fröm thîš dátá áñd îš ñöt çövéréd. Péöplé whö máý réád thát táblé štîll šéé thé röwš théré. ······················································]",
+    "other": "[{count} tábléš öf thé šámé pîpélîñéš höld röwš fröm thîš dátá áñd áré ñöt çövéréd. Péöplé whö máý réád thöšé tábléš štîll šéé thé röwš théré. ·······················································]"
+  },
+  "blockedList": "[Vîéwš tö bé blöçkéd ······]",
+  "uncoveredList": "[Tábléš ñöt çövéréd ······]",
+  "unlisted": {
+    "one": "[áñd {count} möré thát îš ñöt lîštéd héré ··············]",
+    "other": "[áñd {count} möré thát áré ñöt lîštéd héré ···············]"
+  },
+  "unchecked": "[Thé çöñšölé çöüld ñöt fîñd öüt whîçh vîéwš thîš blöçkš, šö ñöthîñg wáš çháñgéd. Trý ágáîñ. ··································]",
+  "goOn": "[Çöñtîñüé ··]"
+}

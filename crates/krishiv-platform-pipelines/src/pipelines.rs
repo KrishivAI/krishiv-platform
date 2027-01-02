@@ -82,7 +82,7 @@ pub(crate) const VERSION_SELECT: &str = "SELECT v.id, v.number, v.state, v.sourc
 const LONGEST_SEARCH: usize = 320;
 
 /// The text to search names for, trimmed.
-fn searched(q: &str) -> Result<&str, ApiError> {
+pub(crate) fn searched(q: &str) -> Result<&str, ApiError> {
     let q = q.trim();
     if q.is_empty() || q.contains('\0') || q.chars().count() > LONGEST_SEARCH {
         return Err(bad_field("q", "has 1 to 320 characters, and no NUL"));
@@ -370,8 +370,8 @@ impl Pipelines {
         let version = Uuid::now_v7();
         sqlx::query(
             "INSERT INTO pipelines (org_id, workspace_id, id, name, name_key, description, owner_principal, \
-                                    storage_uri, current_version_id, created_by) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $7)",
+                                    storage_uri, current_version_id, created_by, sources_complete) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $7, true)",
         )
         .bind(caller.org_id)
         .bind(ws)
