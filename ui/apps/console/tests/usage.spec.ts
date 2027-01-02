@@ -257,7 +257,7 @@ test("an admin sees what the month is expected to cost, this month only", async 
   await expect(page.getByText("Expected cost this month: about 825,000")).toBeVisible();
   await page.getByRole("button", { name: "Help: Expected cost" }).click();
   await expect(page.getByRole("dialog", { name: "Help: Expected cost" })).toContainText(
-    "the median daily cost of the last 7 days",
+    /the median daily cost of the last 7 days.*In the smallest unit of your operator's currency\./,
   );
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Show last month" }).click();
@@ -354,9 +354,9 @@ test("a compute whose size looks wrong is listed with the reason and what a chan
   await expect(rows.last()).not.toContainText("of 12 days");
   await expect(rows.first().getByRole("link", { name: "etl-m" })).toHaveAttribute("href", "/w/acme/computes/etl-m");
   await page.getByRole("button", { name: "Help: Advice on sizes" }).click();
-  await expect(page.getByRole("dialog", { name: "Help: Advice on sizes" })).toContainText(
-    "Nov 14, 2026 to Nov 27, 2026",
-  );
+  const help = page.getByRole("dialog", { name: "Help: Advice on sizes" });
+  await expect(help).toContainText("Nov 14, 2026 to Nov 27, 2026");
+  await expect(help).toContainText("Costs are in the smallest unit of your operator's currency.");
   await page.keyboard.press("Escape");
   await fitsEverywhere(page, page.locator(".k-page"));
 });

@@ -1,0 +1,2 @@
+- Fixed: the page of a service account shows at once that it was added to or removed from a workspace in Access.
+- Changed: the help of the expected cost and of the advice on sizes says the unit of the costs.

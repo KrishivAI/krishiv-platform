@@ -152,6 +152,7 @@
           keys.grantAll(of.ws),
           keys.personAll(),
           keys.teamAll(),
+          keys.servicePrincipalAll(),
         ].map((queryKey) => client.invalidateQueries({ queryKey })),
       );
     },

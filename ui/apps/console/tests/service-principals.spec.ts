@@ -557,6 +557,35 @@ for (const change of ["is taken out of its team", "loses its team, which is dele
     await expect(uses).toContainText("Nothing yet");
   });
 
+for (const where of ["the list", "its own page"] as const)
+  test(`an account removed from a workspace on ${where} of Access no longer shows what it could use`, async ({
+    page,
+  }) => {
+    const superset = { id: SUPERSET, kind: "service_principal", name: "superset" };
+    const member = { id: SUPERSET, principal: superset, name: "superset", added_at: NOW };
+    const overrides: Overrides = {
+      "GET /api/v1/org/workspaces": { json: { items: [WORKSPACE] } },
+      [`GET ${ACME}/members`]: { json: { items: [member] } },
+      [`DELETE ${ACME}/members/${SUPERSET}`]: { status: 204 },
+    };
+    await open(page, `/org/service-principals/${SUPERSET}`, overrides);
+    const uses = page.getByRole("list", { name: "Can use" });
+    await uses.getByRole("link", { name: "See what it can use" }).click();
+    await expect(page).toHaveURL(new RegExp(`/w/acme/access/${SUPERSET}`));
+    if (where === "the list") await page.getByRole("main").getByRole("link", { name: "Access", exact: true }).click();
+    await page.getByRole("button", { name: "More actions: superset" }).click();
+    await page.getByRole("menuitem", { name: "Remove from this workspace" }).click();
+    overrides[`GET ${ACME}/members`] = { json: { items: [] } };
+    await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
+    await expect(page.getByRole("button", { name: "More actions: superset" })).toHaveCount(0);
+    // In the page, not loaded anew: what was read before is still held.
+    await page.getByRole("link", { name: "Settings", exact: true }).click();
+    await page.getByRole("main").getByRole("link", { name: "Service accounts", exact: true }).click();
+    await list(page).getByRole("link", { name: "superset" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("superset");
+    await expect(uses).toContainText("Nothing yet");
+  });
+
 test("its tokens are listed with when they end and when they were used", async ({ page }) => {
   await open(page, PAGE);
   await expect(page.getByRole("main")).toContainText("Last used");

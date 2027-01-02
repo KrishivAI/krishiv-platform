@@ -1,6 +1,6 @@
 {
   "title": "Advice on sizes",
-  "help": "From the queries of {from} to {to} (UTC). You decide, and change the size on the compute's page. A compute that is not listed has no advice, which does not say that its size is right.",
+  "help": "From the queries of {from} to {to} (UTC). You decide, and change the size on the compute's page. A compute that is not listed has no advice, which does not say that its size is right. Costs are in the smallest unit of your operator's currency.",
   "change": "{size} to {advised}",
   "outOfMemory": {
     "one": "{count} query ran out of memory",

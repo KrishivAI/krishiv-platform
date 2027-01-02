@@ -54,6 +54,7 @@
       client.invalidateQueries({ queryKey: keys.grantAll(ws) }),
       client.invalidateQueries({ queryKey: keys.personAll() }),
       client.invalidateQueries({ queryKey: keys.teamAll() }),
+      client.invalidateQueries({ queryKey: keys.servicePrincipalAll() }),
     ]);
 
   const putRole = async (principal: string, role: string) =>

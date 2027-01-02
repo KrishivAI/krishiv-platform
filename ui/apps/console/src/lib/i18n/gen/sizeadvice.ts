@@ -7,7 +7,7 @@ import { msg, plural, register } from "../runtime.svelte";
 register("sizeadvice", { "en-XA": () => import("./sizeadvice.en-XA.json") });
 
 export const title = (): string => msg("sizeadvice", "title", "Advice on sizes");
-export const help = (values: { from: string | number; to: string | number }): string => msg("sizeadvice", "help", "From the queries of {from} to {to} (UTC). You decide, and change the size on the compute's page. A compute that is not listed has no advice, which does not say that its size is right.", values);
+export const help = (values: { from: string | number; to: string | number }): string => msg("sizeadvice", "help", "From the queries of {from} to {to} (UTC). You decide, and change the size on the compute's page. A compute that is not listed has no advice, which does not say that its size is right. Costs are in the smallest unit of your operator's currency.", values);
 export const change = (values: { size: string | number; advised: string | number }): string => msg("sizeadvice", "change", "{size} to {advised}", values);
 export const outOfMemory = (values: { count: number }): string => plural("sizeadvice", "outOfMemory", {"one":"{count} query ran out of memory","other":"{count} queries ran out of memory"} as { other: string }, values);
 export const spilled = (values: { count: number }): string => plural("sizeadvice", "spilled", {"one":"{count} query spilled to disk","other":"{count} queries spilled to disk"} as { other: string }, values);
