@@ -36,6 +36,7 @@
     requestTicket,
     saveRelayNotebook,
     switchCompute,
+    BEING_EDITED,
     CELL_RUNNING,
     clearOutputs,
     downloadWithMyOutputs,
@@ -124,7 +125,10 @@
   let renewTimer: ReturnType<typeof setInterval> | undefined;
   let gone = false;
 
-  const editable = $derived(right === "edit" && nb !== undefined && nb.readOnly === undefined && !stoppedSaving());
+  // Not while a read is on its way: what is typed then is in no notebook that gets saved.
+  const editable = $derived(
+    !loading && right === "edit" && nb !== undefined && nb.readOnly === undefined && !stoppedSaving(),
+  );
   function stoppedSaving(): boolean {
     return saveState.kind === "taken-over" || saveState.kind === "changed";
   }
@@ -413,6 +417,18 @@
     return a.ticket.ticket;
   }
 
+  async function write(text: string, token: string): Promise<string> {
+    const put = (): Promise<string> => saveRelayNotebook(file, ticket, text, token);
+    return put().catch(async (e: unknown) => {
+      if (!isNamed(e, BEING_EDITED)) throw e;
+      // The hold was released, by another client of this person. Once: refused again, or the ticket refused because
+      // someone else edits, and the page turns read-only. What they saved meanwhile is kept either way: the write
+      // names the version it read.
+      ticket = await ticketOf("edit");
+      return put();
+    });
+  }
+
   async function open(): Promise<void> {
     loading = true;
     openError = undefined;
@@ -470,7 +486,7 @@
         r === "edit" && nb.readOnly === undefined && doc.version_token !== undefined
           ? new NotebookSaver({
               write: async (text, token) => {
-                const t = await saveRelayNotebook(file, ticket, text, token);
+                const t = await write(text, token);
                 storedSaved = true;
                 return t;
               },

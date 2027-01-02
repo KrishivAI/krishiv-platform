@@ -523,8 +523,52 @@ test("leaving saves the edit and gives no hold back: another tab of the person m
   await page.keyboard.insertText("x");
   await page.getByRole("link", { name: "Home" }).first().click();
   await expect.poll(() => relay.puts.length).toBe(1);
+  expect(relay.puts[0]?.text).toContain("# Late devicesx");
   await page.waitForTimeout(500);
   expect(released).toEqual([]);
+});
+
+const BEING_EDITED = { code: "KRISHIV_NOTEBOOK_BEING_EDITED", class: "conflict", message: "being edited" };
+
+test("a save refused for a released hold asks for editing again and writes", async ({ page }) => {
+  const relay = await open(page, { refuseSave: BEING_EDITED });
+  // Refused until the page asks to edit again: a ticket to read or to run does not give the hold back.
+  page.on("request", (r) => {
+    if (r.method() !== "POST" || !r.url().endsWith("/notebook-tickets") || relay.puts.length === 0) return;
+    if ((r.postDataJSON() as { right?: string }).right === "edit") relay.refuseSave = undefined;
+  });
+  await page.getByRole("textbox", { name: "Cell 1 text" }).click();
+  await page.keyboard.insertText("x");
+  await expect(saveState(page)).toHaveText("Saved", { timeout: 7_000 });
+  expect(relay.puts).toHaveLength(2);
+  expect(relay.puts[1]?.ifMatch).toBe(relay.puts[0]?.ifMatch);
+  expect(relay.puts[1]?.auth).not.toBe(relay.puts[0]?.auth);
+});
+
+test("a page that Back shows again takes no edits until it has read the notebook", async ({ page }) => {
+  await open(page);
+  const editor = page.getByRole("textbox", { name: "Cell 1 text" });
+  await expect(editor).toHaveText("# Late devices");
+  let answer = (): void => {};
+  const held = new Promise<void>((done) => (answer = done));
+  await page.route(
+    (url) => url.pathname === `/k/notebooks/${FILE}`,
+    async (route: Route) => {
+      await held;
+      await route.fallback();
+    },
+  );
+  await page.evaluate(() => {
+    dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+  });
+  await editor.click();
+  await page.keyboard.insertText("x");
+  await expect(editor).toHaveText("# Late devices");
+  answer();
+  await editor.click();
+  await page.keyboard.insertText("x");
+  await expect(editor).toContainText("x");
 });
 
 test("someone else editing opens it read-only with their name", async ({ page }) => {
