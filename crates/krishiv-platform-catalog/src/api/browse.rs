@@ -96,6 +96,8 @@ pub struct BrowseRoutes {
     clock: Arc<dyn Clock>,
     trash: Trash,
     listings: Listings,
+    /// Where the values of secrets are kept; without it a secret is neither made nor rotated.
+    vault: Option<Arc<dyn secrets::SecretVault>>,
     /// Who may read the workspace's alerts; without it only an alert's creator sees its events' subject.
     holds: Option<Arc<dyn HoldsCheck>>,
 }
@@ -210,8 +212,9 @@ macro_rules! objects {
     };
 }
 
-// Declared here: it uses the macro above.
+// Declared here: they use the macros above.
 pub mod agent;
+pub mod secrets;
 
 /// The live objects with one of the ids `$1`.
 const OBJECTS_BY_IDS: &str = objects!("AND o.id = ANY($1)");
@@ -530,6 +533,7 @@ impl BrowseRoutes {
             files,
             clock: Arc::new(SystemClock),
             trash: Trash::default(),
+            vault: None,
             holds: None,
         }
     }
@@ -998,7 +1002,9 @@ impl BrowseRoutes {
                 .record(&self.store, self.clock.now())
                 .await
                 .map_err(|e| HttpError(failure(&e)))?;
-                let hint = if policies.is_empty() {
+                let hint = if message == writes::SYSTEM {
+                    "Use another catalog.".to_owned()
+                } else if policies.is_empty() {
                     format!("Ask its owner for {privilege} on it.")
                 } else {
                     "Ask who manages the tag's policy to except one of your teams.".to_owned()
@@ -1114,7 +1120,13 @@ async fn altered(
 /// The live securable `id` whatever the caller's rights: the answer of a write that just made or moved it, which
 /// the caller may no longer see by the new path (a move out of the schema its right came from).
 async fn live(tx: &mut TenantTx, level: Level, id: Uuid) -> Result<Row, Stop> {
-    let row: Option<Row> = sqlx::query_as(match level {
+    let row = found(tx, level, id).await?;
+    row.ok_or_else(|| internal(Cause::new("a row just written is not live")).into())
+}
+
+/// The live securable `id`, if there is one, whatever the caller's rights.
+async fn found(tx: &mut TenantTx, level: Level, id: Uuid) -> Result<Option<Row>, Stop> {
+    let row = sqlx::query_as(match level {
         Level::Catalog => catalogs!("AND c.id = $1"),
         Level::Schema => schemas!("AND s.id = $1"),
         Level::Object => objects!("AND o.id = $1"),
@@ -1122,7 +1134,7 @@ async fn live(tx: &mut TenantTx, level: Level, id: Uuid) -> Result<Row, Stop> {
     .bind(id)
     .fetch_optional(&mut **tx)
     .await?;
-    row.ok_or_else(|| internal(Cause::new("a row just written is not live")).into())
+    Ok(row)
 }
 
 /// The live securable `id` the caller sees, else `404`.
@@ -1132,15 +1144,7 @@ pub(super) async fn seen(
     level: Level,
     id: Uuid,
 ) -> Result<Row, Stop> {
-    let row: Option<Row> = sqlx::query_as(match level {
-        Level::Catalog => catalogs!("AND c.id = $1"),
-        Level::Schema => schemas!("AND s.id = $1"),
-        Level::Object => objects!("AND o.id = $1"),
-    })
-    .bind(id)
-    .fetch_optional(&mut **tx)
-    .await?;
-    match row {
+    match found(tx, level, id).await? {
         Some(mut row) if row.may(rights, Need::See)? => {
             row.outlined(rights)?;
             Ok(row)
@@ -1480,7 +1484,7 @@ fn tagged<T: serde::Serialize>(version: i64, body: T) -> Response {
 /// The entries [`mount_browse`] mounts.
 #[must_use]
 pub fn entries() -> Vec<&'static RouteEntry> {
-    vec![
+    let mut entries = vec![
         &routes::CATALOGS,
         &routes::CATALOG,
         &routes::SCHEMAS,
@@ -1512,11 +1516,13 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &routes::VOLUME_CREATE,
         &routes::OBJECT_DELETE,
         &routes::OBJECT_RENAME,
-    ]
+    ];
+    entries.extend(super::secrets::entries());
+    entries
 }
 
-/// Mounts the reads of live securables, the lookup, a table's commits and the writes of live securables on
-/// `router`. The router needs the access check and, for the requests' keys, the idempotency
+/// Mounts the reads of live securables, the lookup, a table's commits, the writes of live securables and the
+/// secrets' routes on `router`. The router needs the access check and, for the requests' keys, the idempotency
 /// middleware.
 ///
 /// # Errors
@@ -1533,7 +1539,8 @@ where
     let router = mount_writes(router, browse)?;
     let router = foreign::mount(router, browse)?;
     let router = database::mount(router, browse)?;
-    maintenance::mount(router, browse)
+    let router = maintenance::mount(router, browse)?;
+    secrets::mount(router, browse)
 }
 
 type Who = Option<Extension<Caller>>;
