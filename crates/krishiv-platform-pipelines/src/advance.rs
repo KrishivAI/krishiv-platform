@@ -40,6 +40,7 @@ use crate::{
 };
 
 mod lineage;
+use lineage::target_of;
 
 pub use lineage::Told;
 
@@ -1794,22 +1795,21 @@ async fn datasets(tx: &mut TenantTx, run: &Run, said: &[DatasetRun]) -> Result<(
             // The engine names every dataset, those that were left out too.
             continue;
         }
-        sqlx::query(
+        sqlx::query(concat!(
             "INSERT INTO table_refreshes (org_id, workspace_id, update_id, dataset_name, state, refresh_id, method, \
              reason, reason_text, error_class, committed_at, started_at, ended_at, target_table_id) \
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, \
              timestamptz 'epoch' + $11::bigint * interval '1 microsecond', \
-             CASE WHEN $5 <> 'queued' THEN now() END, CASE WHEN $12 THEN now() END, \
-             (SELECT s.target_table_id FROM dataset_sources s WHERE s.pipeline_id = $13 AND s.dataset_name = $4 \
-             AND s.target_table_id IS NOT NULL ORDER BY s.retired_at DESC NULLS FIRST LIMIT 1)) \
-             ON CONFLICT (org_id, workspace_id, update_id, dataset_name) DO UPDATE SET state = excluded.state, \
+             CASE WHEN $5 <> 'queued' THEN now() END, CASE WHEN $12 THEN now() END, ",
+            target_of!("$13", "$4", "$3"),
+            ") ON CONFLICT (org_id, workspace_id, update_id, dataset_name) DO UPDATE SET state = excluded.state, \
              refresh_id = excluded.refresh_id, method = excluded.method, reason = excluded.reason, \
              reason_text = excluded.reason_text, error_class = excluded.error_class, \
              committed_at = coalesce(table_refreshes.committed_at, excluded.committed_at), \
              started_at = coalesce(table_refreshes.started_at, excluded.started_at), \
              ended_at = CASE WHEN $12 THEN coalesce(table_refreshes.ended_at, now()) END, \
-             target_table_id = coalesce(table_refreshes.target_table_id, excluded.target_table_id)",
-        )
+             target_table_id = coalesce(table_refreshes.target_table_id, excluded.target_table_id)"
+        ))
         .bind(run.org)
         .bind(run.ws)
         .bind(run.id)

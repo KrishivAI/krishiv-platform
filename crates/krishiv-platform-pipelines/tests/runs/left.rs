@@ -473,6 +473,99 @@ async fn lineage_is_told_of_a_pipeline_that_never_runs_again() -> Fallible {
     Ok(())
 }
 
+/// How many refreshes still have lineage to tell.
+const TO_TELL: &str = "SELECT count(*)::text FROM table_refreshes WHERE NOT lineage_recorded";
+
+#[tokio::test]
+async fn lineage_is_told_of_a_run_of_a_server_that_did_not_write_its_table() -> Fallible {
+    let it = Running::new().await?;
+    let job_run = it.started().await?;
+    it.work.says(0, "SUCCEEDED", vec![committed()])?;
+    assert_eq!(it.step(job_run).await?, COMPLETED);
+    let target = it.work.shop().recorded.pop().ok_or("told")?.targets;
+    it.sql("UPDATE table_refreshes SET lineage_recorded = false, target_table_id = NULL")
+        .await?;
+    it.sql(RETIRED).await?;
+    assert_eq!(it.tell_left().await?, (1, 0));
+    let told = it.work.shop().recorded.pop().ok_or("told later")?;
+    assert_eq!(told.targets, target);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_dataset_that_became_a_sink_is_not_told_to_fill_the_table_it_had() -> Fallible {
+    // The sources of the table it was are retired where the sink reads others, and live where it reads the same.
+    for retired in [true, false] {
+        let it = Running::new().await?;
+        it.sql(
+            "UPDATE pipeline_versions SET plan = jsonb_set(plan, '{run,members}', (SELECT jsonb_agg(CASE \
+             WHEN m ->> 'name' = 'orders' THEN m || '{\"kind\": \"sink\"}' ELSE m END) \
+             FROM jsonb_array_elements(plan #> '{run,members}') AS m))",
+        )
+        .await?;
+        let job_run = it.started().await?;
+        if retired {
+            it.sql(RETIRED).await?;
+        }
+        it.work.says(0, "SUCCEEDED", vec![committed()])?;
+        assert_eq!(it.step(job_run).await?, COMPLETED, "{retired}");
+        assert!(it.work.shop().recorded.is_empty(), "{retired}");
+        assert_eq!(it.texts(TO_TELL).await?, ["0"], "{retired}");
+        // Nor by the pass, for a server that wrote neither.
+        it.sql("UPDATE table_refreshes SET lineage_recorded = false")
+            .await?;
+        assert_eq!(it.tell_left().await?, (0, 0), "{retired}");
+        assert!(it.work.shop().recorded.is_empty(), "{retired}");
+        assert_eq!(it.texts(TO_TELL).await?, ["0"], "{retired}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn of_two_passes_at_once_one_tells_the_lineage_of_a_run() -> Fallible {
+    let it = Running::new().await?;
+    let job_run = it.started().await?;
+    it.work.says(0, "SUCCEEDED", vec![committed()])?;
+    assert_eq!(it.step(job_run).await?, COMPLETED);
+    it.work.shop().recorded.clear();
+    it.sql("UPDATE table_refreshes SET lineage_recorded = false")
+        .await?;
+    // Both have found the run before either may have it.
+    let place = it.case.place;
+    let mut tx = it.case.db.store.workspace(place.org, place.ws).await?;
+    sqlx::query("SELECT 1 FROM updates FOR UPDATE")
+        .execute(&mut *tx)
+        .await?;
+    let both_wait = async {
+        loop {
+            // The second waits behind the first.
+            let waiting: i64 = sqlx::query_scalar(
+                "WITH w AS (SELECT DISTINCT pid, pg_blocking_pids(pid) AS by FROM pg_locks WHERE NOT granted) \
+                 SELECT count(*) FROM w WHERE pg_backend_pid() = ANY (w.by) \
+                 OR EXISTS (SELECT 1 FROM w f WHERE f.pid = ANY (w.by) AND pg_backend_pid() = ANY (f.by))",
+            )
+            .fetch_one(&mut *tx)
+            .await?;
+            if waiting == 2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        tx.commit().await?;
+        Fallible::<()>::Ok(())
+    };
+    let (one, other, waited) = tokio::join!(
+        it.tell_left(),
+        it.tell_left(),
+        tokio::time::timeout(Duration::from_secs(30), both_wait)
+    );
+    waited??;
+    let (one, other) = (one?, other?);
+    assert_eq!((one.0 + other.0, one.1 + other.1), (1, 0));
+    assert_eq!(it.work.shop().recorded.len(), 1);
+    Ok(())
+}
+
 #[tokio::test]
 async fn lineage_that_is_refused_is_not_asked_for_again() -> Fallible {
     let it = Running::new().await?;
