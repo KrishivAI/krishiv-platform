@@ -446,6 +446,67 @@ async fn a_repair_waits_for_the_old_session_or_for_a_person_to_accept_it() -> Te
 }
 
 #[tokio::test]
+async fn a_repair_waits_for_the_old_sandbox_or_for_a_person_to_accept_it() -> TestResult {
+    let task = json!({"key": "a", "kind": "python", "file": "a.py"});
+    let (db, w) = run(json!([task])).await?;
+    let a = claim_one(&db).await?;
+    exec(&db, w, "UPDATE task_attempts SET executor_ref = 'x'").await?;
+    executor(&db).end(&a, &failed()).await?;
+    let open = (StatusCode::CONFLICT, "KRISHIV_JOB_SESSION_OPEN");
+    refused(&db, w, json!({}), open).await?;
+    repaired(&db, w, json!({"accept_unfinished": true})).await?;
+    assert_eq!(claim_one(&db).await?.attempt.repair_pass, 1);
+    Ok(())
+}
+
+/// A repair queues the run anew, behind a run that waits already.
+#[tokio::test]
+async fn the_next_run_waits_for_what_a_repaired_run_left_open() -> TestResult {
+    let task = |key| json!({"key": key, "kind": "python", "file": "a.py"});
+    let (db, w) = run(json!([task("a"), task("b")])).await?;
+    let claims = claim(&db).await?;
+    let [a, b] = claims.as_slice() else {
+        return Err(format!("{claims:?}").into());
+    };
+    exec(&db, w, "UPDATE task_attempts SET executor_ref = 'x'").await?;
+    executor(&db).end(a, &End::Succeeded).await?;
+    executor(&db).end(b, &failed()).await?;
+    executor(&db).session_closed(b).await?;
+
+    let next = Uuid::now_v7();
+    let mut tx = db.store.workspace(w.org, w.ws).await?;
+    sqlx::query(
+        "INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, trigger_kind, \
+                           run_as_principal) \
+         SELECT org_id, workspace_id, $1, job_id, job_name, job_version_id, 'queued', 'manual', run_as_principal \
+         FROM runs",
+    )
+    .bind(next)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO task_attempts (org_id, workspace_id, run_id, task_key, repair_pass, attempt, state, \
+                                    task_kind, job_version_id, not_before) \
+         SELECT org_id, workspace_id, id, 'a', 0, 1, 'pending', 'python', job_version_id, now() \
+         FROM runs WHERE id = $1",
+    )
+    .bind(next)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    assert!(claim(&db).await?.is_empty(), "the sandbox of a is open");
+
+    repaired(&db, w, json!({})).await?;
+    let again = claim_one(&db).await?;
+    assert_eq!(again.attempt.run_id, b.attempt.run_id);
+    assert_eq!(again.attempt.repair_pass, 1);
+    assert!(claim(&db).await?.is_empty(), "it is open after the repair");
+    executor(&db).session_closed(a).await?;
+    assert_eq!(claim_one(&db).await?.attempt.run_id, next);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_repair_waits_for_the_old_session_of_a_for_each_item() -> TestResult {
     let each = json!({"key": "each", "kind": "for_each", "after": ["load"], "items": ["a"],
         "task": {"kind": "sql", "statements": ["SELECT :item"]}});

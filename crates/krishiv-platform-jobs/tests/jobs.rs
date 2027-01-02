@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 use std::error::Error;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -22,7 +22,9 @@ use krishiv_platform_api::page::encode;
 use krishiv_platform_api::placement::{
     ComputePlacement, HeldCompute, HeldFuture, PlaceFuture, PlacementRequest, ReleaseFuture,
 };
-use krishiv_platform_api::volumes::{NoVolumes, VolumeFuture, VolumeReader, WatchedVolume};
+use krishiv_platform_api::volumes::{
+    FileHashes, NoVolumes, VolumeFuture, VolumeReader, WatchedVolume,
+};
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
 use krishiv_platform_jobs::OWNED_KINDS;
 use krishiv_platform_jobs::backfill::{self, backfill_entries, mount_backfills};
@@ -39,7 +41,9 @@ use krishiv_platform_store::owned;
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::clock::SystemClock;
-use krishiv_platform_types::{PersonId, PlatformId, RunId, VolumeId, WorkspaceId};
+use krishiv_platform_types::{
+    ApiError, ErrorCode, PersonId, PlatformId, RunId, VolumeId, WorkspaceId,
+};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -2651,6 +2655,169 @@ async fn a_stamped_event_wakes_the_trigger_loop_and_one_not_read_is_its_lag()
     assert_eq!(texts(&f, FOLLOWING).await?, ["report queued 1"]);
     let _ = stop.send(());
     tokio::time::timeout(Duration::from_secs(30), serving).await??;
+    Ok(())
+}
+
+/// The files of `/Volumes/c/s/v` and a number for what each holds; only `reader` may read them.
+struct Files {
+    reader: Uuid,
+    held: std::sync::Mutex<BTreeMap<String, u64>>,
+    reads: AtomicUsize,
+}
+
+impl FileHashes for Files {
+    fn sha256<'a>(
+        &'a self,
+        caller: &'a Caller,
+        _: Uuid,
+        path: &'a str,
+    ) -> VolumeFuture<'a, String> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        let held = self
+            .held
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(path)
+            .copied();
+        let found = held.filter(|_| caller.principal_id == self.reader);
+        Box::pin(async move {
+            found
+                .map(|n| format!("{n:064x}"))
+                .ok_or_else(|| ApiError::new(ErrorCode::InvalidRequest, "The file is not there."))
+        })
+    }
+}
+
+const VERSION_FILES: &str =
+    "SELECT number || ' ' || coalesce(task_files::text, 'none') FROM job_versions ORDER BY number";
+
+#[tokio::test]
+async fn a_version_keeps_what_its_python_files_held_when_it_was_saved() -> Result<(), Box<dyn Error>>
+{
+    const A: &str = "/Volumes/c/s/v/a.py";
+    let f = fixture().await?;
+    let files = Arc::new(Files {
+        reader: f.owner.principal_id,
+        held: std::sync::Mutex::new(BTreeMap::from([(A.to_owned(), 1)])),
+        reads: AtomicUsize::new(0),
+    });
+    let jobs = Jobs::new(
+        f.db.store.clone(),
+        Arc::new(Holds(&[])),
+        Arc::clone(&f.metrics),
+    )
+    .with_files(files.clone());
+    let router = ApiRouter::new(
+        RouteTable::new(job_entries()).map_err(|p| format!("{p:?}"))?,
+        Listener::Public,
+    )
+    .access(Arc::new(Allow))
+    .authenticate(Extension(f.owner))
+    .denials(Denials::new(f.db.store.clone(), Arc::new(SystemClock)));
+    let app = mount_jobs(router, &jobs)?.finish((), FrameConfig::default())?;
+    // Someone who reads the owner's jobs, and someone who sees none of them.
+    let other = |holds: &'static [&'static str]| -> Result<Router, Box<dyn Error>> {
+        let jobs = Jobs::new(
+            f.db.store.clone(),
+            Arc::new(Holds(holds)),
+            Arc::clone(&f.metrics),
+        )
+        .with_files(files.clone());
+        let router = ApiRouter::new(
+            RouteTable::new(job_entries()).map_err(|p| format!("{p:?}"))?,
+            Listener::Public,
+        )
+        .access(Arc::new(Allow))
+        .authenticate(Extension(f.other))
+        .denials(Denials::new(f.db.store.clone(), Arc::new(SystemClock)));
+        Ok(mount_jobs(router, &jobs)?.finish((), FrameConfig::default())?)
+    };
+    let (reader, stranger) = (other(&["read"])?, other(&[])?);
+    let of = |file: &str| {
+        json!({"tasks": [
+            {"key": "q", "kind": "sql", "statements": ["SELECT 1"]},
+            {"key": "p", "kind": "python", "file": file},
+            {"key": "again", "kind": "python", "file": file},
+        ]})
+    };
+    let uri = format!("/api/v1/w/{}/jobs", f.ws);
+
+    let absent = json!({"name": "etl", "definition": of("/Volumes/c/s/v/b.py")});
+    let refused = send(&app, "POST", &uri, Some(absent), None).await?;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    let text = refused.body.to_string();
+    assert!(text.contains("/definition/tasks/1/file"), "{text}");
+    assert!(text.contains("The file is not there."), "{text}");
+
+    let body = json!({"name": "etl", "definition": of(A)});
+    let made = send(&app, "POST", &uri, Some(body), None).await?;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    let one = format!("{:064x}", 1);
+    let first = format!("1 {{\"p\": \"{one}\", \"again\": \"{one}\"}}");
+    assert_eq!(
+        texts(&f, VERSION_FILES).await?,
+        std::slice::from_ref(&first)
+    );
+
+    // A change that leaves the definition alone makes no version and reads nothing.
+    files
+        .held
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(A.to_owned(), 2);
+    let job = format!("{uri}/{}", made.body["id"].as_str().ok_or("no id")?);
+    let named = send(
+        &app,
+        "PATCH",
+        &job,
+        Some(json!({"name": "etl2"})),
+        made.etag.as_deref(),
+    )
+    .await?;
+    assert_eq!(named.status, StatusCode::OK, "{}", named.body);
+    assert_eq!(
+        texts(&f, VERSION_FILES).await?,
+        std::slice::from_ref(&first)
+    );
+
+    let again = json!({"definition": of(A)});
+    // A change that is refused reads no file: of no job, of one the caller does not see or only reads, and of a
+    // version that is not the newest. Nor does a create with a name that is taken.
+    let reads = files.reads.load(Ordering::SeqCst);
+    let none = format!("{uri}/none");
+    let before = records(&f).await?.len();
+    for (app, job, etag, status) in [
+        (&app, &none, &named.etag, StatusCode::NOT_FOUND),
+        (&stranger, &job, &named.etag, StatusCode::NOT_FOUND),
+        (&reader, &job, &named.etag, StatusCode::FORBIDDEN),
+        (&app, &job, &made.etag, StatusCode::PRECONDITION_FAILED),
+    ] {
+        let refused = send(app, "PATCH", job, Some(again.clone()), etag.as_deref()).await?;
+        assert_eq!(refused.status, status, "{}", refused.body);
+    }
+    let denied = records(&f).await?.split_off(before);
+    let told: Vec<Value> = denied
+        .iter()
+        .map(|r| json!([r["action"], r["outcome"], r["object"]]))
+        .collect();
+    let object = json!(["job", made.body["id"], "etl2"]);
+    // The owner may make the change, so the version that is not the newest is one that failed.
+    assert_eq!(
+        told,
+        [
+            json!(["job.update", "denied", object]),
+            json!(["job.update", "failed", object])
+        ]
+    );
+    let same = json!({"name": "ETL2", "definition": of(A)});
+    let taken = send(&app, "POST", &uri, Some(same), None).await?;
+    assert_eq!(taken.status, StatusCode::CONFLICT, "{}", taken.body);
+    assert_eq!(files.reads.load(Ordering::SeqCst), reads);
+    let saved = send(&app, "PATCH", &job, Some(again), named.etag.as_deref()).await?;
+    assert_eq!(saved.status, StatusCode::OK, "{}", saved.body);
+    let two = format!("{:064x}", 2);
+    let second = format!("2 {{\"p\": \"{two}\", \"again\": \"{two}\"}}");
+    assert_eq!(texts(&f, VERSION_FILES).await?, [first, second]);
     Ok(())
 }
 

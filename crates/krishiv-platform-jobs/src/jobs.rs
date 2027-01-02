@@ -42,7 +42,7 @@ use krishiv_platform_api::audited::Attempt;
 use krishiv_platform_api::idempotency::{self, StoredAnswer};
 use krishiv_platform_api::openapi::{Answer, Doc, QueryParam, page_of, schema};
 use krishiv_platform_api::page::{decode, encode, filters_of};
-use krishiv_platform_api::volumes::{NoVolumes, VolumeReader};
+use krishiv_platform_api::volumes::{FileHashes, NoVolumes, VolumeReader};
 use krishiv_platform_api::{
     ApiJson, Audit, Caller, Credential, ETag, HttpError, IfMatch, Method, RouteEntry, TextParam,
     VersionField, store_error, time_text,
@@ -71,12 +71,14 @@ pub(crate) use crate::errors::{
 use crate::granted::{Granted, JobGrants};
 use crate::managed::OF_THE_USER;
 use crate::metrics::RunEnd;
+use crate::model::TaskKind;
 use crate::outcome;
 use crate::record::By;
 use crate::runs::{CANCEL_RUN, actor, holder};
 use crate::scheduler::{ACTIVE, DATABASE_NOW};
 
 mod briefs;
+mod change;
 pub(crate) mod checks;
 mod mount;
 
@@ -279,6 +281,7 @@ pub struct Jobs {
     pub(crate) store: Store,
     holds: Arc<dyn HoldsCheck>,
     pub(crate) volumes: Arc<dyn VolumeReader>,
+    files: Arc<dyn FileHashes>,
     pub(crate) metrics: Arc<Metrics>,
     /// The operator's cost of an hour of each size that has one.
     pub(crate) rates: Arc<BTreeMap<String, u64>>,
@@ -590,14 +593,18 @@ fn taken(error: sqlx::Error, name: &str) -> ApiError {
         .as_database_error()
         .is_some_and(|d| d.constraint() == Some("jobs_org_id_workspace_id_name_key_key"));
     if unique {
-        ApiError::new(
-            ErrorCode::Conflict,
-            format!("A job named `{name}` exists in this workspace."),
-        )
-        .with_class(KRISHIV_JOB_NAME_TAKEN, None)
+        name_taken(name)
     } else {
         sql_error(error)
     }
+}
+
+fn name_taken(name: &str) -> ApiError {
+    ApiError::new(
+        ErrorCode::Conflict,
+        format!("A job named `{name}` exists in this workspace."),
+    )
+    .with_class(KRISHIV_JOB_NAME_TAKEN, None)
 }
 
 /// A principal's id in its `usr_` or `sp_` form, as a uuid.
@@ -632,14 +639,14 @@ type Followed = (
 /// What a `file_arrived` trigger watches: the volume (`vol_…`) and the folder inside it.
 type Watched = (String, String);
 
-/// A checked change: the patch, its name's key, the owner team it asks for
-/// (`Some(None)` clears it), and what the new definition watches.
-type CheckedPatch<'a> = (
-    &'a PatchJob,
-    Option<&'a str>,
-    Option<Option<Uuid>>,
-    Vec<Option<Watched>>,
-);
+/// What a definition names in the volumes, looked up as the caller before the save's transaction.
+#[derive(Default)]
+struct Named {
+    /// For each trigger, what it watches.
+    watched: Vec<Option<Watched>>,
+    /// The SHA-256 of each `python` task's file, by the task's key.
+    files: BTreeMap<String, String>,
+}
 
 impl Jobs {
     /// Over `store`; `holds` answers whether a caller holds a verb on jobs in a workspace, and `metrics` counts the
@@ -650,6 +657,7 @@ impl Jobs {
             store,
             holds,
             volumes: Arc::new(NoVolumes),
+            files: Arc::new(NoVolumes),
             metrics,
             rates: Arc::default(),
             currency: None,
@@ -712,6 +720,13 @@ impl Jobs {
     #[must_use]
     pub fn with_volumes(mut self, volumes: Arc<dyn VolumeReader>) -> Self {
         self.volumes = volumes;
+        self
+    }
+
+    /// Answers what a `python` task's file holds. Without it a job with such a task cannot be saved.
+    #[must_use]
+    pub fn with_files(mut self, files: Arc<dyn FileHashes>) -> Self {
+        self.files = files;
         self
     }
 
@@ -849,20 +864,20 @@ impl Jobs {
         }
     }
 
+    /// Writes version `id`, the `number`th of `job`, with the hashes of its `files`.
     async fn insert_version(
         tx: &mut TenantTx,
         caller: &Caller,
         ws: Uuid,
-        job: Uuid,
-        id: Uuid,
-        number: i32,
+        (job, id, number): (Uuid, Uuid, i32),
         definition: &JobDefinition,
+        files: &BTreeMap<String, String>,
     ) -> Result<(), ApiError> {
         let (value, hash) = checked_definition(definition)?;
         sqlx::query(
             "INSERT INTO job_versions (org_id, workspace_id, id, job_id, number, definition, definition_hash, \
-                                       source, created_by) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, 'api', $8)",
+                                       source, created_by, task_files) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, 'api', $8, $9)",
         )
         .bind(caller.org_id)
         .bind(ws)
@@ -872,6 +887,7 @@ impl Jobs {
         .bind(value)
         .bind(hash)
         .bind(caller.principal_id)
+        .bind((!files.is_empty()).then(|| serde_json::json!(files)))
         .execute(&mut **tx)
         .await
         .map_err(sql_error)?;
@@ -1022,6 +1038,57 @@ impl Jobs {
             });
         }
         Ok(found)
+    }
+
+    /// What `definition` names in the volumes.
+    async fn named(
+        &self,
+        caller: &Caller,
+        ws: Uuid,
+        job: Option<&str>,
+        definition: &JobDefinition,
+    ) -> Result<Named, ApiError> {
+        Ok(Named {
+            watched: self.watched(caller, ws, job, definition).await?,
+            files: self.file_hashes(caller, ws, definition).await?,
+        })
+    }
+
+    /// The hash of each `python` task's file as it is now, read as the caller, whom the job runs as. A run has the file
+    /// that was there at the save: a later change of the file is run only after another save.
+    async fn file_hashes(
+        &self,
+        caller: &Caller,
+        ws: Uuid,
+        definition: &JobDefinition,
+    ) -> Result<BTreeMap<String, String>, ApiError> {
+        let mut read: BTreeMap<&str, String> = BTreeMap::new();
+        let mut hashes = BTreeMap::new();
+        for (i, task) in definition.tasks.iter().enumerate() {
+            let (TaskKind::Python, Some(file)) = (task.kind, task.file.as_deref()) else {
+                continue;
+            };
+            if !read.contains_key(file) {
+                let hash = self.files.sha256(caller, ws, file).await.map_err(|e| {
+                    if e.code() != ErrorCode::InvalidRequest {
+                        return e;
+                    }
+                    ApiError::invalid_fields(
+                        "The job's definition cannot be saved.",
+                        vec![FieldProblem {
+                            field: format!("/definition/tasks/{i}/file"),
+                            problem: e.message().to_owned(),
+                        }],
+                    )
+                    .with_class(KRISHIV_JOB_DEFINITION_INVALID, None)
+                })?;
+                read.insert(file, hash);
+            }
+            if let Some(hash) = read.get(file) {
+                hashes.insert(task.key.clone(), hash.clone());
+            }
+        }
+        Ok(hashes)
     }
 
     /// Replaces the job's triggers by `definition`'s; enabled, each with its next fire or its place in the events,
@@ -1211,47 +1278,53 @@ impl Jobs {
             .as_deref()
             .map(charge::team_id)
             .transpose()?;
-        let watched = self.watched(&caller, ws, None, &body.definition).await?;
-        let tx = self
-            .store
-            .workspace(caller.org_id, ws)
-            .await
-            .map_err(store_error)?;
-        let mut attempt = Attempt::begin(tx).await.map_err(|HttpError(e)| e)?;
-        let asked = (&body, key.as_str(), team, watched);
-        let made = self
-            .create_in(attempt.tx(), &by, ws, asked, reservation.as_ref())
-            .await;
-        let object = Object {
+        let object = || Object {
             kind: "job",
             id: None,
             name: Some(&body.name),
         };
-        let answer = by.end(attempt, &CREATE_JOB, object, made).await?;
+        let begin = || async {
+            let tx = self
+                .store
+                .workspace(caller.org_id, ws)
+                .await
+                .map_err(store_error)?;
+            Attempt::begin(tx).await.map_err(|HttpError(e)| e)
+        };
+        // Asked before the tasks' files are read, and again in the create's own transaction.
+        let mut attempt = begin().await?;
+        let may = self
+            .creatable(attempt.tx(), &caller, ws, (&body.name, &key, team))
+            .await;
+        if let Err(refused) = may {
+            let answer: StoredAnswer = by.end(attempt, &CREATE_JOB, object(), Err(refused)).await?;
+            return Ok(answer.into_response());
+        }
+        drop(attempt);
+        let named = self.named(&caller, ws, None, &body.definition).await?;
+        let mut attempt = begin().await?;
+        let asked = (&body, key.as_str(), team, named);
+        let made = self
+            .create_in(attempt.tx(), &by, ws, asked, reservation.as_ref())
+            .await;
+        let answer = by.end(attempt, &CREATE_JOB, object(), made).await?;
         Ok(answer.into_response())
     }
 
-    /// The create, in its transaction, with its answer.
-    async fn create_in(
+    /// The team of a new job with this name, when the workspace has room for the job and its name is free.
+    async fn creatable(
         &self,
         tx: &mut TenantTx,
-        by: &By,
+        caller: &Caller,
         ws: Uuid,
-        (body, key, team, watched): (&CreateJob, &str, Option<Uuid>, Vec<Option<Watched>>),
-        reservation: Option<&idempotency::Reservation>,
-    ) -> Result<StoredAnswer, ApiError> {
-        let caller = &by.caller;
-        // One create at a time in a workspace, so two do not both take the last place.
-        sqlx::query(
-            "SELECT pg_advisory_xact_lock(hashtextextended('jobs.create:' || $1::text, 0))",
-        )
-        .bind(ws)
-        .execute(&mut **tx)
-        .await
-        .map_err(sql_error)?;
-        let count: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-            "SELECT count(*) FROM jobs j WHERE {OF_THE_USER}"
+        (name, key, team): (&str, &str, Option<Uuid>),
+    ) -> Result<Option<Uuid>, ApiError> {
+        let (count, taken): (i64, bool) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT (SELECT count(*) FROM jobs j WHERE {OF_THE_USER}), \
+                    EXISTS (SELECT FROM jobs WHERE workspace_id = $1 AND name_key = $2)"
         )))
+        .bind(ws)
+        .bind(key)
         .fetch_one(&mut **tx)
         .await
         .map_err(sql_error)?;
@@ -1264,6 +1337,33 @@ impl Jobs {
             .with_hint("Delete a job you no longer need."));
         }
         let team = self.team_at_create(tx, caller, ws, team).await?;
+        if taken {
+            return Err(name_taken(name));
+        }
+        Ok(team)
+    }
+
+    /// The create, in its transaction, with its answer.
+    async fn create_in(
+        &self,
+        tx: &mut TenantTx,
+        by: &By,
+        ws: Uuid,
+        (body, key, team, named): (&CreateJob, &str, Option<Uuid>, Named),
+        reservation: Option<&idempotency::Reservation>,
+    ) -> Result<StoredAnswer, ApiError> {
+        let caller = &by.caller;
+        // One create at a time in a workspace, so two do not both take the last place.
+        sqlx::query(
+            "SELECT pg_advisory_xact_lock(hashtextextended('jobs.create:' || $1::text, 0))",
+        )
+        .bind(ws)
+        .execute(&mut **tx)
+        .await
+        .map_err(sql_error)?;
+        let team = self
+            .creatable(tx, caller, ws, (&body.name, key, team))
+            .await?;
         let set = body
             .cost_tags
             .iter()
@@ -1292,8 +1392,9 @@ impl Jobs {
         .execute(&mut **tx)
         .await
         .map_err(|e| taken(e, &body.name))?;
-        Self::insert_version(tx, caller, ws, id, version, 1, &body.definition).await?;
-        self.set_triggers(tx, caller, ws, id, (&body.definition, watched), false)
+        let of = (id, version, 1);
+        Self::insert_version(tx, caller, ws, of, &body.definition, &named.files).await?;
+        self.set_triggers(tx, caller, ws, id, (&body.definition, named.watched), false)
             .await?;
         let job_text = JobId::from_uuid(id).to_string();
         let row = Self::find(tx, &job_text, false)
@@ -1503,210 +1604,6 @@ impl Jobs {
             .map_err(store_error)?;
         let row = self.readable(&mut tx, &caller, ws, job, false).await?;
         tx.rollback().await.map_err(store_error)?;
-        job_of(&row)
-    }
-
-    async fn patch(
-        &self,
-        by: By,
-        ws: Uuid,
-        job: &str,
-        if_match: &IfMatch,
-        body: &[u8],
-    ) -> Result<Job, ApiError> {
-        let caller = by.caller;
-        let patch: PatchJob = object_body(body, "a job's change")?;
-        let key = patch.name.as_deref().map(name_key).transpose()?;
-        if let Some(definition) = &patch.definition {
-            checked_definition(definition)?;
-        }
-        let team = match &patch.owner_team_id {
-            Some(Some(text)) => Some(Some(charge::team_id(text)?)),
-            Some(None) => Some(None),
-            None => None,
-        };
-        let watched = match &patch.definition {
-            Some(definition) => self.watched(&caller, ws, Some(job), definition).await?,
-            None => Vec::new(),
-        };
-        let mut tx = self
-            .store
-            .workspace(caller.org_id, ws)
-            .await
-            .map_err(store_error)?;
-        let target = Target::read(&mut tx, job).await?;
-        let mut attempt = Attempt::begin(tx).await.map_err(|HttpError(e)| e)?;
-        let made = self
-            .patch_in(
-                attempt.tx(),
-                &by,
-                ws,
-                job,
-                if_match,
-                (&patch, key.as_deref(), team, watched),
-            )
-            .await;
-        by.end(attempt, &PATCH_JOB, target.object(), made).await
-    }
-
-    /// The change, in its transaction; a patch that changes nothing writes nothing.
-    async fn patch_in(
-        &self,
-        tx: &mut TenantTx,
-        by: &By,
-        ws: Uuid,
-        job: &str,
-        if_match: &IfMatch,
-        (patch, key, team, watched): CheckedPatch<'_>,
-    ) -> Result<Job, ApiError> {
-        let caller = &by.caller;
-        let row = self.readable(tx, caller, ws, job, true).await?;
-        if !self.may(caller, "write", ws, row.owner, row.id).await? {
-            return Err(ApiError::new(
-                ErrorCode::PermissionDenied,
-                "Changing this job needs WRITE on it.",
-            ));
-        }
-        if let Some(run_as) = &patch.run_as {
-            names_caller(caller, run_as)?;
-        } else if patch.definition.is_some() && row.run_as != caller.principal_id {
-            return Err(run_as_not_allowed(
-                "This job runs as someone else, so only they change what it does.",
-                "Send `run_as` with your own id too: later runs then execute as you.",
-            ));
-        }
-        let new_run_as = patch.run_as.is_some() && row.run_as != caller.principal_id;
-        if_match
-            .check(
-                u64::try_from(row.version)
-                    .map_err(|_| internal("a stored number is out of range"))?,
-            )
-            .map_err(|HttpError(e)| e)?;
-        // The name it has already is no change.
-        let new_name = patch.name.as_ref().filter(|name| **name != row.name);
-        let team = self
-            .team_change(tx, caller, ws, row.owner_team, team)
-            .await?;
-        let tags = charge::tag_change(
-            tx,
-            caller.org_id,
-            ws,
-            &charge::read(&row.cost_tags)?,
-            &patch.cost_tags,
-        )
-        .await?;
-        if new_name.is_none()
-            && patch.definition.is_none()
-            && !new_run_as
-            && team.is_none()
-            && tags.is_none()
-        {
-            return job_of(&row);
-        }
-        if let (Some(name), Some(key)) = (new_name, &key) {
-            sqlx::query("UPDATE jobs SET name = $2, name_key = $3 WHERE id = $1")
-                .bind(row.id)
-                .bind(name)
-                .bind(key)
-                .execute(&mut **tx)
-                .await
-                .map_err(|e| taken(e, name))?;
-        }
-        if new_run_as {
-            sqlx::query("UPDATE jobs SET run_as_principal = $2 WHERE id = $1")
-                .bind(row.id)
-                .bind(caller.principal_id)
-                .execute(&mut **tx)
-                .await
-                .map_err(sql_error)?;
-        }
-        if let Some(team) = team {
-            sqlx::query("UPDATE jobs SET owner_team_id = $2 WHERE id = $1 AND org_id = $3 AND workspace_id = $4")
-                .bind(row.id)
-                .bind(team)
-                .bind(caller.org_id)
-                .bind(ws)
-                .execute(&mut **tx)
-                .await
-                .map_err(sql_error)?;
-        }
-        if let Some(tags) = &tags {
-            sqlx::query("UPDATE jobs SET cost_tags = $2::jsonb WHERE id = $1 AND org_id = $3 AND workspace_id = $4")
-                .bind(row.id)
-                .bind(charge::stored(tags)?)
-                .bind(caller.org_id)
-                .bind(ws)
-                .execute(&mut **tx)
-                .await
-                .map_err(sql_error)?;
-        }
-        if let Some(definition) = &patch.definition {
-            let number = row.number + 1;
-            let version = Uuid::now_v7();
-            Self::insert_version(tx, caller, ws, row.id, version, number, definition).await?;
-            sqlx::query("UPDATE jobs SET current_version_id = $2 WHERE id = $1")
-                .bind(row.id)
-                .bind(version)
-                .execute(&mut **tx)
-                .await
-                .map_err(sql_error)?;
-            self.set_triggers(tx, caller, ws, row.id, (definition, watched), row.paused)
-                .await?;
-        }
-        sqlx::query("UPDATE jobs SET version = version + 1, updated_at = now() WHERE id = $1")
-            .bind(row.id)
-            .execute(&mut **tx)
-            .await
-            .map_err(sql_error)?;
-        let id_text = JobId::from_uuid(row.id).to_string();
-        let before = row;
-        let row = Self::find(tx, &id_text, false)
-            .await?
-            .ok_or_else(|| internal("the job just changed is not found"))?;
-        let mut changes = Vec::new();
-        if before.name != row.name {
-            changes.push(Change {
-                field: "name",
-                before: Some(&before.name),
-                after: Some(&row.name),
-                secret: false,
-            });
-        }
-        let ran_as = principal(before.run_as, before.run_as_kind.as_deref(), None).id;
-        let runs_as = principal(row.run_as, row.run_as_kind.as_deref(), None).id;
-        if ran_as != runs_as {
-            changes.push(Change {
-                field: "run_as",
-                before: Some(&ran_as),
-                after: Some(&runs_as),
-                secret: false,
-            });
-        }
-        let team_was = before.owner_team.map(team_text);
-        let team_is = row.owner_team.map(team_text);
-        if team_was != team_is {
-            changes.push(Change {
-                field: "owner_team_id",
-                before: team_was.as_deref(),
-                after: team_is.as_deref(),
-                secret: false,
-            });
-        }
-        if before.cost_tags != row.cost_tags {
-            changes.push(Change {
-                field: "cost_tags",
-                before: Some(&before.cost_tags),
-                after: Some(&row.cost_tags),
-                secret: false,
-            });
-        }
-        let number = row.number.to_string();
-        let mut details = Vec::new();
-        if before.number != row.number {
-            details.push(("definition_version", number.as_str()));
-        }
-        by.job(tx, &PATCH_JOB, (row.id, &row.name), &changes, &details)
-            .await?;
         job_of(&row)
     }
 

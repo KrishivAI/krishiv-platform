@@ -21,14 +21,25 @@ pub struct JobVolumes {
     store: Store,
 }
 
-/// The live volumes with their catalog and schema: a condition follows.
+/// What a path names. The last two are one answer to the caller; only the audit log tells them apart.
+#[derive(Debug)]
+pub(crate) enum Named {
+    /// A volume the caller may read.
+    Readable(WatchedVolume),
+    /// A volume that is there and that the caller may not read.
+    Refused(Uuid),
+    /// No volume.
+    Absent,
+}
+
+/// The live volumes with their catalog and schema, without the platform's own: a condition follows.
 const VOLUMES: &str = "SELECT c.id AS catalog_id, c.owner_id AS catalog_owner, s.id AS schema_id, \
             s.owner_id AS schema_owner, o.id AS volume_id, o.owner_id AS volume_owner \
      FROM objects o \
      JOIN schemas s ON s.org_id = o.org_id AND s.workspace_id = o.workspace_id AND s.id = o.schema_id \
      JOIN catalogs c ON c.org_id = s.org_id AND c.workspace_id = s.workspace_id AND c.id = s.catalog_id \
      WHERE o.kind = 'volume' AND o.state = 'live' AND o.deleted_at IS NULL AND s.deleted_at IS NULL \
-       AND c.deleted_at IS NULL";
+       AND c.deleted_at IS NULL AND NOT starts_with(o.name_key, '__') AND NOT starts_with(s.name_key, '__')";
 
 /// A volume and the nodes its `READ` is decided on.
 struct Volume {
@@ -101,8 +112,21 @@ impl JobVolumes {
         workspace_id: Uuid,
         path: &str,
     ) -> Result<Option<WatchedVolume>, ApiError> {
+        Ok(match self.look(caller, workspace_id, path).await? {
+            Named::Readable(volume) => Some(volume),
+            Named::Refused(_) | Named::Absent => None,
+        })
+    }
+
+    /// The volume `path` names, for a caller that records a refusal.
+    pub(crate) async fn look(
+        &self,
+        caller: &Caller,
+        workspace_id: Uuid,
+        path: &str,
+    ) -> Result<Named, ApiError> {
         let Ok(path) = VolumePath::parse(path) else {
-            return Ok(None);
+            return Ok(Named::Absent);
         };
         let mut tx = self
             .store
@@ -118,18 +142,21 @@ impl JobVolumes {
         .fetch_optional(&mut *tx)
         .await
         .map_err(failed)?;
-        let Some(row) = row else { return Ok(None) };
+        let Some(row) = row else {
+            return Ok(Named::Absent);
+        };
         let volume = Volume::from_row(workspace_id, &row).map_err(failed)?;
-        Ok(may(&mut tx, caller, workspace_id, &volume)
-            .await?
-            .then(|| WatchedVolume {
-                volume_id: volume.id,
-                prefix: path
-                    .file
-                    .as_ref()
-                    .map(|folder| folder.as_str().to_owned())
-                    .unwrap_or_default(),
-            }))
+        if !may(&mut tx, caller, workspace_id, &volume).await? {
+            return Ok(Named::Refused(volume.id));
+        }
+        Ok(Named::Readable(WatchedVolume {
+            volume_id: volume.id,
+            prefix: path
+                .file
+                .as_ref()
+                .map(|folder| folder.as_str().to_owned())
+                .unwrap_or_default(),
+        }))
     }
 
     async fn readable(
@@ -176,72 +203,20 @@ impl VolumeReader for JobVolumes {
 
 #[cfg(test)]
 mod tests {
-    use krishiv_platform_testkit::TestDb;
-
     use super::*;
+    use crate::tests::volume::{Owned, volume};
 
     #[tokio::test]
     async fn the_owner_reads_the_volume_and_nobody_else_learns_that_it_is_there()
     -> Result<(), Box<dyn std::error::Error>> {
-        let db = TestDb::new().await?;
-        let (org, ws, volume) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
-        let (owner, outsider) = (Uuid::new_v4(), Uuid::new_v4());
-        let mut tx = db.store.organization(org).await?;
-        sqlx::query("INSERT INTO organizations (id, name, name_key) VALUES ($1, 'o', 'o')")
-            .bind(org)
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query("INSERT INTO endpoint_labels (region, label) VALUES ('local', 'wslabel')")
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query(
-            "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region) \
-             VALUES ($1, $2, 'w', 'w', 'wslabel', 'local')",
-        )
-        .bind(org)
-        .bind(ws)
-        .execute(&mut *tx)
-        .await?;
-        for (id, name) in [(owner, "a"), (outsider, "b")] {
-            sqlx::query(
-                "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
-                 VALUES ($1, $2, 'person', $3, $3, $3, $3)",
-            )
-            .bind(org)
-            .bind(id)
-            .bind(name)
-            .execute(&mut *tx)
-            .await?;
-        }
-        tx.commit().await?;
-        let mut tx = db.store.workspace(org, ws).await?;
-        for member in [owner, outsider] {
-            sqlx::query(
-                "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) \
-                 VALUES ($1, $2, $3, $3)",
-            )
-            .bind(org)
-            .bind(ws)
-            .bind(member)
-            .execute(&mut *tx)
-            .await?;
-        }
-        sqlx::query(
-            "WITH c AS (INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
-                        VALUES ($1, $2, gen_random_uuid(), 'c', 'c', 'managed', $3, $3) RETURNING id), \
-                  s AS (INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, created_by) \
-                        SELECT $1, $2, gen_random_uuid(), id, 's', 's', $3, $3 FROM c RETURNING id) \
-             INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, created_by) \
-             SELECT $1, $2, $4, id, 'volume', 'volume', 'v', 'v', $3, $3 FROM s",
-        )
-        .bind(org)
-        .bind(ws)
-        .bind(owner)
-        .bind(volume)
-        .execute(&mut *tx)
-        .await?;
-        tx.commit().await?;
-
+        let Owned {
+            db,
+            org,
+            ws,
+            volume,
+            owner,
+            outsider,
+        } = volume().await?;
         let volumes = JobVolumes::new(db.store.clone());
         let caller = |principal_id| Caller {
             org_id: org,
@@ -267,6 +242,18 @@ mod tests {
         assert!(volumes.may_read(&owner, ws, volume).await?);
         assert!(!volumes.may_read(&outsider, ws, volume).await?);
         assert!(!volumes.may_read(&owner, ws, Uuid::new_v4()).await?);
+
+        // A volume of the platform's own is none, for its owner too.
+        let mut admin = db.connect_admin().await?;
+        sqlx::query("UPDATE objects SET name = '__v', name_key = '__v' WHERE id = $1")
+            .bind(volume)
+            .execute(&mut admin)
+            .await?;
+        for caller in [&owner, &outsider] {
+            let found = volumes.look(caller, ws, "/Volumes/c/s/__v/a.py").await?;
+            assert!(matches!(found, Named::Absent));
+        }
+        assert!(!volumes.may_read(&owner, ws, volume).await?);
         Ok(())
     }
 }

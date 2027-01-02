@@ -33,7 +33,7 @@ use super::fakes::{
     FakeAgents, FakeBackend, FakeIdentities, FakeResults, FakeSettings, Object, World, running,
 };
 use crate::credential::ControlKey;
-use crate::manager::{Config, Manager, Parts, invalid};
+use crate::manager::{Config, Manager, Parts, TASK_LIMIT, invalid};
 use crate::network::WorkspaceNetwork;
 use crate::row::{RESTORED, Row};
 use crate::seams::{IdentityError, SettingsUnavailable};
@@ -150,6 +150,7 @@ impl Bench {
             files: BTreeMap::new(),
             results: Vec::new(),
             deadline: Some(Duration::from_secs(600)),
+            not_after: None,
         }
     }
 
@@ -737,6 +738,284 @@ async fn a_lost_start_fails_and_its_sandbox_is_destroyed() -> TestResult {
 }
 
 #[tokio::test]
+async fn code_that_ran_although_its_start_failed_keeps_its_end() -> TestResult {
+    let over = Some(End::Exited(0));
+    let unknown = Some(End::Unknown);
+    // Whether the install keeps results, whether the agent answers, what the backend knows of the end before and after
+    // the halt, and the end that is kept.
+    for (results, agent, known, halted, expected) in [
+        (true, true, None, None, over),
+        (false, true, None, None, over),
+        (false, false, over, None, over),
+        // The backend says so of a sandbox whose code never started too.
+        (false, false, unknown, None, None),
+        // The code has ended and its container still runs.
+        (true, false, None, over, over),
+        (false, false, None, over, over),
+        // The halt ended the code.
+        (false, false, None, unknown, None),
+    ] {
+        let case = format!("{results} {agent} {known:?} {halted:?}");
+        let bench = Bench::new().await?;
+        let mut parts = bench.parts(Vec::new());
+        if !results {
+            parts.results = None;
+        }
+        let manager = Manager::new(parts);
+        {
+            // The files arrive and the code runs to its end; only the answer to them is lost.
+            let mut state = bench.world.state();
+            state.identity_answer_lost = true;
+            state.status.state = UserState::Ended;
+            state.status.end = over;
+        }
+        let request = bench.task();
+        let key = request.key();
+        manager.create(request).await?;
+        for _ in 0..1000 {
+            if bench.world.said().iter().any(|s| s == "files token") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        if !agent {
+            let mut state = bench.world.state();
+            state.agent_down = true;
+            state.end_once_halted = halted;
+            if known.is_some() {
+                let object = state.objects.get_mut(&key.id).ok_or("not made")?;
+                object.observed.state = ObservedState::Ended;
+                object.observed.end = known;
+            }
+        }
+        for _ in 0..200 {
+            if manager.get(key).await?.state == SandboxState::Destroyed {
+                break;
+            }
+            bench.advance(10);
+            pass(&manager).await?;
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let view = manager.get(key).await?;
+        assert_eq!(view.state, SandboxState::Destroyed, "{case}");
+        assert!(class(&view).is_some(), "{case}");
+        assert_eq!(view.end, expected, "{case}");
+    }
+    Ok(())
+}
+
+/// The code ended by itself, its container still runs, and the agent does not answer the stop.
+#[tokio::test]
+async fn a_stopped_sandbox_whose_agent_is_lost_keeps_the_end_that_the_halt_shows() -> TestResult {
+    for results in [true, false] {
+        let bench = Bench::new().await?;
+        let mut parts = bench.parts(Vec::new());
+        if !results {
+            parts.results = None;
+        }
+        let manager = Manager::new(parts);
+        let key = bench.start(&manager, bench.task()).await?;
+        {
+            let mut state = bench.world.state();
+            state.agent_down = true;
+            state.end_once_halted = Some(End::Exited(0));
+        }
+        manager.stop(key, StopReason::Deadline).await?;
+        pass(&manager).await?;
+        let view = manager.get(key).await?;
+        assert_eq!(view.state, SandboxState::Destroyed, "{results}");
+        assert_eq!(view.end, Some(End::Exited(0)), "{results}");
+    }
+    Ok(())
+}
+
+/// A sandbox whose code is over or may still run, and whose agent is gone: one whose start failed after the code had
+/// what it starts with, or one that is stopping. [`first_end`] looks at it next.
+async fn to_end_without_agent(
+    bench: &Bench,
+    results: bool,
+    failed: bool,
+) -> Result<(Manager, SandboxKey), Box<dyn Error>> {
+    let mut parts = bench.parts(Vec::new());
+    if !results {
+        parts.results = None;
+    }
+    let manager = Manager::new(parts);
+    if !failed {
+        let key = bench.start(&manager, bench.task()).await?;
+        bench.world.state().agent_down = true;
+        manager.stop(key, StopReason::Deadline).await?;
+        return Ok((manager, key));
+    }
+    bench.world.state().identity_answer_lost = true;
+    let request = bench.task();
+    let key = request.key();
+    manager.create(request).await?;
+    for _ in 0..1000 {
+        if bench.world.said().iter().any(|s| s == "files token") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    bench.world.state().agent_down = true;
+    Ok((manager, key))
+}
+
+/// The first look that ends the sandbox. One that starts is given up first, in the same look.
+async fn first_end(bench: &Bench, manager: &Manager, key: SandboxKey) -> TestResult {
+    for _ in 0..200 {
+        pass(manager).await?;
+        if manager.get(key).await?.state != SandboxState::Starting {
+            return Ok(());
+        }
+        bench.advance(10);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    Err("the start is not given up".into())
+}
+
+/// The cases of [`to_end_without_agent`]: whether the install keeps results, and whether the start failed.
+const WITHOUT_AGENT: [(bool, bool); 4] =
+    [(true, true), (false, true), (true, false), (false, false)];
+
+#[tokio::test]
+async fn a_halted_sandbox_is_kept_until_its_backend_says_how_the_code_ended() -> TestResult {
+    for (results, failed) in WITHOUT_AGENT {
+        let case = format!("{results} {failed}");
+        let bench = Bench::new().await?;
+        let (manager, key) = to_end_without_agent(&bench, results, failed).await?;
+        {
+            let mut state = bench.world.state();
+            state.end_once_halted = Some(End::Exited(0));
+            // Before the halt and after it.
+            state.observe_fails = 2;
+        }
+        first_end(&bench, &manager, key).await?;
+        assert_ne!(
+            manager.get(key).await?.state,
+            SandboxState::Destroyed,
+            "{case}"
+        );
+        {
+            let state = bench.world.state();
+            assert!(state.objects.contains_key(&key.id), "{case}");
+            assert!(state.said.iter().any(|s| s == "halt"), "{case}");
+            assert_eq!(state.observe_fails, 0, "{case}");
+        }
+        bench.advance(10);
+        pass(&manager).await?;
+        let view = manager.get(key).await?;
+        assert_eq!(view.state, SandboxState::Destroyed, "{case}");
+        assert_eq!(view.end, Some(End::Exited(0)), "{case}");
+    }
+    Ok(())
+}
+
+/// That a halt worked is in the row: the next look needs neither a second halt nor an answer to keep the sandbox, also
+/// when another manager takes it.
+#[tokio::test]
+async fn a_halted_sandbox_is_kept_when_the_next_look_gets_no_answer_at_all() -> TestResult {
+    for (results, failed) in WITHOUT_AGENT {
+        for restarted in [false, true] {
+            let case = format!("{results} {failed} {restarted}");
+            let bench = Bench::new().await?;
+            let (mut manager, key) = to_end_without_agent(&bench, results, failed).await?;
+            {
+                let mut state = bench.world.state();
+                state.end_once_halted = Some(End::Exited(0));
+                state.observe_fails = u32::MAX;
+            }
+            first_end(&bench, &manager, key).await?;
+            assert!(bench.row(key).await?.halted_at.is_some(), "{case}");
+            if restarted {
+                let mut parts = bench.parts(Vec::new());
+                if !results {
+                    parts.results = None;
+                }
+                manager = Manager::new(parts);
+            }
+
+            bench.world.state().halt_fails = u32::MAX;
+            bench.advance(10);
+            pass(&manager).await?;
+            assert_ne!(
+                manager.get(key).await?.state,
+                SandboxState::Destroyed,
+                "{case}"
+            );
+            {
+                let mut state = bench.world.state();
+                assert!(state.objects.contains_key(&key.id), "{case}");
+                let halts = state.said.iter().filter(|s| *s == "halt").count();
+                assert_eq!((halts, state.halt_fails), (1, u32::MAX), "{case}");
+                state.observe_fails = 0;
+            }
+
+            bench.advance(10);
+            pass(&manager).await?;
+            let view = manager.get(key).await?;
+            assert_eq!(view.state, SandboxState::Destroyed, "{case}");
+            assert_eq!(view.end, Some(End::Exited(0)), "{case}");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_backend_that_never_says_how_the_code_ended_is_not_asked_for_ever() -> TestResult {
+    for (results, failed) in WITHOUT_AGENT {
+        let case = format!("{results} {failed}");
+        let bench = Bench::new().await?;
+        let (manager, key) = to_end_without_agent(&bench, results, failed).await?;
+        bench.world.state().observe_fails = u32::MAX;
+        first_end(&bench, &manager, key).await?;
+        let since = bench.row(key).await?.halted_at.ok_or("not halted")?;
+        let mut waited = Duration::ZERO;
+        for _ in 0..30 {
+            pass(&manager).await?;
+            if manager.get(key).await?.state == SandboxState::Destroyed {
+                break;
+            }
+            bench.advance(10);
+            waited = bench.now().duration_since(since).try_into()?;
+        }
+        let view = manager.get(key).await?;
+        assert_eq!(view.state, SandboxState::Destroyed, "{case}");
+        assert_eq!(view.end, None, "{case}");
+        assert!(bench.world.state().objects.is_empty(), "{case}");
+        let limit = Duration::from_secs(120);
+        assert!(
+            waited >= limit && waited <= limit + Duration::from_secs(20),
+            "{case}: {waited:?}"
+        );
+    }
+    Ok(())
+}
+
+/// The halt and the question both fail: the code may still run, and it does not go on for the sake of its end.
+#[tokio::test]
+async fn code_that_may_still_run_is_destroyed_without_its_end() -> TestResult {
+    for (results, failed) in WITHOUT_AGENT {
+        let case = format!("{results} {failed}");
+        let bench = Bench::new().await?;
+        let (manager, key) = to_end_without_agent(&bench, results, failed).await?;
+        {
+            let mut state = bench.world.state();
+            state.halt_fails = 1;
+            state.observe_fails = 2;
+        }
+        first_end(&bench, &manager, key).await?;
+        let view = manager.get(key).await?;
+        assert_eq!(view.state, SandboxState::Destroyed, "{case}");
+        assert_eq!(view.end, None, "{case}");
+        let state = bench.world.state();
+        assert!(state.objects.is_empty(), "{case}");
+        assert_eq!((state.halt_fails, state.observe_fails), (0, 0), "{case}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_backend_that_refuses_fails_the_start_and_a_busy_one_is_asked_again() -> TestResult {
     let bench = Bench::new().await?;
     let manager = bench.manager();
@@ -871,6 +1150,30 @@ async fn a_lapsed_lease_ends_it_and_only_a_keep_renews_it() -> TestResult {
     Ok(())
 }
 
+/// A caller that stood still for longer than its hold makes nothing new; what it made before is still answered.
+#[tokio::test]
+async fn a_sandbox_asked_for_after_the_callers_hold_is_not_made() -> TestResult {
+    let bench = Bench::new().await?;
+    let manager = bench.manager();
+    let past = Timestamp::now() - SignedDuration::from_secs(1);
+    let late = CreateSandbox {
+        not_after: Some(past),
+        ..bench.task()
+    };
+    let too_late = refused(manager.create(late.clone()).await)?;
+    assert_eq!(too_late.code(), ErrorCode::Unavailable);
+    let none = refused(manager.get(late.key()).await)?;
+    assert_eq!(none.code(), ErrorCode::NotFound);
+
+    let in_time = CreateSandbox {
+        not_after: Some(Timestamp::now() + SignedDuration::from_secs(60)),
+        ..late.clone()
+    };
+    manager.create(in_time).await?;
+    assert_eq!(manager.create(late.clone()).await?.id, late.key().id);
+    Ok(())
+}
+
 #[tokio::test]
 async fn after_a_restart_the_callers_have_one_lease_to_come_back() -> TestResult {
     let bench = Bench::new().await?;
@@ -933,6 +1236,50 @@ async fn the_hard_limit_holds_however_often_it_is_kept() -> TestResult {
     bench.advance(10);
     pass(&manager).await?;
     assert_eq!(manager.get(session).await?.stop, Some(StopReason::Lifetime));
+    Ok(())
+}
+
+/// The agent ends the code at the hard limit by itself, and a look comes later: the agent still answers, or only the
+/// backend does.
+#[tokio::test]
+async fn code_that_its_agent_ended_at_the_limit_has_the_limit_as_its_stop() -> TestResult {
+    for answers in [true, false] {
+        for (deadline, stop) in [
+            (Duration::from_secs(600), StopReason::Deadline),
+            (TASK_LIMIT + Duration::from_secs(60), StopReason::Lifetime),
+        ] {
+            let case = format!("{answers} {stop:?}");
+            let bench = Bench::new().await?;
+            let manager = bench.manager();
+            let request = CreateSandbox {
+                deadline: Some(deadline),
+                ..bench.task()
+            };
+            let key = bench.start(&manager, request).await?;
+            let ended = bench.now() + SignedDuration::from_secs(5);
+            {
+                let mut state = bench.world.state();
+                if answers {
+                    state.status.state = UserState::Ended;
+                    state.status.end = Some(End::Deadline);
+                    state.status.ended_at_ms = Some(ended.as_millisecond());
+                } else {
+                    state.agent_down = true;
+                    let object = state.objects.get_mut(&key.id).ok_or("not made")?;
+                    object.observed.state = ObservedState::Ended;
+                    object.observed.end = Some(End::Deadline);
+                    object.observed.finished_at = Some(ended);
+                }
+            }
+            // Its limit has not passed by the manager's clock.
+            bench.advance(10);
+            pass(&manager).await?;
+            let view = manager.get(key).await?;
+            assert_eq!(view.state, SandboxState::Destroyed, "{case}");
+            assert_eq!(view.end, Some(End::Deadline), "{case}");
+            assert_eq!(view.stop, Some(stop), "{case}");
+        }
+    }
     Ok(())
 }
 

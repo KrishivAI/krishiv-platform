@@ -115,6 +115,8 @@ pub struct Row {
     pub results: Vec<ResultFile>,
     /// The names of those that are kept.
     pub results_kept: Vec<FileName>,
+    /// Since when nothing of it is known to run, as its backend said.
+    pub halted_at: Option<Timestamp>,
 }
 
 impl Row {
@@ -122,6 +124,12 @@ impl Row {
     #[must_use]
     pub fn is_ingest(&self) -> bool {
         self.requested_by.get("kind").and_then(Value::as_str) == Some(INGEST)
+    }
+
+    /// Whether a restore ended it: it belongs to the time after the backup.
+    #[must_use]
+    pub fn restored(&self) -> bool {
+        self.problem.as_ref().is_some_and(|p| p.class == RESTORED)
     }
 
     /// What [`crate::due::due`] decides on.
@@ -173,7 +181,8 @@ pub async fn read(conn: &mut PgConnection, key: &SandboxKey) -> Result<Option<Ro
                (extract(epoch FROM last_activity_at) * 1000000)::bigint AS "last_activity_at!", idle_limit_s,
                (extract(epoch FROM hard_limit_at) * 1000000)::bigint AS "hard_limit_at!", hard_limit_is_deadline,
                (extract(epoch FROM created_at) * 1000000)::bigint AS "created_at!", operation_id,
-               results::text AS "results!", results_kept
+               results::text AS "results!", results_kept,
+               (extract(epoch FROM halted_at) * 1000000)::bigint AS halted_at
            FROM sandboxes WHERE org_id = $1 AND workspace_id = $2 AND id = $3"#,
         key.org.as_uuid(),
         key.workspace.as_uuid(),
@@ -241,6 +250,7 @@ pub async fn read(conn: &mut PgConnection, key: &SandboxKey) -> Result<Option<Ro
                     .map_err(|_| unreadable("results_kept", "a name"))
             })
             .collect::<Result<_, _>>()?,
+        halted_at: r.halted_at.map(time).transpose()?,
     }))
 }
 

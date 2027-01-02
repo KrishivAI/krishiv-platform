@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT profile, owner_principal_id, requested_by::text AS \"requested_by!\", compute_id, cpu_millis,\n               memory_bytes, disk_bytes, state, (extract(epoch FROM state_since) * 1000000)::bigint AS \"state_since!\",\n               stop_reason, problem_class, problem, end_kind, end_value,\n               (extract(epoch FROM finished_at) * 1000000)::bigint AS finished_at, backend,\n               backend_ref::text AS backend_ref, channel_endpoint, control_key_id,\n               (extract(epoch FROM lease_until) * 1000000)::bigint AS \"lease_until!\",\n               (extract(epoch FROM last_keep_at) * 1000000)::bigint AS last_keep_at,\n               (extract(epoch FROM last_activity_at) * 1000000)::bigint AS \"last_activity_at!\", idle_limit_s,\n               (extract(epoch FROM hard_limit_at) * 1000000)::bigint AS \"hard_limit_at!\", hard_limit_is_deadline,\n               (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_at!\", operation_id,\n               results::text AS \"results!\", results_kept\n           FROM sandboxes WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+  "query": "SELECT profile, owner_principal_id, requested_by::text AS \"requested_by!\", compute_id, cpu_millis,\n               memory_bytes, disk_bytes, state, (extract(epoch FROM state_since) * 1000000)::bigint AS \"state_since!\",\n               stop_reason, problem_class, problem, end_kind, end_value,\n               (extract(epoch FROM finished_at) * 1000000)::bigint AS finished_at, backend,\n               backend_ref::text AS backend_ref, channel_endpoint, control_key_id,\n               (extract(epoch FROM lease_until) * 1000000)::bigint AS \"lease_until!\",\n               (extract(epoch FROM last_keep_at) * 1000000)::bigint AS last_keep_at,\n               (extract(epoch FROM last_activity_at) * 1000000)::bigint AS \"last_activity_at!\", idle_limit_s,\n               (extract(epoch FROM hard_limit_at) * 1000000)::bigint AS \"hard_limit_at!\", hard_limit_is_deadline,\n               (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_at!\", operation_id,\n               results::text AS \"results!\", results_kept,\n               (extract(epoch FROM halted_at) * 1000000)::bigint AS halted_at\n           FROM sandboxes WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
   "describe": {
     "columns": [
       {
@@ -271,6 +271,12 @@
             "name": "results_kept"
           }
         }
+      },
+      {
+        "ordinal": 29,
+        "name": "halted_at",
+        "type_info": "Int8",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -309,8 +315,9 @@
       null,
       true,
       null,
-      false
+      false,
+      null
     ]
   },
-  "hash": "9249c8408880063dcc87cc1a4dfbc6bffa8b47b55d9e545abee4f9b9c37f5b89"
+  "hash": "169d275c28873db7449c35c4d911abff48cf6e883b5687353b41fa7253816dcf"
 }

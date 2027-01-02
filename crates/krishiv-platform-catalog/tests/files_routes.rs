@@ -31,7 +31,7 @@ use uuid::Uuid;
 
 #[expect(
     dead_code,
-    reason = "these tests put nothing in the store (`Folder::put`)"
+    reason = "these tests take nothing out of the store (`Folder::remove`)"
 )]
 mod common;
 #[path = "common/holds.rs"]
@@ -526,6 +526,75 @@ async fn a_file_deleted_while_a_read_waits_is_not_found() -> TestResult {
     let (answer, deleted) = tokio::join!(get(&app, v.ws, &vol, "/raw%2Fa.csv"), soon(&v, DELETED));
     deleted?;
     assert_eq!(answer?.0, StatusCode::NOT_FOUND);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_content_is_read_from_a_store_without_urls_and_leaves_a_record() -> TestResult {
+    let v = volume().await?;
+    person(&v).await?;
+    write(&v, "raw/a.csv").await?;
+    let folder = Folder::new();
+    let files = Files::new(
+        v.db.store.clone(),
+        Arc::new(folder.backend.clone()),
+        Arc::new(holds::HoldsAll),
+    );
+    let caller = Caller {
+        org_id: v.org,
+        principal_id: v.person,
+    };
+    let recorder = Recorder::default();
+    let read = async |path: &str, max: u64| {
+        files
+            .content(caller, v.ws, v.volume, path, max, &recorder)
+            .await
+            .map_err(|e| e.code())
+    };
+    let mut tx = v.db.store.workspace(v.org, v.ws).await?;
+    let staged: String =
+        sqlx::query_scalar("SELECT head_object FROM volume_files WHERE volume_id = $1")
+            .bind(v.volume)
+            .fetch_one(&mut *tx)
+            .await?;
+    tx.commit().await?;
+    folder.put(&staged, b"a,b")?;
+
+    // The staged object is read as it is, without the wait for its copy.
+    assert_eq!(read("raw/a.csv", 3).await, Ok(b"a,b".to_vec()));
+    assert_eq!(read("raw/a.csv", 2).await, Err(ErrorCode::InvalidRequest));
+    assert_eq!(read("raw/b.csv", 3).await, Err(ErrorCode::NotFound));
+    assert_eq!(read("raw/../a", 3).await, Err(ErrorCode::InvalidRequest));
+    assert_eq!(count(&records(&v).await?, "file.download", "allowed"), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_content_of_a_file_whose_copy_ends_meanwhile_is_read_at_its_path() -> TestResult {
+    const COPIED: &str = "UPDATE volume_files SET head_object = 'w/v/1/' || path, copied_etag = 'e1' \
+         WHERE volume_id = $1 AND path = 'raw/a.csv'";
+    let v = volume().await?;
+    person(&v).await?;
+    write(&v, "raw/a.csv").await?;
+    // The staged object is gone already, as after the copy worker's delete.
+    let folder = Folder::new();
+    folder.put("w/v/1/raw/a.csv", b"a,b")?;
+    let files = Files::new(
+        v.db.store.clone(),
+        Arc::new(folder.backend.clone()),
+        Arc::new(holds::HoldsAll),
+    );
+    let caller = Caller {
+        org_id: v.org,
+        principal_id: v.person,
+    };
+    let recorder = Recorder::default();
+    let (bytes, copied) = tokio::join!(
+        files.content(caller, v.ws, v.volume, "raw/a.csv", 3, &recorder),
+        soon(&v, COPIED)
+    );
+    copied?;
+    assert_eq!(bytes?, b"a,b");
     Ok(())
 }
 

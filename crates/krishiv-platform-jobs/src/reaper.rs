@@ -76,6 +76,8 @@ pub struct Work {
     pub statement_index: Option<i32>,
     /// The executor's own id of the work.
     pub executor_ref: Option<String>,
+    /// Its holder drives it no more, for certain: work that is not there now does not start later.
+    pub let_go: bool,
 }
 
 /// A retry this copy holds back until `work`, the earlier attempt's, is confirmed gone.
@@ -441,7 +443,9 @@ impl Reaper<'_> {
             tx.rollback().await?;
             return Ok(Confirmed::TakenOver);
         }
-        if gone && confirm.work.open_session.is_some() {
+        let sandbox = matches!(confirm.kind, TaskKind::Python | TaskKind::Container)
+            && confirm.work.executor_ref.is_some();
+        if gone && (confirm.work.open_session.is_some() || sandbox) {
             let old = &confirm.work.attempt;
             sqlx::query(
                 "UPDATE task_attempts SET session_closed_at = now() \
@@ -598,7 +602,8 @@ async fn work(
 ) -> Result<Work, StoreError> {
     let row: PgRow = sqlx::query(
         "SELECT compute_id, CASE WHEN session_closed_at IS NULL THEN engine_session_id END AS open_session, \
-                engine_server_session_id, engine_member_id, query_ids, statement_index, executor_ref \
+                engine_server_session_id, engine_member_id, query_ids, statement_index, executor_ref, \
+                true AS let_go \
          FROM task_attempts \
          WHERE org_id = $5 AND workspace_id = $6 AND run_id = $1 AND task_key = $2 AND repair_pass = $3 \
            AND attempt = $4",
@@ -636,5 +641,6 @@ pub(crate) fn work_of(
         query_ids: row.try_get("query_ids")?,
         statement_index: row.try_get("statement_index")?,
         executor_ref: row.try_get("executor_ref")?,
+        let_go: row.try_get("let_go")?,
     })
 }

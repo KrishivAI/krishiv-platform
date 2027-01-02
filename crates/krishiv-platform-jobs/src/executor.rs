@@ -26,6 +26,7 @@ use crate::dispatch::Claim;
 use crate::model::AttemptState;
 use crate::outcome::{self, End, LockedRun};
 use crate::scheduler::{Actor, AttemptKey, Holder, LEASE, STATEMENT_ENDED, event, stored};
+use crate::sweeper::RUN_TIMEOUT;
 
 /// The timeline's actor.
 const ACTOR: Actor = Actor::Loop(EXECUTOR);
@@ -90,6 +91,8 @@ pub(crate) struct Started {
     pub(crate) statements: Vec<String>,
     /// A `python` task's file.
     pub(crate) file: Option<String>,
+    /// The SHA-256 that file had when the job's version was saved.
+    pub(crate) file_sha256: Option<String>,
     /// A `container` task's image, pinned by digest.
     pub(crate) image: Option<String>,
     /// A `container` task's program and arguments.
@@ -108,6 +111,9 @@ pub(crate) struct Started {
     /// task's run.
     pub(crate) executor_ref: Option<String>,
     pub(crate) timeout: Option<Duration>,
+    /// When the run's timeout passes, counted from the attempt's start: zero when it had passed by then; `None` when
+    /// the run has none.
+    pub(crate) run_limit: Option<Duration>,
     /// How long the attempt runs already.
     pub(crate) running_for: Duration,
     /// [`crate::held::now`] taken just before the read of `running_for` was sent: never later than the database
@@ -123,6 +129,19 @@ pub(crate) struct Started {
     pub(crate) engine: Option<EngineSession>,
     /// How many statements have a recorded outcome; all of them succeeded, or the attempt would be over.
     pub(crate) ended: usize,
+}
+
+/// The answer of [`Executor::time_out_run`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RunTimeout {
+    /// The run and the attempt are written as timed out.
+    Ended,
+    /// The run is being cancelled, or is over.
+    Stopped,
+    /// The timeout has not passed yet.
+    NotYet,
+    /// Another copy holds the attempt, or it is over.
+    TakenOver,
 }
 
 /// How long an attempt ran when the database looked, which it did between `sent` and `answered`, times of
@@ -249,6 +268,7 @@ impl Executor<'_> {
         let key = &claim.attempt;
         let mut tx = self.begin(claim).await?;
         let definition = outcome::definition(&mut tx, &claim.holder, claim.job_version_id).await?;
+        let run_timeout = definition.as_ref().and_then(|d| d.timeout_seconds);
         let (task, item) = match definition {
             None => (None, None),
             Some(d) => match split_item_key(&key.task_key) {
@@ -281,11 +301,14 @@ impl Executor<'_> {
                     EXISTS (SELECT 1 FROM principals p WHERE p.org_id = r.org_id AND p.id = r.run_as_principal \
                             AND p.kind = 'service') AS service, \
                     greatest(extract(epoch FROM clock_timestamp() - a.started_at), 0)::float8 AS running_for, \
+                    greatest(extract(epoch FROM a.started_at - r.started_at), 0)::float8 AS run_before, \
                     (SELECT count(*) FROM job_run_events e \
                      WHERE e.org_id = a.org_id AND e.workspace_id = a.workspace_id AND e.run_id = a.run_id \
                        AND e.kind = $5 \
                        AND e.detail->>'task_key' = a.task_key AND (e.detail->>'repair_pass')::int = a.repair_pass \
-                       AND (e.detail->>'attempt')::int = a.attempt) AS ended \
+                       AND (e.detail->>'attempt')::int = a.attempt) AS ended, \
+                    (SELECT v.task_files->>a.task_key FROM job_versions v \
+                     WHERE v.org_id = a.org_id AND v.workspace_id = a.workspace_id AND v.id = $8) AS file_sha256 \
              FROM task_attempts a \
              JOIN runs r ON r.org_id = a.org_id AND r.workspace_id = a.workspace_id AND r.id = a.run_id \
              WHERE a.org_id = $6 AND a.workspace_id = $7 AND a.run_id = $1 AND a.task_key = $2 \
@@ -298,11 +321,18 @@ impl Executor<'_> {
         .bind(STATEMENT_ENDED)
         .bind(claim.holder.org_id)
         .bind(claim.holder.workspace_id)
+        .bind(claim.job_version_id)
         .fetch_one(&mut *tx)
         .await?;
         let answered = crate::held::now();
         tx.rollback().await?;
         let ended: i64 = row.try_get("ended")?;
+        let run_before: Option<f64> = row.try_get("run_before")?;
+        let run_limit = run_timeout.map(|seconds| {
+            let ran = run_before.unwrap_or_default();
+            let ran = Duration::try_from_secs_f64(ran).unwrap_or_default();
+            Duration::from_secs(seconds.into()).saturating_sub(ran)
+        });
         let deleted = task.is_none();
         let (statements, file, image, command, timeout, capture_result, job, task_parameters) =
             task.map_or_else(Default::default, |t| {
@@ -324,12 +354,14 @@ impl Executor<'_> {
         }
         Ok(Started {
             deleted,
+            run_limit,
             job_id: row.try_get("job_id")?,
             run_as: row.try_get("run_as_principal")?,
             parameters,
             item,
             statements,
             file,
+            file_sha256: row.try_get("file_sha256")?,
             image,
             command,
             job,
@@ -439,6 +471,51 @@ impl Executor<'_> {
         end: &End,
         statement: Option<&Statement>,
     ) -> Result<Ended, StoreError> {
+        self.write_end(claim, end, statement, false).await
+    }
+
+    /// [`Executor::end`] for an attempt that ran in a sandbox. `gone`: the sandbox is confirmed over, which the same
+    /// commit records; otherwise the Sweeper still has to find that out.
+    pub(crate) async fn finish_sandbox(
+        &self,
+        claim: &Claim,
+        end: &End,
+        gone: bool,
+    ) -> Result<Ended, StoreError> {
+        self.write_end(claim, end, None, gone).await
+    }
+
+    /// Ends the run of `claim`, and the attempt with it, when the run's timeout has passed by the database's clock. The
+    /// attempt's sandbox is confirmed over.
+    pub(crate) async fn time_out_run(&self, claim: &Claim) -> Result<RunTimeout, StoreError> {
+        let mut tx = self.begin(claim).await?;
+        let Some(run) = self.fence(&mut tx, claim).await? else {
+            tx.rollback().await?;
+            return Ok(RunTimeout::TakenOver);
+        };
+        if run.stopped() {
+            tx.rollback().await?;
+            return Ok(RunTimeout::Stopped);
+        }
+        let (holder, key) = (&claim.holder, &claim.attempt);
+        let Some(end) = outcome::time_out(&mut tx, holder, ACTOR, key.run_id, RUN_TIMEOUT).await?
+        else {
+            tx.rollback().await?;
+            return Ok(RunTimeout::NotYet);
+        };
+        outcome::session_closed(&mut tx, holder, key, claim.engine_session_id).await?;
+        tx.commit().await?;
+        end.count(self.metrics);
+        Ok(RunTimeout::Ended)
+    }
+
+    async fn write_end(
+        &self,
+        claim: &Claim,
+        end: &End,
+        statement: Option<&Statement>,
+        closed: bool,
+    ) -> Result<Ended, StoreError> {
         let mut tx = self.begin(claim).await?;
         let Some(run) = self.fence(&mut tx, claim).await? else {
             tx.rollback().await?;
@@ -449,6 +526,9 @@ impl Executor<'_> {
         }
         let (holder, key) = (&claim.holder, &claim.attempt);
         let written = outcome::write(&mut tx, holder, ACTOR, &run, key, claim.kind, end).await?;
+        if closed {
+            outcome::session_closed(&mut tx, holder, key, claim.engine_session_id).await?;
+        }
         tx.commit().await?;
         if let Some(end) = written.run_end {
             end.count(self.metrics);

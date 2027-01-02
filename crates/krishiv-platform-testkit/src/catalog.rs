@@ -662,6 +662,7 @@ pub const XORG_COLUMN_GRANTS: &[XorgColumnGrant] = &[
             "claim_epoch",
             "results_kept",
             "results_run",
+            "halted_at",
             "version",
             "updated_at",
         ],

@@ -17,9 +17,11 @@ use krishiv_platform_projects::routes::{Projects, mount_projects, project_entrie
 use krishiv_platform_store::Store;
 
 use crate::job_grants::HeldOnJobs;
+use crate::job_python::PythonLaunch;
 use crate::mounts::PublicState;
 use crate::serve::sizes::size_rates;
 use crate::serve::{ServeError, log};
+use crate::volume_files::VolumeStore;
 
 /// The entries of jobs, pipelines and projects.
 pub(in crate::serve) fn entries() -> Vec<&'static RouteEntry> {
@@ -45,6 +47,7 @@ pub(in crate::serve) fn mount(
     metrics: &Arc<Metrics>,
     task_logs: Option<Arc<dyn LogStore>>,
     sizes: &SizeList,
+    volumes: Option<&VolumeStore>,
 ) -> Result<(ApiRouter<PublicState>, RunLogs), ServeError> {
     let jobs = Jobs::new(
         store.clone(),
@@ -54,6 +57,7 @@ pub(in crate::serve) fn mount(
     .rates(size_rates(sizes))
     .currency(sizes.currency())
     .with_volumes(Arc::new(crate::JobVolumes::new(store.clone())))
+    .with_files(Arc::new(PythonLaunch::new(store, volumes)))
     .with_grants(Arc::new(HeldOnJobs(store.clone())));
     let run_logs = RunLogs::new(jobs.clone(), task_logs, FollowLimits::default());
     let router = krishiv_platform_jobs::mount(router, &jobs, &run_logs)?;

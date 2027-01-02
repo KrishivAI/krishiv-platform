@@ -568,10 +568,12 @@ fn routes(
             config,
             logs: task_logs.clone(),
             sandboxes: &sandbox_slot,
+            volumes: volumes.as_ref(),
         },
         &pipelines,
     );
-    let (router, run_logs) = features::jobs::mount(router, store, metrics, task_logs, sizes)?;
+    let (router, run_logs) =
+        features::jobs::mount(router, store, metrics, task_logs, sizes, volumes.as_ref())?;
     let router = features::jobs::mount_pipelines(router, &pipelines)?;
     Ok(Box::new(Routed {
         router,

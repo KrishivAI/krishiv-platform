@@ -63,6 +63,7 @@
     condition: em.kindCondition,
     run_job: em.kindRunJob,
     for_each: em.kindForEach,
+    container: em.kindContainer,
     ingest: em.kindIngest,
   };
   /** The one text field of each task type that is not SQL: its name, label and help. */
@@ -235,9 +236,9 @@
                 </div>
                 <div class="k-field" class:k-field--error={invalid(`${at}/kind`)}>
                   <label for="{id}-t{i}-kind">{em.formKind()}</label>
-                  <!-- The server does not run Python tasks yet, and the form cannot set the branches of a condition task:
+                  <!-- The form offers no new Python task yet, and it cannot set the branches of a condition task:
                        only a task saved as one of these (it has a file, an expression, a job or items) shows the type. An ingest
-                       task likewise, and the form sends its definition back as it was saved. -->
+                       or container task likewise, and the form sends what it says back as it was saved. -->
                   <select
                     id="{id}-t{i}-kind"
                     class="k-select"
@@ -245,7 +246,7 @@
                     aria-invalid={invalid(`${at}/kind`)}
                     aria-describedby={described(`t${i}-kind`, `${at}/kind`)}
                   >
-                    {#each TASK_KINDS.filter((k) => k === "sql" || task.kind === k || (k === "python" && task.file !== "") || (k === "condition" && task.expression !== "") || (k === "run_job" && task.job !== "") || (k === "for_each" && task.saved?.items !== undefined) || (k === "ingest" && task.saved?.ingest)) as k (k)}
+                    {#each TASK_KINDS.filter((k) => k === "sql" || task.kind === k || (k === "python" && task.file !== "") || (k === "condition" && task.expression !== "") || (k === "run_job" && task.job !== "") || (k === "for_each" && task.saved?.items !== undefined) || (k === "container" && task.saved?.image) || (k === "ingest" && task.saved?.ingest)) as k (k)}
                       <option value={k}>
                         {KIND_LABEL[k]()}
                       </option>
@@ -290,6 +291,8 @@
                 </div>
               {:else if task.kind === "ingest"}
                 <p class="help">{em.formIngestKept()}</p>
+              {:else if task.kind === "container"}
+                <p class="help">{em.formContainerKept()}</p>
               {:else if task.kind === "for_each"}
                 <p class="help">{em.formForEachHelp()}</p>
               {:else}

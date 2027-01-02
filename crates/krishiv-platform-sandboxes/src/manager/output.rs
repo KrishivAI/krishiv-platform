@@ -20,7 +20,7 @@ use tokio::time::{Instant, sleep, timeout};
 use super::{Inner, moves_files};
 use crate::backend::{AnyBackend, within};
 use crate::cause;
-use crate::row::{RESTORED, Row, parse_requested_by};
+use crate::row::{Row, parse_requested_by};
 use crate::seams::{Results, ResultsUnavailable};
 
 /// How long one look may take over the output of a running task.
@@ -29,6 +29,8 @@ const SHIP_LIMIT: Duration = Duration::from_secs(5);
 const REST_LIMIT: Duration = Duration::from_secs(30);
 /// How long the rest is waited for when nothing new comes.
 const QUIET: Duration = Duration::from_secs(2);
+/// How long the rest is asked for again while the backend or the store of the logs fails.
+const FAILING: Duration = Duration::from_secs(10);
 /// The time between two reads of the rest.
 const READ_EVERY: Duration = Duration::from_millis(200);
 /// How long a backend may take for one read.
@@ -86,7 +88,7 @@ impl Inner {
     }
 
     fn way<'a>(&'a self, row: &'a Row) -> Option<Way<'a>> {
-        if row.problem.as_ref().is_some_and(|p| p.class == RESTORED) {
+        if row.restored() {
             return None;
         }
         let requested_by = parse_requested_by(&row.requested_by)
@@ -137,7 +139,8 @@ impl Inner {
                         heard = Instant::now();
                         continue;
                     }
-                    Ok(Pass::Nothing) | Err(_) if heard.elapsed() < QUIET => {}
+                    Ok(Pass::Nothing) if heard.elapsed() < QUIET => {}
+                    Err(_) if heard.elapsed() < FAILING => {}
                     Ok(Pass::Nothing) => return,
                     Err(cause) => {
                         tracing::warn!(sandbox_id = %row.key.id, %cause, "the rest of a task's output is not kept");

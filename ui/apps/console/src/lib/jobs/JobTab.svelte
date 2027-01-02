@@ -69,6 +69,7 @@
               {#if t.kind === "for_each" && t.items}
                 <span class="jb-quiet mono">{itemsText(t.items)}</span>
               {/if}
+              {#if t.kind === "container" && t.image}<span class="jb-quiet mono">{t.image}</span>{/if}
               {#if t.kind === "sql"}
                 <span class="jb-quiet">{m.statementsLine({ count: t.statements?.length ?? 0 })}</span>
               {/if}
@@ -82,11 +83,13 @@
                     ? m.kindCondition()
                     : t.kind === "ingest"
                       ? m.kindIngest()
-                      : t.kind === "run_job"
-                        ? m.kindRunJob()
-                        : t.kind === "for_each"
-                          ? m.kindForEach()
-                          : t.kind}
+                      : t.kind === "container"
+                        ? m.kindContainer()
+                        : t.kind === "run_job"
+                          ? m.kindRunJob()
+                          : t.kind === "for_each"
+                            ? m.kindForEach()
+                            : t.kind}
             </td>
             <td data-label={m.colAfter()}>
               {t.after?.length

@@ -90,6 +90,29 @@ async fn a_full_log_or_output_that_cannot_be_read_does_not_keep_a_sandbox() -> T
     Ok(())
 }
 
+/// Longer than the rest is waited for when there is nothing new.
+#[tokio::test]
+async fn the_rest_is_kept_although_the_backend_fails_for_some_seconds() -> TestResult {
+    let bench = Bench::new().await?;
+    let manager = bench.manager();
+    let key = bench.start(&manager, bench.task()).await?;
+    {
+        let mut state = bench.world.state();
+        state.printed = vec!["1"];
+        state.printed_last = vec!["2"];
+        state.output_fails = true;
+    }
+    manager.stop(key, StopReason::Owner).await?;
+    let (passed, ()) = tokio::join!(pass(&manager), async {
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        bench.world.state().output_fails = false;
+    });
+    passed?;
+    assert_eq!(manager.get(key).await?.state, SandboxState::Destroyed);
+    assert_eq!(bench.world.state().log, ["1", "2"]);
+    Ok(())
+}
+
 #[tokio::test]
 async fn the_output_of_a_session_goes_nowhere() -> TestResult {
     let bench = Bench::new().await?;

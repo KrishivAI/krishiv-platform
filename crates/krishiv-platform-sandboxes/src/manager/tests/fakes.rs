@@ -64,6 +64,10 @@ pub(super) struct State {
     pub gone: BTreeSet<SandboxId>,
     /// The next calls to halt a sandbox that fail.
     pub halt_fails: u32,
+    /// The next questions to the backend how a sandbox is that fail.
+    pub observe_fails: u32,
+    /// What the backend says of the code once its sandbox was halted, and not before.
+    pub end_once_halted: Option<krishiv_sandbox_protocol::End>,
     /// The backend does not read the output.
     pub output_fails: bool,
     /// The backend does not answer for the output while this is set.
@@ -78,6 +82,8 @@ pub(super) struct State {
     pub agent_down: bool,
     /// The agent never answers.
     pub agent_hangs: bool,
+    /// The agent takes the identity files and its answer is lost.
+    pub identity_answer_lost: bool,
     pub status: Status,
     /// The files in the sandboxes' homes.
     pub home: BTreeMap<String, Vec<u8>>,
@@ -133,6 +139,8 @@ impl World {
             printed_last: Vec::new(),
             gone: BTreeSet::new(),
             halt_fails: 0,
+            observe_fails: 0,
+            end_once_halted: None,
             output_fails: false,
             output_hangs: false,
             log: Vec::new(),
@@ -140,6 +148,7 @@ impl World {
             log_asked: 0,
             agent_down: false,
             agent_hangs: false,
+            identity_answer_lost: false,
             status: Status {
                 state: UserState::Ready,
                 end: None,
@@ -271,6 +280,12 @@ impl SandboxBackend for FakeBackend {
         }
         state.said.push("halt".to_owned());
         state.gone.insert(id);
+        if let Some(end) = state.end_once_halted
+            && let Some(object) = state.objects.get_mut(&id)
+        {
+            object.observed.state = ObservedState::Ended;
+            object.observed.end = Some(end);
+        }
         Ok(())
     }
 
@@ -284,7 +299,14 @@ impl SandboxBackend for FakeBackend {
 
     async fn observe(&self, r: &SandboxRef) -> Result<Observed, SandboxError> {
         let id = id_of(r)?;
-        Ok(self.0.state().objects.get(&id).map_or(
+        let mut state = self.0.state();
+        if state.observe_fails > 0 {
+            state.observe_fails -= 1;
+            return Err(SandboxError::Unavailable {
+                reason: "no answer".to_owned(),
+            });
+        }
+        Ok(state.objects.get(&id).map_or(
             Observed {
                 state: ObservedState::Absent,
                 finished_at: None,
@@ -541,7 +563,11 @@ impl Agent for FakeAgent {
         Box::pin(async move {
             let names: Vec<&str> = identity.files.iter().map(|f| f.name.as_str()).collect();
             let said = format!("files {}", names.join(" "));
-            self.0.state().said.push(said);
+            let mut state = self.0.state();
+            state.said.push(said);
+            if state.identity_answer_lost {
+                return Err(AgentError::Unavailable("no answer".to_owned()));
+            }
             Ok(())
         })
     }

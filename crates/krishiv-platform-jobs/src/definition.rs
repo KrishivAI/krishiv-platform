@@ -15,6 +15,7 @@ use crate::condition::{Expression, Reference};
 use crate::cron::{CronError, Schedule};
 use crate::model::{OverlapPolicy, RunIf, RunState, TaskKind};
 use krishiv_platform_loads::definition::IngestDefinition;
+use krishiv_platform_types::names::in_names;
 
 /// Most tasks in one job.
 pub const MAX_TASKS: usize = 100;
@@ -89,7 +90,7 @@ pub struct TaskDefinition {
     /// into the text.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub statements: Vec<String>,
-    /// A `python` task's file in the workspace (a volume or a Git folder).
+    /// A `python` task's file in a volume, `/Volumes/<catalog>/<schema>/<volume>/<path>`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
     /// A `container` task's image, `<name>@sha256:<64 lower-case hex digits>`: the digest says what runs, whatever
@@ -471,6 +472,39 @@ fn image_name(name: &str) -> bool {
     tag_ok && path.split('/').all(part_ok)
 }
 
+/// The longest path of a file inside its volume, in bytes: the store's own limit for a key.
+const MAX_FILE_PATH_BYTES: usize = 512;
+
+/// Whether `path` is written as a file in a volume: the volume's three names, and a path in it that the store could
+/// hold. It refuses what the catalog's own reading of a volume path refuses, so that no saved job names a file that
+/// can never be there. Whether the file is there is known only when it is read.
+#[must_use]
+pub fn file_in_volume(path: &str) -> bool {
+    let (names, file): (Vec<&str>, &str) = if let Some(body) = path.strip_prefix("/Volumes/") {
+        let mut parts = body.splitn(4, '/');
+        (
+            parts.by_ref().take(3).collect(),
+            parts.next().unwrap_or_default(),
+        )
+    } else if let Some((head, file)) = path
+        .strip_prefix("vol://")
+        .and_then(|body| body.split_once('/'))
+    {
+        (head.split('.').collect(), file)
+    } else {
+        return false;
+    };
+    names.len() == 3
+        && names
+            .iter()
+            .all(|name| !name.is_empty() && name.chars().all(in_names))
+        && file.len() <= MAX_FILE_PATH_BYTES
+        && !file.chars().any(|c| c.is_control() || c == '\\')
+        && file
+            .split('/')
+            .all(|segment| !matches!(segment, "" | "." | ".."))
+}
+
 /// The problems of a `container` task's `image` and `command`, and of `command` on any other kind. A missing
 /// `image`, and an `image` on another kind, are found with the other kinds' fields.
 fn check_container(i: usize, task: &TaskDefinition, problems: &mut Vec<Problem>) {
@@ -626,10 +660,15 @@ impl JobDefinition {
                     "a timeout is at least 1 second",
                 ));
             }
-            if matches!(task.kind, TaskKind::Python | TaskKind::Container) {
+            if task.kind == TaskKind::Python
+                && task
+                    .file
+                    .as_deref()
+                    .is_some_and(|file| !file_in_volume(file))
+            {
                 problems.push(Problem::at(
-                    format!("/tasks/{i}/kind"),
-                    format!("`{}` tasks are not run yet", task.kind.as_str()),
+                    format!("/tasks/{i}/file"),
+                    "a file in a volume (`/Volumes/…`); files of a Git folder are not run yet",
                 ));
             }
             if task.kind == TaskKind::Ingest {
@@ -1247,12 +1286,45 @@ mod tests {
                 "/tasks/0/retries",
                 "/tasks/1/statements",
                 "/tasks/1/file",
-                "/tasks/2/kind",
                 "/tasks/2/statements",
                 "/tasks/2/file",
                 "/tasks/3/after/0",
             ]
         );
+    }
+
+    #[test]
+    fn a_python_task_needs_a_file_in_a_volume() {
+        let python = |file: &str| {
+            let mut task = sql("a", &[]);
+            task.kind = TaskKind::Python;
+            task.statements.clear();
+            task.file = Some(String::from(file));
+            job(vec![task])
+                .check()
+                .into_iter()
+                .map(|p| p.pointer)
+                .collect::<Vec<_>>()
+        };
+        for file in ["/Volumes/c/s/v/etl.py", "vol://c.s.v/etl.py"] {
+            assert!(python(file).is_empty(), "{file}");
+        }
+        for file in [
+            "",
+            "etl.py",
+            "/Repos/me/etl.py",
+            "s3://bucket/etl.py",
+            "vol://main",
+            "vol://c.s/etl.py",
+            "vol://c..v/etl.py",
+            "vol://c.s.v.w/etl.py",
+            "vol://c.s.v",
+            "/Volumes/c/s/etl.py",
+            "/Volumes/c//v/etl.py",
+            "/Volumes/c/s/v/",
+        ] {
+            assert_eq!(python(file), ["/tasks/0/file"], "{file}");
+        }
     }
 
     #[test]
@@ -1271,11 +1343,7 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let pinned = format!("registry.example/tool:1.0@{digest}");
-        // Well formed: only the kind, which no executor runs yet.
-        assert_eq!(
-            container(Some(pinned.clone()), &["run", ""]),
-            ["/tasks/0/kind"]
-        );
+        assert!(container(Some(pinned.clone()), &["run", ""]).is_empty());
         for image in [
             String::from("registry.example/tool:1.0"),
             format!("@{digest}"),
@@ -1286,18 +1354,15 @@ mod tests {
         ] {
             assert_eq!(
                 container(Some(image.clone()), &["run"]),
-                ["/tasks/0/kind", "/tasks/0/image"],
+                ["/tasks/0/image"],
                 "{image}"
             );
         }
-        assert_eq!(
-            container(None, &["run"]),
-            ["/tasks/0/kind", "/tasks/0/image"]
-        );
+        assert_eq!(container(None, &["run"]), ["/tasks/0/image"]);
         for command in [&[][..], &[""], &["run", "a\0b"]] {
             assert_eq!(
                 container(Some(pinned.clone()), command),
-                ["/tasks/0/kind", "/tasks/0/command"]
+                ["/tasks/0/command"]
             );
         }
 

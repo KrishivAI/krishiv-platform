@@ -7,7 +7,8 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use krishiv_platform_types::ApiError;
+use krishiv_platform_types::{ApiError, ErrorCode};
+use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 
 use crate::Caller;
@@ -51,6 +52,34 @@ pub trait VolumeReader: Send + Sync + 'static {
     ) -> VolumeFuture<'a, bool>;
 }
 
+/// Answers what a file of a volume holds, by its SHA-256.
+pub trait FileHashes: Send + Sync + 'static {
+    /// The SHA-256 of the file that `path` (`/Volumes/<catalog>/<schema>/<volume>/<file>` or `vol://…`) names, read as
+    /// `caller`, as 64 lower-case hexadecimal digits.
+    ///
+    /// # Errors
+    /// `invalid_request` with the reason for a file that is not there, that the caller may not read or that is too
+    /// large to run; else the question could not be answered.
+    fn sha256<'a>(
+        &'a self,
+        caller: &'a Caller,
+        workspace_id: Uuid,
+        path: &'a str,
+    ) -> VolumeFuture<'a, String>;
+}
+
+/// The SHA-256 of `bytes` as [`FileHashes`] writes it.
+#[must_use]
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    Sha256::digest(bytes)
+        .iter()
+        .fold(String::with_capacity(64), |mut text, byte| {
+            let _ = write!(text, "{byte:02x}");
+            text
+        })
+}
+
 /// Reads nothing: the answer of a composition that has no volumes, so nothing is watched without a real decision.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NoVolumes;
@@ -67,5 +96,16 @@ impl VolumeReader for NoVolumes {
 
     fn may_read<'a>(&'a self, _: &'a Caller, _: Uuid, _: Uuid) -> VolumeFuture<'a, bool> {
         Box::pin(async { Ok(false) })
+    }
+}
+
+impl FileHashes for NoVolumes {
+    fn sha256<'a>(&'a self, _: &'a Caller, _: Uuid, _: &'a str) -> VolumeFuture<'a, String> {
+        Box::pin(async {
+            Err(ApiError::new(
+                ErrorCode::InvalidRequest,
+                "This install has no store for volumes, where a python task's file lies.",
+            ))
+        })
     }
 }

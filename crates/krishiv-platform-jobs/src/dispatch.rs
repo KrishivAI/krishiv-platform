@@ -41,7 +41,9 @@ use uuid::Uuid;
 use crate::metrics::{RunEnd, seconds};
 use crate::model::{AttemptState, RunState, TaskKind, WaitReason};
 use crate::outcome;
-use crate::scheduler::{self, ACTIVE, Actor, AttemptKey, Holder, LEASE, attempt_key, stored};
+use crate::scheduler::{
+    self, ACTIVE, Actor, AttemptKey, Holder, LEASE, attempt_key, stored, work_open,
+};
 
 /// Most attempts of one organization a pass claims.
 pub const MAX_PER_ORG: usize = 50;
@@ -55,14 +57,30 @@ const PAGE: i64 = 200;
 /// What holds an attempt over the workspace's cap, as `runs.wait_holder` says it.
 const WORKSPACE_CAP: &str = "workspace";
 
-/// Whether an earlier attempt of `a`'s task has an engine session whose close is not confirmed: `a` is not ready until
-/// it is, so no statement of the earlier attempt can still run next to it. A person who repairs the run may give up
+/// Whether an earlier attempt of `a`'s task has an engine session or a sandbox whose end is not confirmed: `a` is not
+/// ready until it is, so nothing of the earlier attempt can still run next to it. A person who repairs the run may give up
 /// this wait ([`crate::api::RepairRun::accept_unfinished`]).
-const SESSION_OPEN: &str = "EXISTS (SELECT 1 FROM task_attempts p \
+const SESSION_OPEN: &str = concat!(
+    "EXISTS (SELECT 1 FROM task_attempts p \
       WHERE p.org_id = a.org_id AND p.workspace_id = a.workspace_id AND p.run_id = a.run_id \
         AND p.task_key = a.task_key AND (p.repair_pass, p.attempt) < (a.repair_pass, a.attempt) \
-        AND p.engine_session_id IS NOT NULL AND p.session_closed_at IS NULL \
-        AND p.close_waived_at IS NULL)";
+        AND p.close_waived_at IS NULL AND ",
+    work_open!("p"),
+    ")"
+);
+
+/// Whether an attempt of an earlier run of `a`'s job has ended and its sandbox is not confirmed gone: `a` waits for it,
+/// so two runs of a job do not run side by side after the first one has ended. A repair queues its run anew, behind
+/// `a`'s; what the passes before it left open is waited for all the same. Backfills neither wait nor are waited for.
+const SANDBOX_OPEN: &str = "EXISTS (SELECT 1 FROM runs me \
+      JOIN task_attempts p ON p.org_id = me.org_id AND p.workspace_id = me.workspace_id \
+      JOIN runs o ON o.org_id = p.org_id AND o.workspace_id = p.workspace_id AND o.id = p.run_id \
+      WHERE me.org_id = a.org_id AND me.workspace_id = a.workspace_id AND me.id = a.run_id \
+        AND p.session_closed_at IS NULL AND p.executor_ref IS NOT NULL AND p.task_kind IN ('python', 'container') \
+        AND p.state NOT IN ('pending', 'waiting', 'running') AND p.close_waived_at IS NULL \
+        AND o.job_id = me.job_id AND o.id <> me.id \
+        AND ((o.queued_at, o.id) < (me.queued_at, me.id) OR p.repair_pass < o.repair_pass) \
+        AND o.trigger_kind <> 'backfill' AND me.trigger_kind <> 'backfill')";
 
 /// The oldest active run of the job before run `r`, when `r` waits behind active runs (the Trigger's mark).
 fn held_by() -> String {
@@ -288,7 +306,8 @@ impl Dispatch<'_> {
                                         AND v.id = r.job_version_id \
                 WHERE a.state = 'pending' AND (a.not_before IS NULL OR a.not_before <= to_timestamp($1::bigint / 1000000.0)) \
                   AND a.task_kind = ANY($2) AND r.state IN ('queued', 'waiting', 'running') \
-                  AND r.cancel_requested_at IS NULL AND a.org_id <> ALL($3) AND NOT {SESSION_OPEN} \
+                  AND r.cancel_requested_at IS NULL AND a.org_id <> ALL($3) \
+                  AND NOT {SESSION_OPEN} AND NOT {SANDBOX_OPEN} \
                   AND NOT (a.workspace_id = ANY($4) AND a.wait_reason IS NOT DISTINCT FROM 'concurrency')) ready \
              WHERE (rank, ready_us, run_id, task_key, repair_pass, attempt) > ($5, $6, $7, $8, $9, $10) \
              ORDER BY rank, ready_us, run_id, task_key, repair_pass, attempt LIMIT $11"
@@ -562,7 +581,7 @@ async fn lock_attempts(
         "SELECT a.run_id, a.task_key, a.repair_pass, a.attempt, a.task_kind, a.job_version_id FROM task_attempts a \
          WHERE a.org_id = $3 AND a.workspace_id = $4 AND a.run_id = ANY($1) AND a.state = 'pending' \
            AND (a.not_before IS NULL OR a.not_before <= to_timestamp($2::bigint / 1000000.0)) \
-           AND NOT {SESSION_OPEN} \
+           AND NOT {SESSION_OPEN} AND NOT {SANDBOX_OPEN} \
          ORDER BY a.run_id, a.task_key, a.repair_pass, a.attempt FOR UPDATE OF a SKIP LOCKED"
     )))
     .bind(ids)

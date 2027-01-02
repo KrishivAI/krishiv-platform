@@ -26,7 +26,7 @@
 //! database stores the version its keys were made with; [`check_fold_version`](crate::check_fold_version) compares it at start.
 
 use krishiv_platform_types::has_id_form;
-use krishiv_platform_types::names::NAME_RESERVED;
+use krishiv_platform_types::names::{NAME_RESERVED, in_names};
 pub use krishiv_platform_types::names::{fold, key_of_nfc, name_key, nfc};
 
 /// The version of [`name_key`]: of the fold and the NFC tables together. Stored by the catalog's migration as the install setting
@@ -51,12 +51,6 @@ pub const RESERVED_SCHEMA_NAME: &str = "information_schema";
 
 /// No catalog, schema or object name may start with this (the hidden volumes and `__workspace` use it).
 pub const RESERVED_PREFIX: &str = "__";
-
-/// Whether a code point may be in a name: not U+0000 (Postgres refuses it in `text`), and assigned and not
-/// private use in the pinned Unicode version, so the stored key cannot change under a later version's NFC.
-fn allowed_char(c: char) -> bool {
-    c != '\0' && unicode_normalization::char::is_public_assigned(c)
-}
 
 /// What a name names, for the reserved-name rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,7 +122,7 @@ impl Name {
     /// caller answers "no such name" (`404`) without asking the store, which would refuse U+0000.
     #[must_use]
     pub fn lookup(name: &str) -> Option<Self> {
-        if !name.chars().all(allowed_char) {
+        if !name.chars().all(in_names) {
             return None;
         }
         Some(Self::of(name))
@@ -147,7 +141,7 @@ impl Name {
     /// [`NameError`] when the name is empty, too long, holds a code point no name may hold, is shaped like an id
     /// or is reserved at `level`.
     pub fn new(level: NameLevel, name: &str) -> Result<Self, NameError> {
-        if let Some(bad) = name.chars().find(|c| !allowed_char(*c)) {
+        if let Some(bad) = name.chars().find(|c| !in_names(*c)) {
             return Err(NameError::BadChar {
                 code: u32::from(bad),
             });

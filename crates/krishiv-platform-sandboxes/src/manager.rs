@@ -322,6 +322,10 @@ impl Manager {
                 Ok(row.view())
             }
             Inserted::Known(row) => Ok(row.view()),
+            Inserted::Late => Err(ApiError::new(
+                ErrorCode::Unavailable,
+                "the sandbox was asked for too late",
+            )),
             Inserted::Taken => Err(ApiError::new(
                 ErrorCode::InvalidRequest,
                 "this id belongs to another sandbox",

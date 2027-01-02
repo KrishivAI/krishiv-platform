@@ -120,6 +120,7 @@ fn row(by: &RequestedBy, backend: &str) -> Row {
         operation: None,
         results: Vec::new(),
         results_kept: Vec::new(),
+        halted_at: None,
     }
 }
 

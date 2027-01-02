@@ -75,7 +75,7 @@ pub(crate) async fn denied(
         .map_err(failed)
 }
 
-async fn write_denied(
+pub(crate) async fn write_denied(
     mut tx: TenantTx,
     call: &Call,
     recorder: &Recorder,
