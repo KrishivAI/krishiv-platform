@@ -23,9 +23,12 @@ export const rootsDownload = (values: { file: string | number }): string => msg(
 export const rootsAsk = (values: { file: string | number }): string => msg("compute-page", "rootsAsk", "Your program needs the certificate {file}. Ask an admin for it.", values);
 export const tokenHolds = (): string => msg("compute-page", "tokenHolds", "KRISHIV_TOKEN holds");
 export const tokenYours = (): string => msg("compute-page", "tokenYours", "a token of yours");
+export const addressMoves = (): string => msg("compute-page", "addressMoves", "The address can change when the compute starts again: copy the code again then.");
 export const startsIt = (): string => msg("compute-page", "startsIt", "The first connection starts the compute.");
 export const codeWhenRunning = (): string => msg("compute-page", "codeWhenRunning", "The code to connect is here while the compute runs.");
 export const noAddress = (): string => msg("compute-page", "noAddress", "Programs cannot connect to this compute: it has no address for them.");
+export const startRefused = (values: { name: string | number }): string => msg("compute-page", "startRefused", "{name} did not start now", values);
+export const groups = (): string => msg("compute-page", "groups", "Resource groups");
 export const connected = (): string => msg("compute-page", "connected", "Connected now");
 export const nobody = (): string => msg("compute-page", "nobody", "Nobody is connected.");
 export const sessionLine = (values: { client: string | number; state: string | number }): string => msg("compute-page", "sessionLine", "{client}, {state}", values);

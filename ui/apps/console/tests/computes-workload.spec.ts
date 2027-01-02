@@ -6,11 +6,8 @@ import { COMPUTES, NOW, SESSIONS, stubApi, WORKLOAD } from "./stubs";
 import { open } from "./computes-page";
 
 const AT = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/etl-m";
-const groupRows = (page: Page) =>
-  page
-    .locator("section")
-    .filter({ has: page.getByRole("heading", { name: "Resource groups" }) })
-    .getByRole("row");
+const groupRows = (page: Page) => page.getByRole("region", { name: "Resource groups" }).getByRole("row");
+const openGroups = (page: Page) => page.getByText("Resource groups", { exact: true }).click();
 
 test("connected now: who, with what and since when; read again every 10 s; End closes one", async ({ page }) => {
   const stubs = await open(page, "/w/acme/computes/etl-m");
@@ -51,8 +48,14 @@ test("nobody connected says so; an engine that cannot tell shows nothing and is 
   expect(stubs.sent.some((s) => s.path.endsWith("/workload"))).toBe(false);
 });
 
-test("workload: groups under their parents, limits, a count at its limit, hidden counters", async ({ page }) => {
+test("workload: read once opened; groups under their parents, limits, a count at its limit, hidden counters", async ({
+  page,
+}) => {
   const stubs = await open(page, "/w/acme/computes/etl-m");
+  await expect(page.getByRole("heading", { name: "Resource groups" })).toBeVisible();
+  await stubs.idle();
+  expect(stubs.sent.some((s) => s.path === `${AT}/workload`)).toBe(false);
+  await openGroups(page);
   const rows = groupRows(page);
   await expect(rows).toHaveCount(4);
   const cell = (row: number, nth: number) => rows.nth(row).getByRole("cell").nth(nth);
@@ -72,7 +75,7 @@ test("workload: groups under their parents, limits, a count at its limit, hidden
   await expect.poll(reads).toBeGreaterThan(first);
 });
 
-test("workload: no groups, or a compute that just stopped, leaves the part out", async ({ page }) => {
+test("workload: no groups, or a compute that just stopped, says there are none", async ({ page }) => {
   const stopped = {
     status: 409,
     json: {
@@ -86,11 +89,9 @@ test("workload: no groups, or a compute that just stopped, leaves the part out",
     },
   };
   for (const answer of [{ json: { items: [] } }, stopped]) {
-    const stubs = await open(page, "/w/acme/computes/etl-m", { [`GET ${AT}/workload`]: answer });
-    await expect.poll(() => stubs.sent.some((s) => s.path === `${AT}/workload`)).toBe(true);
-    await stubs.idle();
-    await expect(page.getByRole("heading", { name: "What happened" })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Resource groups" })).toHaveCount(0);
+    await open(page, "/w/acme/computes/etl-m", { [`GET ${AT}/workload`]: answer });
+    await openGroups(page);
+    await expect(page.getByText("It has no resource groups now.")).toBeVisible();
     await expect(page.getByRole("alert")).toHaveCount(0);
   }
 });
@@ -157,6 +158,7 @@ test("workload of two pages shows every group; a stale page token reads again fr
     old: [STALE],
     new: [{ json: { items: [late] } }],
   });
+  await openGroups(page);
   const rows = groupRows(page);
   await expect(rows).toHaveCount(WORKLOAD.items.length + 2);
   await expect(rows.last().getByRole("cell").first()).toContainText("late");
@@ -168,6 +170,7 @@ test("workload: a page token stale a second time is an error, not a third read",
     "": [{ json: { items: WORKLOAD.items, next_page_token: "old" } }],
     old: [STALE],
   });
+  await openGroups(page);
   await expect(page.getByText("The page token is no longer valid.")).toBeVisible();
   expect(tokens).toEqual(["", "old", "", "old"]);
 });

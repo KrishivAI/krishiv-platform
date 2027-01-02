@@ -750,6 +750,15 @@ export const EVENTS = {
   next_page_token: null,
 };
 
+/** The same of a compute that somebody stopped after that. */
+const STOPPED_EVENTS = {
+  ...EVENTS,
+  items: [
+    { seq: 7, reason: "Spec", message: "stop asked for", actor: null, at: "2026-11-28T15:20:00Z" },
+    ...EVENTS.items,
+  ],
+};
+
 /** The capability report with `compute` among what the caller may create. */
 /** The person's tokens (wireframe tokens.html): one used and far off, one expiring in 4 days, one unused. */
 export const TOKENS = {
@@ -2930,7 +2939,7 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
         case "/sessions":
           return SESSIONS;
         case "/events":
-          return EVENTS;
+          return compute.state === "stopped" ? STOPPED_EVENTS : EVENTS;
         case "/workload":
           return WORKLOAD;
         case "/capabilities":

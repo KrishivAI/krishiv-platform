@@ -54,28 +54,19 @@ that run at that moment may be lost.
 ## The page of a compute
 
 The page has the code to connect a program, who is connected now, the engine and the limits, and what happened to the
-compute, newest first.
+compute, newest first. **Resource groups**, closed at the end, shows how many queries run and wait in each of the
+engine's groups.
 
 **Connect a program** shows the code for Python, PySpark, JDBC and an AI agent; **Copy code** copies it. The code is
-there while the compute runs. On an install on one machine, drivers cannot reach a compute yet; see
+there while the compute runs; **Start** is in its place on a stopped compute, for those who may start it. On an install
+that gives each compute its own port, the address can change when the compute starts again: the page says so, and you
+copy the code again then. On an install on one machine, drivers cannot reach a compute yet; see
 [What an install starts](../reference/install.md).
 
 **Connected now** names each person and program that is connected. Those who may manage the compute can end a connection
 with **End**.
 
 **Change** beside **Engine and limits** opens a window for these settings:
-
-| Setting | Values |
-|---|---|
-| Name | 1 to 63 lower-case letters, digits and dashes, starting with a letter and not ending with a dash. `default` is taken by the compute that setup made |
-| Size | XS (4 CPU cores, 16 GiB of memory), S (8, 32), M (16, 64), L (32, 128) or XL (64, 256), as far as the install offers them, with the price of an hour if the install has one |
-| Stops when idle for | 15 minutes, 30 minutes (the default) or 1 hour, or never |
-
-On an install on one machine a size is a plan and not a limit: the engine keeps its queries within 80% of the size's
-memory, but nothing stops its process from using more. See [What an install starts](../reference/install.md).
-
-**Change** in the details sets another size or idle stop. A running compute starts again with the new size, and queries
-that run at that moment may be lost. **Engine and limits** in the same window opens a page for the other settings:
 
 | Setting | Values |
 |---|---|

@@ -1,5 +1,6 @@
 {
   "workloadLabel": "Resource groups",
+  "workloadNone": "It has no resource groups now.",
   "workloadIntro": "The resource groups queries are admitted through. A group's numbers include its subgroups'.",
   "workloadNote": "Running and Queued show the group's count and its limit; a count in bold is at the limit.",
   "colGroup": "Group",

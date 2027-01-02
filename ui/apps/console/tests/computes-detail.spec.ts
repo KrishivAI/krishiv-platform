@@ -9,6 +9,7 @@ import { open } from "./computes-page";
 const W = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
 const ETL = `GET ${W}/computes/etl-m`;
 const ROOTS = "Download krishiv-roots.pem";
+const MOVES = "The address can change when the compute starts again: copy the code again then.";
 
 test("the page says what the compute does now, and how a program connects", async ({ page }) => {
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
@@ -31,6 +32,12 @@ test("the page says what the compute does now, and how a program connects", asyn
   await expect(programs.getByRole("link", { name: "Python" })).toBeVisible();
   // The workspace has no address for AI agents.
   await expect(programs.getByRole("link", { name: "AI agent" })).toHaveCount(0);
+});
+
+test("an address behind a router stays, and the page does not say that it can change", async ({ page }) => {
+  await open(page, "/w/acme/computes/etl-m");
+  await expect(page.getByLabel("Code for PySpark")).toBeVisible();
+  await expect(page.getByText(MOVES)).toHaveCount(0);
 });
 
 test("code that could not be copied is not said to be", async ({ page }) => {
@@ -61,8 +68,9 @@ test("without a router: the member's own address, only the programs it has one f
   };
   await open(page, "/w/acme/computes/etl-m", { [ETL]: { json: off } });
   await expect(page.getByLabel("Code for PySpark")).toContainText('"sc://127.0.0.1:15002/;use_ssl=true;token="');
-  await expect(page.getByRole("link", { name: "JDBC" })).toHaveCount(0);
-  await expect(page.getByRole("link", { name: "Python", exact: true })).toHaveCount(0);
+  // One program: nothing to choose.
+  await expect(page.getByRole("navigation", { name: "Program" })).toHaveCount(0);
+  await expect(page.getByText(MOVES)).toBeVisible();
   await expect(page.getByText("These addresses work only on the machine the compute runs on.")).toBeVisible();
 });
 
@@ -101,6 +109,7 @@ test("a registered compute: its own address and its admin's certificate, and no 
   await expect(page.getByLabel("Code for PySpark")).toContainText(
     '"sc://spark.corp.example:15002/;use_ssl=true;token="',
   );
+  await expect(page.getByText(MOVES)).toHaveCount(0);
   await expect(page.getByText("This server's certificate is its administrator's.", { exact: false })).toBeVisible();
   await expect(page.getByRole("link", { name: ROOTS })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Engine and limits" })).toHaveCount(0);
@@ -146,6 +155,50 @@ test("a stopped compute: when the code is there, and nothing of a running one", 
   await expect(page.getByRole("heading", { name: "Connected now" })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Resource groups" })).toHaveCount(0);
   expect(stubs.sent.some((s) => /\/(workload|sessions)$/.test(s.path))).toBe(false);
+});
+
+test("a stopped compute starts here; the code comes when it runs", async ({ page }) => {
+  const bi = COMPUTES.items.find((c) => c.name === "bi")!;
+  let state = "stopped";
+  const stubs = await open(page, "/w/acme/computes/bi");
+  await page.route(`**${W}/computes/bi`, (route) => route.fulfill({ json: { ...bi, state, start_refusal: null } }));
+  await page.route(`**${W}/computes/bi:start`, async (route) => {
+    state = "starting";
+    await route.fulfill({ status: 202, json: { ...bi, state } });
+  });
+  const asked = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/computes/bi:start"));
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await asked;
+  await expect(page.getByRole("button", { name: "Start", exact: true })).toHaveCount(0);
+  await expect(page.getByText("The code to connect is here while the compute runs.")).toBeVisible();
+  // The button is gone: the focus stays in the head of the page.
+  await expect(page.getByRole("button", { name: "More actions: bi" })).toBeFocused();
+  await stubs.settled();
+});
+
+test("a start that the server refuses says so, and can be tried again", async ({ page }) => {
+  await open(page, "/w/acme/computes/bi", {
+    [`POST ${W}/computes/bi:start`]: {
+      status: 409,
+      json: { error: { code: "KRISHIV_QUOTA", class: "conflict", message: "No room for it now.", support_id: "4bf9" } },
+    },
+  });
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("bi did not start now");
+  await expect(page.getByRole("button", { name: "Start", exact: true })).toBeEnabled();
+});
+
+test("without the right to start, a stopped compute has only the menu, at the right of the phone's bar", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, "/w/acme/computes/bi", {
+    [`GET ${W}/computes/bi`]: { json: { ...COMPUTES.items.find((c) => c.name === "bi"), privileges: ["USE"] } },
+  });
+  const menu = page.getByRole("button", { name: "More actions: bi" });
+  await expect(menu).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start", exact: true })).toHaveCount(0);
+  expect((await menu.boundingBox())!.x).toBeGreaterThan(300);
 });
 
 test("a compute that failed says what it means; the server's own words are behind Details for support", async ({

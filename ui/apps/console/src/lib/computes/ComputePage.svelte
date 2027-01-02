@@ -1,11 +1,13 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- The page of one compute: how a program connects to it, who is connected, its engine and limits, and what happened
-     to it. Its size, its idle stop, Start and Stop are in the list (`ComputeDetails.svelte`). What the server cannot tell
-     is left out: who did something, and the address of a compute that does not run. -->
+     to it. Its size, its idle stop and Stop are in the list (`ComputeDetails.svelte`); Start is here too, as the code is
+     here only while the compute runs. What the server cannot tell is left out: who did something, and the address of a
+     compute that does not run. -->
 <script lang="ts">
   import "#lib/frame/row-details.css";
   import "./computes.css";
+  import { tick } from "svelte";
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
@@ -32,7 +34,7 @@
   import PageHead from "#lib/ui/PageHead.svelte";
   import { openTab } from "#lib/ui/tabs.ts";
   import Tabs from "#lib/ui/Tabs.svelte";
-  import { healthText, refusalText, rights, takesSessions, type ComputeSession } from "./model.ts";
+  import { healthText, refusalText, rights, rowAction, takesSessions, type ComputeSession } from "./model.ts";
   import { engineText, happened, limitTexts, pageLine, sessionLine } from "./page-words.ts";
   import { computeCapabilitiesQuery, computeEventsQuery, computeQuery, computeSessionsQuery } from "./queries.ts";
   import { whyText } from "./rows.ts";
@@ -86,6 +88,8 @@
   const programs = $derived(clients(endpoints));
   const program = $derived(programs.length > 0 ? openTab(page.url, programs as [Client, ...Client[]]) : undefined);
   const code = $derived(endpoints && program ? snippet(program, endpoints) : undefined);
+  /** A local process and a container get a port at each start; a router's address, with its one port, stays. */
+  const moves = $derived(!registered && program !== "mcp" && endpoints !== undefined && endpoints.port === null);
   const roots = $derived(needsRoots(endpoints) && program !== "mcp");
   const workspaceId = createQuery(() => ({ ...workspaceIdQuery(ws), enabled: roots }));
   const programName = (p: Client) =>
@@ -157,6 +161,19 @@
       return client.invalidateQueries({ queryKey: keys.computeAll(ws) });
     },
   }));
+  const mayStart = $derived(c !== undefined && rowAction(c) === "start");
+  const start = createMutation(() => ({
+    mutationFn: async () => {
+      await api.POST("/api/v1/w/{ws}/computes/{compute}:start", { params: { path: { ws, compute: name } } });
+    },
+    onSettled: async () => {
+      await client.invalidateQueries({ queryKey: keys.computeAll(ws) });
+      await tick();
+      // The button that had the focus is gone.
+      if (document.activeElement === document.body) toMenu();
+    },
+  }));
+  let groups = $state(false);
   const end = createMutation(() => ({
     mutationFn: async (s: ComputeSession) => {
       await api.POST("/api/v1/w/{ws}/computes/{compute}/sessions/{session}:close", {
@@ -192,6 +209,10 @@
     {#if code}
       <button class="k-btn k-btn--primary" onclick={() => void copy(code, () => (said = m.copyFailed()))}>
         {m.copyCode()}
+      </button>
+    {:else if mayStart}
+      <button class="k-btn k-btn--primary" disabled={start.isPending} onclick={() => start.mutate()}>
+        {computes.start()}
       </button>
     {/if}
     <MoreMenu {name}>
@@ -230,6 +251,7 @@
         <input class="k-input" readonly value={byHand} onfocus={(e) => e.currentTarget.select()} />
       </label>
     {/if}
+    {#if start.isError && mayStart}<ErrorState error={start.error} title={m.startRefused({ name })} />{/if}
     {#if remove.isError}<ErrorState error={remove.error} title={m.deleteFailed()} />{/if}
     {#if c.state === "failed" && c.last_failure}
       <p>{whyText(c.last_failure.reason)}</p>
@@ -248,12 +270,14 @@
     <section class="k-part" aria-labelledby="connect-h">
       <h2 id="connect-h">{m.connect()}</h2>
       {#if code && program}
-        <Tabs
-          label={m.clients()}
-          tabs={programs.map((p) => ({ id: p, label: programName(p) }))}
-          current={program}
-          drops={["share"]}
-        />
+        {#if programs.length > 1}
+          <Tabs
+            label={m.clients()}
+            tabs={programs.map((p) => ({ id: p, label: programName(p) }))}
+            current={program}
+            drops={["share"]}
+          />
+        {/if}
         {#if roots}
           {#if workspaceId.data}
             <p>
@@ -276,6 +300,7 @@
           {m.tokenHolds()} <a href={resolve("/(app)/me/tokens")}>{m.tokenYours()}</a>.
           {#if c.state === "stopped"}{m.startsIt()}{/if}
         </p>
+        {#if moves}<p class="muted">{m.addressMoves()}</p>{/if}
         {#if addressNote}<p class="muted">{addressNote}</p>{/if}
       {:else if addressNote}
         <p>{addressNote}</p>
@@ -335,11 +360,6 @@
             </div>{/each}
         </dl>
       </section>
-      {#if running && views?.workload?.available}
-        <Lazy load={workloadPanel}>
-          {#snippet children(WorkloadPanel)}<WorkloadPanel {ws} compute={name} />{/snippet}
-        </Lazy>
-      {/if}
     {/if}
 
     <section class="k-part" aria-labelledby="happened-h">
@@ -365,6 +385,18 @@
         {/if}
       {/if}
     </section>
+
+    <!-- The platform writes these groups itself: for support and the curious, so closed, and not read before it opens. -->
+    {#if running && !registered && views?.workload?.available}
+      <details class="k-part c-groups" bind:open={groups}>
+        <summary><h2>{m.groups()}</h2></summary>
+        {#if groups}
+          <Lazy load={workloadPanel}>
+            {#snippet children(WorkloadPanel)}<WorkloadPanel {ws} compute={name} />{/snippet}
+          </Lazy>
+        {/if}
+      </details>
+    {/if}
 
     <Lazy load={shareActions}>
       {#snippet children(ShareActions)}<ShareActions {ws} {object} {name} onclosed={toMenu} />{/snippet}
@@ -402,6 +434,20 @@
 <style>
   .c-said:empty {
     display: none;
+  }
+  .c-groups > summary {
+    width: fit-content;
+    cursor: pointer;
+  }
+  .c-groups h2 {
+    display: inline;
+    font: var(--t-section);
+  }
+  @media (pointer: coarse), (max-width: 767px) {
+    .c-groups > summary {
+      min-height: 44px;
+      align-content: center;
+    }
   }
   .c-code {
     margin: 0;

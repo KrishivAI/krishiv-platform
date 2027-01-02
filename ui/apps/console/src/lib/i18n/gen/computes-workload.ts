@@ -7,6 +7,7 @@ import { msg, plural, register } from "../runtime.svelte";
 register("computes-workload", { "en-XA": () => import("./computes-workload.en-XA.json") });
 
 export const workloadLabel = (): string => msg("computes-workload", "workloadLabel", "Resource groups");
+export const workloadNone = (): string => msg("computes-workload", "workloadNone", "It has no resource groups now.");
 export const workloadIntro = (): string => msg("computes-workload", "workloadIntro", "The resource groups queries are admitted through. A group's numbers include its subgroups'.");
 export const workloadNote = (): string => msg("computes-workload", "workloadNote", "Running and Queued show the group's count and its limit; a count in bold is at the limit.");
 export const colGroup = (): string => msg("computes-workload", "colGroup", "Group");
