@@ -215,8 +215,8 @@ async fn blocked(case: &Case, policy: Uuid) -> Fallible<()> {
         .await?;
     sqlx::query(
         "UPDATE pipeline_datasets SET policy_block = jsonb_build_array(
-             jsonb_build_object('source', $1::uuid, 'policy', gen_random_uuid(), 'since', now(), 'released_at', now()),
-             jsonb_build_object('source', $1::uuid, 'policy', $2::uuid, 'since', now(), 'released_at', NULL))
+             jsonb_build_object('id', gen_random_uuid(), 'source', $1::uuid, 'policy', gen_random_uuid(), 'since', now(), 'released_at', now()),
+             jsonb_build_object('id', $2::uuid, 'source', $1::uuid, 'policy', $2::uuid, 'since', now(), 'released_at', NULL))
          WHERE name = 'orders'",
     )
     .bind(source)

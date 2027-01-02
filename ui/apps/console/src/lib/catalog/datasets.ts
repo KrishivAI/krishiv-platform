@@ -71,11 +71,11 @@ export function reasonProblem(reason: string): string | undefined {
   return length > REASON_MAX ? m.reasonTooLong() : undefined;
 }
 
-/** Ends the block of one policy on one source. The server names both only to those who may see the source. */
+/** Ends this block and no later one of the same policy. The server names it only to those who may see the source. */
 export async function releaseBlock(ws: string, dataset: string, block: DatasetBlock, reason: string): Promise<void> {
   await api.POST("/api/v1/w/{ws}/policy-blocks:release", {
     params: { path: { ws } },
-    body: { dataset_id: dataset, source: block.source ?? "", policy: block.policy ?? "", reason },
+    body: { dataset_id: dataset, source: block.source ?? "", block_id: block.block_id, reason },
   });
 }
 

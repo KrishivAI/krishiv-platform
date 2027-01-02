@@ -154,6 +154,13 @@ export function matching(items: readonly Tag[], search: string): Tag[] {
   );
 }
 
+/** A lost answer, or a gateway's error, does not say what the server did with the request. */
+export const lost = (error: unknown): boolean => !(error instanceof ApiError) || error.status >= 500;
+
+/** What the server said, and what it says can be done. */
+export const reasonOf = (error: unknown): string =>
+  error instanceof ApiError ? `${error.message} ${error.body?.hint ?? ""}`.trim() : "";
+
 /** What a change would block could not be found out, so the change was not asked for. Here and not in `affected.ts`,
  *  whose words the tag's page loads only when it asks. */
 export class Unasked extends Error {}

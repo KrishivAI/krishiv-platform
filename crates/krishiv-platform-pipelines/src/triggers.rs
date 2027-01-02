@@ -257,7 +257,9 @@ impl Pipelines {
         }
         let watched = watched.into_iter().collect::<Result<Vec<_>, _>>()?;
         let own: Vec<Uuid> = sqlx::query_scalar(
-            "SELECT target_table_id FROM dataset_sources WHERE pipeline_id = $1 AND target_table_id IS NOT NULL",
+            "SELECT target_table_id FROM dataset_sources WHERE pipeline_id = $1 AND target_table_id IS NOT NULL \
+             UNION SELECT table_id FROM pipeline_datasets WHERE pipeline_id = $1 AND table_id IS NOT NULL \
+             UNION SELECT unnest(former_table_ids) FROM pipeline_datasets WHERE pipeline_id = $1",
         )
         .bind(row.id)
         .fetch_all(&mut **tx)

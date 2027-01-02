@@ -34,14 +34,14 @@ use uuid::Uuid;
 use crate::decide::failure;
 use crate::decision::{Kind, Outcome, Verb};
 use crate::grant_routes::{GrantRoutes, hidden, problem, signed_in, workspace_of};
-use crate::policy::blocks::{self, Hit};
+use crate::policy::blocks::{self, Asked};
 use crate::policy::dependents::{Watch, Would};
 use crate::policy_routes::{checked, insert};
-use crate::read::read_workspace_in;
+use crate::read::{lock_permissions, lock_principal, read_workspace_in};
 use crate::tag_assignment_routes::TagAssignmentRoutes;
 use crate::tag_routes::{Refusal, db, denied};
 use crate::tags::{self, NewTagPolicy, TagAssignmentBody};
-use crate::write::tag_event;
+use crate::write::{lock_securable, tag_event};
 
 const WS_USE: Credential = Credential::Needs {
     verb: "use",
@@ -123,6 +123,10 @@ pub struct PolicyBlock {
     /// The view's id in its pipeline, which a release names.
     #[schema(value_type = String)]
     pub dataset_id: Uuid,
+    /// The block's own id, which a release names. A policy that reaches the source again after a release makes a block
+    /// with another id.
+    #[schema(value_type = String)]
+    pub block_id: Uuid,
     /// The view; absent when the caller may not see it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
@@ -152,8 +156,9 @@ pub struct PolicyBlockRelease {
     pub dataset_id: Uuid,
     /// The source (`tbl_…`).
     pub source: String,
-    /// The policy (`tgp_…`).
-    pub policy: String,
+    /// The block's id, as the list of blocks gives it. One that is not open any more answers 404.
+    #[schema(value_type = String)]
+    pub block_id: Uuid,
     /// Why its rows may be read without the policy: 1 to 1,000 characters, kept in the audit log.
     pub reason: String,
 }
@@ -325,7 +330,9 @@ impl PolicyBlockRoutes {
         Ok((tx, would))
     }
 
-    /// Decides `MANAGE` on the source `wire` in a transaction of its own, with the locks of a write: its id.
+    /// Decides `MANAGE` on the source `wire` in a transaction of its own, with the locks of a write: its id. The
+    /// table's row is locked before its path is read: a move takes no permission lock, so the decision is on where the
+    /// table is until the transaction ends.
     async fn managed(
         &self,
         caller: Caller,
@@ -333,16 +340,31 @@ impl PolicyBlockRoutes {
         wire: &str,
         refusal: Option<(&Recorder, &'static RouteEntry)>,
     ) -> Result<(TenantTx, Uuid), ApiError> {
-        let (tags, objects) = self.assignments.parts();
+        let (tags, _) = self.assignments.parts();
         let source: TableId = wire
             .parse()
             .map_err(|_| invalid("source", "is not a table's id"))?;
-        // The resolvers take a table by its plain id, as grants and tag assignments do.
-        let object = format!("{}/{}", Kind::Table.word(), source.as_uuid());
-        let found = objects.resolve(caller.org_id, workspace, &object).await?;
-        let nodes = GrantRoutes::nodes(workspace, &object, found.as_deref());
+        let id = source.as_uuid().to_string();
         let mut tx = tags.begin(caller, workspace).await?;
-        let outcome = GrantRoutes::manage_in(&mut tx, caller, workspace, &nodes).await?;
+        lock_permissions(&mut tx, workspace)
+            .await
+            .map_err(|e| failure(&e))?;
+        lock_principal(&mut tx, caller.principal_id)
+            .await
+            .map_err(|e| failure(&e))?;
+        lock_securable(&mut tx, (caller.org_id, workspace), Kind::Table, &id)
+            .await
+            .map_err(|e| failure(&e))?;
+        let found = blocks::table_path(&mut tx, workspace, source.as_uuid())
+            .await
+            .map_err(|e| failure(&e))?;
+        // A table that is not there is decided as one the caller may not see.
+        let object = format!("{}/{id}", Kind::Table.word());
+        let nodes = match &found {
+            Some(path) => path.clone(),
+            None => GrantRoutes::nodes(workspace, &object, None),
+        };
+        let outcome = GrantRoutes::manage_unlocked_in(&mut tx, caller, workspace, &nodes).await?;
         if found.is_none() || outcome == Outcome::Hidden {
             return Err(hidden(Kind::Table, &source.to_string()));
         }
@@ -372,8 +394,8 @@ impl PolicyBlockRoutes {
         query: SourceQuery,
     ) -> Result<Response, ApiError> {
         let (mut tx, source) = self.managed(caller, workspace, &query.source, None).await?;
-        let rows: Vec<(Uuid, Option<Uuid>, Uuid, String)> = sqlx::query_as(
-            "SELECT d.id, d.table_id, (e->>'policy')::uuid, \
+        let rows: Vec<(Uuid, Uuid, Option<Uuid>, Uuid, String)> = sqlx::query_as(
+            "SELECT d.id, (e->>'id')::uuid, d.table_id, (e->>'policy')::uuid, \
                     to_char((e->>'since')::timestamptz AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
              FROM pipeline_datasets d CROSS JOIN LATERAL jsonb_array_elements(d.policy_block) e \
              WHERE d.policy_block <> '[]'::jsonb AND e->>'source' = $1::uuid::text \
@@ -384,13 +406,14 @@ impl PolicyBlockRoutes {
         .fetch_all(&mut *tx)
         .await
         .map_err(db)?;
-        let tables: BTreeSet<Uuid> = rows.iter().filter_map(|r| r.1).collect();
+        let tables: BTreeSet<Uuid> = rows.iter().filter_map(|r| r.2).collect();
         let names = named(&mut tx, caller, workspace, &tables).await?;
         let wire = TableId::from_uuid(source).to_string();
         let items = rows
             .into_iter()
-            .map(|(dataset_id, table, policy, since)| PolicyBlock {
+            .map(|(dataset_id, block_id, table, policy, since)| PolicyBlock {
                 dataset_id,
+                block_id,
                 view: table.and_then(|t| names.get(&t).cloned()),
                 source: wire.clone(),
                 policy: TagPolicyId::from_uuid(policy).to_string(),
@@ -413,26 +436,22 @@ impl PolicyBlockRoutes {
         if reason.is_empty() || reason.chars().count() > MAX_REASON {
             return Err(invalid("reason", "must be 1 to 1,000 characters"));
         }
-        let policy: TagPolicyId = body
-            .policy
-            .parse()
-            .map_err(|_| invalid("policy", "is not a policy's id"))?;
         let (tx, source) = self
             .managed(caller, workspace, &body.source, Some((recorder, entry)))
             .await?;
-        let hit = Hit {
+        let asked = Asked {
             dataset: body.dataset_id,
-            policy: policy.as_uuid(),
             source,
+            block: body.block_id,
         };
         let mut attempt = Attempt::begin(tx).await.map_err(|e| e.0)?;
         let Some(released) =
-            blocks::release(attempt.tx(), caller.principal_id, &hit, reason).await?
+            blocks::release(attempt.tx(), caller.principal_id, &asked, reason).await?
         else {
             return Err(ApiError::not_found());
         };
         let (kind, id) = blocks::audited(released.pipeline, released.table);
-        let policy = policy.to_string();
+        let policy = TagPolicyId::from_uuid(released.policy).to_string();
         let source = TableId::from_uuid(source).to_string();
         let details = [
             ("policy", policy.as_str()),
@@ -480,29 +499,31 @@ async fn answer(
 ) -> Result<AffectedViews, ApiError> {
     let datasets: BTreeSet<Uuid> = would.hits.iter().map(|h| h.dataset).collect();
     let asked: Vec<Uuid> = datasets.iter().copied().collect();
-    let views: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT table_id FROM pipeline_datasets WHERE id = ANY($1) AND table_id IS NOT NULL",
-    )
-    .bind(&asked)
-    .fetch_all(&mut **tx)
-    .await
-    .map_err(db)?;
+    // A temporary view has no row: it is no view that is blocked, what reads through it is.
+    let rows: Vec<Option<Uuid>> =
+        sqlx::query_scalar("SELECT table_id FROM pipeline_datasets WHERE id = ANY($1)")
+            .bind(&asked)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(db)?;
     // The tables of the same pipeline that the reached tables are made from, unless they are reached too.
     let reached: Vec<Uuid> = would.tables.iter().copied().collect();
     let uncovered: Vec<Uuid> = sqlx::query_scalar(
         "SELECT DISTINCT r.table_id FROM dataset_sources s \
+         JOIN pipeline_datasets made ON made.id = s.dataset_id \
          JOIN pipeline_datasets r ON r.pipeline_id = s.pipeline_id AND r.table_id = s.source_table_id \
-         WHERE s.target_table_id = ANY($1) AND s.retired_at IS NULL AND r.retired_at IS NULL \
+         WHERE made.table_id = ANY($1) AND s.retired_at IS NULL AND r.retired_at IS NULL \
            AND r.table_id <> ALL($1)",
     )
     .bind(&reached)
     .fetch_all(&mut **tx)
     .await
     .map_err(db)?;
-    let views: BTreeSet<Uuid> = views.into_iter().collect();
+    let count = rows.len();
+    let views: BTreeSet<Uuid> = rows.into_iter().flatten().collect();
     let uncovered: BTreeSet<Uuid> = uncovered.into_iter().collect();
     Ok(AffectedViews {
-        count: datasets.len(),
+        count,
         views: first(named(tx, caller, workspace, &views).await?),
         uncovered_count: uncovered.len(),
         uncovered: first(named(tx, caller, workspace, &uncovered).await?),

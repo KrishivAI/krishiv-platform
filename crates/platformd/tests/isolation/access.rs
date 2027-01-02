@@ -116,7 +116,8 @@ async fn the_other_organizations_tags_are_absent() -> TestResult {
 #[tokio::test]
 async fn the_other_organizations_policy_blocks_are_absent() -> TestResult {
     let w = world().await?;
-    let policy = Uuid::now_v7();
+    // The same block id on both sides, so that only the organization tells them apart.
+    let (policy, block) = (Uuid::now_v7(), Uuid::now_v7());
     let mut views = Vec::new();
     for side in [&w.a, &w.b] {
         let mut tx = w.db.store.workspace(side.org, side.ws).await?;
@@ -130,7 +131,7 @@ async fn the_other_organizations_policy_blocks_are_absent() -> TestResult {
                    SELECT $1, $2, id, id, 1, '[]', 'api', $3 FROM p) \
              INSERT INTO pipeline_datasets (org_id, workspace_id, id, pipeline_id, name, kind, policy_block) \
              SELECT $1, $2, gen_random_uuid(), id, 'd', 'materialized_view', jsonb_build_array(jsonb_build_object( \
-                 'source', $4::uuid, 'policy', $5::uuid, 'since', now(), 'released_at', NULL)) \
+                 'id', $6::uuid, 'source', $4::uuid, 'policy', $5::uuid, 'since', now(), 'released_at', NULL)) \
              FROM p RETURNING id",
         )
         .bind(side.org)
@@ -138,6 +139,7 @@ async fn the_other_organizations_policy_blocks_are_absent() -> TestResult {
         .bind(side.admin)
         .bind(side.table)
         .bind(policy)
+        .bind(block)
         .fetch_one(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -156,7 +158,7 @@ async fn the_other_organizations_policy_blocks_are_absent() -> TestResult {
             Some(json!({
                 "dataset_id": view.to_string(),
                 "source": TableId::from_uuid(source).to_string(),
-                "policy": TagPolicyId::from_uuid(policy).to_string(),
+                "block_id": block.to_string(),
                 "reason": "taken",
             }))
         };

@@ -879,7 +879,7 @@ async fn block(it: &Running, since: &str, released: bool) -> Fallible {
     let mut tx = it.case.db.store.workspace(place.org, place.ws).await?;
     let done = sqlx::query(
         "UPDATE pipeline_datasets SET policy_block = jsonb_build_array(jsonb_build_object( \
-         'source', gen_random_uuid(), 'policy', gen_random_uuid(), 'since', now() + $1::interval, \
+         'id', gen_random_uuid(), 'source', gen_random_uuid(), 'policy', gen_random_uuid(), 'since', now() + $1::interval, \
          'released_at', CASE WHEN $2 THEN now() END)) WHERE name = 'orders'",
     )
     .bind(since)
@@ -920,6 +920,77 @@ async fn a_blocked_dataset_is_filled_by_no_new_run_until_its_release() -> Fallib
     block(&it, "-1 hour", true).await?;
     it.started().await?;
     assert_eq!(it.may_commit(it.token().await?).await?, Ok(()));
+    Ok(())
+}
+
+/// A block is told before a filter that reached the source: the first needs a person, whatever the second says.
+#[tokio::test]
+async fn a_blocked_dataset_says_so_also_when_its_source_is_filtered() -> Fallible {
+    let it = Running::new().await?;
+    block(&it, "-1 hour", false).await?;
+    it.case.fake.world().unreadable = Some(FILTERED);
+    let job_run = it.queued().await?;
+    assert_eq!(it.step(job_run).await?, failed(BLOCKED));
+    assert!(it.work.shop().asks.is_empty());
+
+    block(&it, "-1 hour", true).await?;
+    let job_run = it.queued().await?;
+    assert_eq!(it.step(job_run).await?, failed(FILTERED));
+    Ok(())
+}
+
+/// The same for a commit of a run that is under way.
+#[tokio::test]
+async fn a_commit_to_a_blocked_dataset_says_so_also_when_its_source_is_filtered() -> Fallible {
+    let it = Running::new().await?;
+    it.started().await?;
+    let token = it.token().await?;
+    it.case.fake.world().filtered_later = true;
+    assert_eq!(it.may_commit(token).await?, Err(FILTERED.to_owned()));
+    block(&it, "0", false).await?;
+    assert_eq!(it.may_commit(token).await?, Err(BLOCKED.to_owned()));
+    Ok(())
+}
+
+/// A run of the version that all runs before it had: nothing else was read, so nothing is kept.
+#[tokio::test]
+async fn the_first_run_that_records_all_sources_keeps_nothing_when_nothing_changed() -> Fallible {
+    let it = Running::new().await?;
+    it.sql("UPDATE dataset_sources SET first_run_at = now()")
+        .await?;
+    it.sql("UPDATE pipelines SET sources_complete = false")
+        .await?;
+    let before = "SELECT concat_ws(' ', dataset_name, source_name, retired_at, indirect) FROM dataset_sources";
+    let sources = it.texts(before).await?;
+    assert!(!sources.is_empty());
+    it.started().await?;
+    assert_eq!(it.texts(before).await?, sources);
+    assert_eq!(
+        it.texts("SELECT sources_complete::text FROM pipelines")
+            .await?,
+        ["true"]
+    );
+    Ok(())
+}
+
+/// A dataset that reads no table has no row among the sources; its table is known from the dataset itself.
+#[tokio::test]
+async fn the_lineage_of_a_commit_names_the_table_of_the_dataset() -> Fallible {
+    let it = Running::new().await?;
+    let table = it
+        .texts("SELECT table_id::text FROM pipeline_datasets WHERE name = 'orders'")
+        .await?;
+    let job_run = it.started().await?;
+    it.sql("UPDATE dataset_sources SET target_table_id = NULL")
+        .await?;
+    it.work.says(0, "SUCCEEDED", vec![committed()])?;
+    assert_eq!(it.step(job_run).await?, COMPLETED);
+    let recorded = it.work.shop().recorded.clone();
+    assert_eq!(recorded.len(), 1, "{recorded:?}");
+    let LineageObject::Table { object_id } = &recorded[0].targets[0].object else {
+        return Err(format!("{:?}", recorded[0].targets).into());
+    };
+    assert_eq!([object_id.to_string()].as_slice(), table);
     Ok(())
 }
 

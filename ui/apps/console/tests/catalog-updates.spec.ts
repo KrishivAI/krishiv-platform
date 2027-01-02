@@ -231,10 +231,12 @@ test("a table whose state cannot be read keeps the tab, with the error in it", a
 test.describe("a view that policies block", () => {
   const RELEASE = "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/policy-blocks:release";
   const since = "2026-11-28T15:10:00Z";
+  const BLOCK = "01939a3e-7b1c-7c41-9a55-0c5b6a1d2e01";
+  const OTHER = "01939a3e-7b1c-7c41-9a55-0c5b6a1d2e02";
   const blocks = [
-    { since, source: "tbl_order", source_name: "main.sales.orders", policy: "pol_1", may_release: true },
-    { since, source: "tbl_people", source_name: "main.sales.people", policy: "pol_2", may_release: false },
-    { since, may_release: false },
+    { since, source: "tbl_order", source_name: "main.sales.orders", policy: "pol_1", block_id: BLOCK, may_release: true },
+    { since, source: "tbl_people", source_name: "main.sales.people", policy: "pol_2", block_id: OTHER, may_release: false },
+    { since, block_id: "01939a3e-7b1c-7c41-9a55-0c5b6a1d2e03", may_release: false },
   ];
   const blocked = () => stateIs({ state: "blocked_by_policy", blocks });
   const list = (page: Page) => part(page).getByRole("list", { name: "Blocked by policies" }).getByRole("listitem");
@@ -269,7 +271,7 @@ test.describe("a view that policies block", () => {
     await expect(list(page)).toHaveCount(2);
     const sent = stubs.sent.filter((s) => s.path.endsWith("policy-blocks:release"));
     expect(sent.map((s) => s.request.postDataJSON())).toEqual([
-      { dataset_id: "pds_orders_by_day", source: "tbl_order", policy: "pol_1", reason: "Holds totals only." },
+      { dataset_id: "pds_orders_by_day", source: "tbl_order", block_id: BLOCK, reason: "Holds totals only." },
     ]);
   });
 

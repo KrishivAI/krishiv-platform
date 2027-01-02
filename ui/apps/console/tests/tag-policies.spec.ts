@@ -231,6 +231,18 @@ test.describe("a policy on data that views are built on", () => {
     expect(sentTo(stubs, "POST", LIST)).toHaveLength(0);
   });
 
+  test("a refusal says what to do first", async ({ page }) => {
+    const hint = "Deploy or run the pipelines that read it once more and try again.";
+    const error = { error: { ...ERROR("KRISHIV_CONFLICT").error, hint } };
+    const stubs = await open(page, { [`POST ${ASK}`]: { status: 409, json: error } });
+    const { form, submit } = await creating(page);
+    await form.getByRole("textbox", { name: "Value to show" }).fill("left(col, 2)");
+    await submit();
+    await expect(form.getByRole("alert")).toContainText(`not created: refused ${hint}`);
+    expect(sentTo(stubs, "POST", LIST)).toHaveLength(0);
+    await fitsEverywhere(page, form, { modal: true });
+  });
+
   test("a question without an answer changes nothing and says so", async ({ page }) => {
     const stubs = await open(page, { [`POST ${ASK}`]: { status: 502, json: ERROR("x") } });
     const { form, submit } = await creating(page);

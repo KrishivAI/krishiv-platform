@@ -49,6 +49,9 @@ pub(crate) struct DatasetPipeline {
 /// A row filter or a column mask that reached a table the dataset is made from, and blocks its reads.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub(crate) struct DatasetBlock {
+    /// The block's id, which its release names.
+    #[schema(value_type = String)]
+    pub block_id: Uuid,
     /// Since when.
     pub since: String,
     /// The table it reached (`tbl_…`), for a caller who may see that table.
@@ -495,14 +498,14 @@ impl Pipelines {
         caller: &Caller,
         id: Uuid,
     ) -> Result<Vec<DatasetBlock>, ApiError> {
-        let rows: Vec<(Uuid, Uuid, i64, Option<String>)> = sqlx::query_as(BLOCKS)
+        let rows: Vec<(Uuid, Uuid, i64, Option<String>, Uuid)> = sqlx::query_as(BLOCKS)
             .bind(id)
             .fetch_all(&mut **tx)
             .await
             .map_err(sql_error)?;
         let tables = &self.deploys()?.tables;
         let mut blocks = Vec::with_capacity(rows.len());
-        for (source, policy, since, name) in rows {
+        for (source, policy, since, name, block_id) in rows {
             let mut rights = None;
             if let Some(name) = &name {
                 rights = tables.rights(tx, caller, name).await?;
@@ -511,6 +514,7 @@ impl Pipelines {
             let seen =
                 rights.filter(|r| r.table_id == source && (r.browse || r.select || r.manage));
             blocks.push(DatasetBlock {
+                block_id,
                 since: time_text(since)?,
                 source: seen.map(|_| TableId::from_uuid(source).to_string()),
                 source_name: seen.and(name),
@@ -727,12 +731,13 @@ const STATE: &str = "SELECT d.id, d.name, d.kind, d.last_method, \
      FROM pipeline_datasets d JOIN pipelines p ON p.org_id = d.org_id AND p.workspace_id = d.workspace_id \
          AND p.id = d.pipeline_id WHERE d.id = ANY($1)";
 
-/// The open blocks of the dataset `$1`: the table, the policy, since when, and the table's name while it is there.
+/// The open blocks of the dataset `$1`: the table, the policy, since when, the table's name while it is there, and the
+/// block's id.
 const BLOCKS: &str = "SELECT (b->>'source')::uuid, (b->>'policy')::uuid, \
      (extract(epoch FROM (b->>'since')::timestamptz) * 1000000)::bigint, \
      (SELECT c.name || '.' || s.name || '.' || o.name FROM objects o JOIN schemas s ON s.id = o.schema_id \
          JOIN catalogs c ON c.id = s.catalog_id WHERE o.id = (b->>'source')::uuid AND o.deleted_at IS NULL \
-         AND s.deleted_at IS NULL AND c.deleted_at IS NULL) \
+         AND s.deleted_at IS NULL AND c.deleted_at IS NULL), (b->>'id')::uuid \
      FROM pipeline_datasets d CROSS JOIN LATERAL jsonb_array_elements(d.policy_block) b \
      WHERE d.id = $1 AND b->>'released_at' IS NULL ORDER BY 3, 1, 2";
 

@@ -4,7 +4,7 @@
 //! and on its columns, the policies of those tags, and the principal's teams, read in one transaction and given to
 //! [`applying`] and [`combine`].
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use uuid::Uuid;
 
@@ -78,29 +78,65 @@ async fn unblocked(
 }
 
 /// The policies whose block on the table at the end of `path` holds for `principal`: each open one, but for a reader of
-/// all rows and columns of its source. A source that is gone has no such reader.
+/// all rows and columns of its source ([`super::blocks`]).
 async fn blocked(
     tx: &mut TenantTx,
     workspace: Uuid,
     principal: Uuid,
     path: &[Node],
 ) -> Result<BTreeSet<Uuid>, StoreError> {
-    let mut holds = BTreeSet::new();
-    for (source, policy) in blocks::open(tx, path).await? {
-        let full = match blocks::table_path(tx, workspace, source).await? {
-            Some(source) => {
-                blocks::granted(tx, workspace, principal, &source).await?
-                    && unblocked(tx, workspace, principal, &source)
-                        .await?
-                        .is_empty()
-            }
-            None => false,
-        };
-        if !full {
-            holds.insert(policy);
-        }
+    let own = blocks::open(tx, path).await?;
+    if own.is_empty() {
+        return Ok(BTreeSet::new());
     }
-    Ok(holds)
+    // For each table from which the rows come: whether the principal reads all of it by itself, and the sources of its
+    // open blocks. A source that is gone has no reader.
+    let mut seen = BTreeMap::<Uuid, (bool, BTreeSet<Uuid>)>::new();
+    let mut next: Vec<Uuid> = own.iter().map(|(source, _)| *source).collect();
+    while let Some(table) = next.pop() {
+        if seen.contains_key(&table) {
+            continue;
+        }
+        let Some(at) = blocks::table_path(tx, workspace, table).await? else {
+            seen.insert(table, (false, BTreeSet::new()));
+            continue;
+        };
+        let whole = blocks::granted(tx, workspace, principal, &at).await?
+            && unblocked(tx, workspace, principal, &at).await?.is_empty();
+        let above = if whole {
+            blocks::open(tx, &at)
+                .await?
+                .into_iter()
+                .map(|b| b.0)
+                .collect()
+        } else {
+            BTreeSet::new()
+        };
+        next.extend(&above);
+        seen.insert(table, (whole, above));
+    }
+    // What reads from a table that is not read whole is not read whole either, until nothing changes: a cycle ends.
+    let mut closed: BTreeSet<Uuid> = seen
+        .iter()
+        .filter(|(_, s)| !s.0)
+        .map(|(id, _)| *id)
+        .collect();
+    loop {
+        let more: Vec<Uuid> = seen
+            .iter()
+            .filter(|(id, (_, above))| !closed.contains(id) && !above.is_disjoint(&closed))
+            .map(|(id, _)| *id)
+            .collect();
+        if more.is_empty() {
+            break;
+        }
+        closed.extend(more);
+    }
+    Ok(own
+        .into_iter()
+        .filter(|(source, _)| closed.contains(source))
+        .map(|(_, policy)| policy)
+        .collect())
 }
 
 /// The ids of the policies that reach the last object of `path` or block it, in order, whatever teams they except: none when

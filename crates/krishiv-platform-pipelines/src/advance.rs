@@ -509,6 +509,10 @@ impl Pipelines {
             )
             .with_class(RUN_STALE, None));
         };
+        let subject = subject_of(org, ws, &row);
+        let sources = &self.deploys()?.sources;
+        // Before the rows of the datasets, as a policy takes them: the lock on table locations, then the rows.
+        sources.hold(tx, &subject, &[]).await?;
         if blocked_since(tx, run.id).await? {
             return Err(ApiError::new(
                 ErrorCode::Conflict,
@@ -516,11 +520,7 @@ impl Pipelines {
             )
             .with_class(BLOCKED, None));
         }
-        let subject = subject_of(org, ws, &row);
-        self.deploys()?
-            .sources
-            .hold(tx, &subject, &run.sources)
-            .await
+        sources.hold(tx, &subject, &run.sources).await
     }
 
     /// Opens a transaction that holds the pipeline of `run` and the run, as [`Self::locked`] does.
@@ -796,6 +796,10 @@ impl Pipelines {
         if held_by_another(&mut tx, run.pipeline, run.id, &filled).await? {
             return waits(tx, &run, "dataset_held").await;
         }
+        // The lock on table locations first, shared: no policy is put on a source from here on, so a block that is there
+        // is answered as one, and not as the filter on the source that made it.
+        deploys.sources.hold(&mut tx, subject, &[]).await?;
+        unblocked(&mut tx, run.pipeline, &filled).await?;
         let sources = deploys
             .sources
             .resolve_for_run(&mut tx, subject, &plan.run)
@@ -806,7 +810,6 @@ impl Pipelines {
             .used_names(&mut tx, subject, &plan.run)
             .await?;
         write_datasets(&mut tx, subject, &plan.run.members).await?;
-        unblocked(&mut tx, run.pipeline, &filled).await?;
         take_holds(&mut tx, run.pipeline, run.id, &filled).await?;
         write_sources(&mut tx, subject, version.number, &sources).await?;
         sqlx::query(
@@ -1203,8 +1206,9 @@ impl Pipelines {
         let sink = &self.working()?.lineage;
         let committed = sqlx::query(
             "SELECT t.dataset_name, (extract(epoch FROM t.committed_at) * 1000000)::bigint AS committed_us, \
-             (SELECT s.target_table_id FROM dataset_sources s WHERE s.pipeline_id = $2 \
-             AND s.dataset_name = t.dataset_name AND s.retired_at IS NULL AND s.target_table_id IS NOT NULL LIMIT 1) \
+             coalesce((SELECT d.table_id FROM pipeline_datasets d WHERE d.pipeline_id = $2 \
+             AND d.name = t.dataset_name), (SELECT s.target_table_id FROM dataset_sources s WHERE s.pipeline_id = $2 \
+             AND s.dataset_name = t.dataset_name AND s.retired_at IS NULL AND s.target_table_id IS NOT NULL LIMIT 1)) \
              AS target FROM table_refreshes t WHERE t.update_id = $1 AND t.committed_at IS NOT NULL \
              AND NOT t.lineage_recorded ORDER BY t.dataset_name",
         )

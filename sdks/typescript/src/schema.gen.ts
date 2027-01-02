@@ -9019,6 +9019,8 @@ export interface components {
         };
         /** @description A row filter or a column mask that reached a table the dataset is made from, and blocks its reads. */
         DatasetBlock: {
+            /** @description The block's id, which its release names. */
+            block_id: string;
             /** @description Whether the caller may release it: they manage the table it reached. */
             may_release: boolean;
             /** @description The policy (`tgp_…`), for a caller who may see that table; it may be deleted since. */
@@ -12442,6 +12444,11 @@ export interface components {
         };
         /** @description An open block on a view. */
         PolicyBlock: {
+            /**
+             * @description The block's own id, which a release names. A policy that reaches the source again after a release makes a block
+             *     with another id.
+             */
+            block_id: string;
             /** @description The view's id in its pipeline, which a release names. */
             dataset_id: string;
             /** @description The policy that reached it (`tgp_…`); it may be deleted since. */
@@ -12458,10 +12465,10 @@ export interface components {
         };
         /** @description The body of `POST /api/v1/w/{ws}/policy-blocks:release`. */
         PolicyBlockRelease: {
+            /** @description The block's id, as the list of blocks gives it. One that is not open any more answers 404. */
+            block_id: string;
             /** @description The view's id, as the list of blocks gives it. */
             dataset_id: string;
-            /** @description The policy (`tgp_…`). */
-            policy: string;
             /** @description Why its rows may be read without the policy: 1 to 1,000 characters, kept in the audit log. */
             reason: string;
             /** @description The source (`tbl_…`). */

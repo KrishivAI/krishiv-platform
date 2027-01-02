@@ -6,12 +6,16 @@
 //! The rows of a dataset are read without the policies of its sources, so a policy that reaches a source later would
 //! not hold on the copy. The write that brings the policy therefore blocks each such dataset in the same transaction
 //! ([`super::blocks`]). The writes are a new policy, a tag put on an object or a column, a changed value, a tag taken
-//! off, because the assignment above it then holds, and a table that is made in or moved to a place with a tag. A
-//! dataset that was deployed before blocks existed and has no row to write one on refuses the write with a `409`.
+//! off, because the assignment above it then holds, and a table that is made in or moved to a place with a tag.
+//!
+//! A pipeline that was deployed before its indirect sources were recorded (`pipelines.sources_complete` is false)
+//! refuses the write with a `409` until its next deploy or run records them: what reads the table through a temporary
+//! view or another dataset of it is not known. So does a dataset with a table and no row to write a block on.
 //!
 //! **What counts** is a row of `dataset_sources`, retired and indirect ones too, whose table is the one the policy
 //! reaches or whose path is that table's location, above it or below it, and then each dataset with a source that such
-//! a dataset fills or filled, to any depth. What a dataset reads through a temporary view of its pipeline has a row.
+//! a dataset fills or filled, to any depth. What a dataset reads through a temporary view of its pipeline has a row. In
+//! a pipeline whose sources are not all recorded, each other dataset counts as a reader of the table of each dataset.
 //!
 //! **The lock.** A write to a tag with a policy takes [`LOCATIONS`] for the organization until the transaction ends. A
 //! deploy and the start of a run take the same key shared (`pg_advisory_xact_lock_shared`) before they check their
@@ -94,7 +98,8 @@ impl Watch {
         tables(tx, tag).await
     }
 
-    /// After a write that is taken back: what it would have done, with the tables `reached` before it.
+    /// After a write that is taken back: what it would have done, with the tables `reached` before it. Refused where the
+    /// write would be.
     pub(crate) async fn would(
         self,
         tx: &mut TenantTx,
@@ -106,7 +111,10 @@ impl Watch {
             .map(|t| t.1)
             .collect();
         let hits = self.hits(tx).await?;
-        Ok(Would { hits, tables })
+        match blocks::refusing(tx, &hits).await? {
+            0 => Ok(Would { hits, tables }),
+            n => Err(refused(n)),
+        }
     }
 
     /// After the write of the principal `by`: blocks every dataset with a source that a policy now reaches and did not
@@ -184,7 +192,8 @@ fn refused(datasets: usize) -> ApiError {
     )
     .with_class(HAS_DEPENDENTS, None)
     .with_hint(
-        "Drop the tables of the datasets that read it, or put the filter or mask on a table that no pipeline reads.",
+        "Deploy or run the pipelines that read it once more and try again, or put the filter or mask on a table that no \
+         pipeline reads.",
     )
 }
 
@@ -280,6 +289,9 @@ async fn reached(
             SELECT dataset_id, target_table_id AS table_id FROM dataset_sources WHERE target_table_id IS NOT NULL \
             UNION SELECT id, table_id FROM pipeline_datasets WHERE table_id IS NOT NULL \
             UNION SELECT id, unnest(former_table_ids) FROM pipeline_datasets \
+        ), members AS ( \
+            SELECT id, pipeline_id FROM pipeline_datasets \
+            UNION SELECT dataset_id, pipeline_id FROM dataset_sources \
         ), walk AS ( \
             SELECT * FROM ( \
                 SELECT d.dataset_id, h.policy_id, h.object_id, h.column_name \
@@ -287,6 +299,12 @@ async fn reached(
                 UNION \
                 SELECT d.dataset_id, p.policy_id, p.object_id, p.column_name \
                 FROM placed p JOIN paths d ON starts_with(d.path, p.location) OR starts_with(p.location, d.path) \
+                UNION \
+                SELECT other.id, h.policy_id, h.object_id, h.column_name \
+                FROM held h JOIN made m ON m.table_id = h.object_id \
+                JOIN members own ON own.id = m.dataset_id JOIN members other \
+                  ON other.pipeline_id = own.pipeline_id AND other.id <> own.id \
+                JOIN pipelines p ON p.id = own.pipeline_id AND NOT p.sources_complete \
             ) first \
             UNION \
             SELECT d.dataset_id, w.policy_id, w.object_id, w.column_name \

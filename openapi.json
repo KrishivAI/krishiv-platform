@@ -7285,6 +7285,10 @@
       "DatasetBlock": {
         "description": "A row filter or a column mask that reached a table the dataset is made from, and blocks its reads.",
         "properties": {
+          "block_id": {
+            "description": "The block's id, which its release names.",
+            "type": "string"
+          },
           "may_release": {
             "description": "Whether the caller may release it: they manage the table it reached.",
             "type": "boolean"
@@ -7307,6 +7311,7 @@
           }
         },
         "required": [
+          "block_id",
           "since",
           "may_release"
         ],
@@ -16138,6 +16143,10 @@
       "PolicyBlock": {
         "description": "An open block on a view.",
         "properties": {
+          "block_id": {
+            "description": "The block's own id, which a release names. A policy that reaches the source again after a release makes a block\nwith another id.",
+            "type": "string"
+          },
           "dataset_id": {
             "description": "The view's id in its pipeline, which a release names.",
             "type": "string"
@@ -16162,6 +16171,7 @@
         },
         "required": [
           "dataset_id",
+          "block_id",
           "source",
           "policy",
           "since"
@@ -16172,12 +16182,12 @@
         "additionalProperties": false,
         "description": "The body of `POST /api/v1/w/{ws}/policy-blocks:release`.",
         "properties": {
-          "dataset_id": {
-            "description": "The view's id, as the list of blocks gives it.",
+          "block_id": {
+            "description": "The block's id, as the list of blocks gives it. One that is not open any more answers 404.",
             "type": "string"
           },
-          "policy": {
-            "description": "The policy (`tgp_…`).",
+          "dataset_id": {
+            "description": "The view's id, as the list of blocks gives it.",
             "type": "string"
           },
           "reason": {
@@ -16192,7 +16202,7 @@
         "required": [
           "dataset_id",
           "source",
-          "policy",
+          "block_id",
           "reason"
         ],
         "type": "object"

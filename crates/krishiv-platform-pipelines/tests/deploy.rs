@@ -842,6 +842,57 @@ async fn the_sources_follow_the_graph_and_those_that_ran_are_kept() -> Fallible 
     Ok(())
 }
 
+/// A pipeline that was deployed before the sources behind other datasets were recorded: what its tables may hold rows of
+/// is kept at the first deploy that records them, for each of its datasets.
+#[tokio::test]
+async fn the_first_deploy_that_records_all_sources_keeps_what_was_read_before() -> Fallible {
+    const SOURCES: &str = "SELECT concat_ws(' ', dataset_name, source_name, \
+         CASE WHEN retired_at IS NULL THEN 'used' ELSE 'retired' END, CASE WHEN indirect THEN 'indirect' END) \
+         FROM dataset_sources ORDER BY dataset_name, source_name";
+    const COMPLETE: &str = "SELECT sources_complete::text FROM pipelines";
+    let case = Case::new().await?;
+    let reading = |of: [(&str, &str); 2]| {
+        of.map(|(name, source)| {
+            let mut one = member(name, DatasetClass::Added);
+            one.reads = vec![source.to_owned()];
+            one
+        })
+        .to_vec()
+    };
+    case.fake.world().members = reading([("items", "a"), ("orders", "b")]);
+    case.deployed().await?;
+    assert_eq!(case.place.texts(&case.db, COMPLETE).await?, ["true"]);
+    assert_eq!(
+        case.place.texts(&case.db, SOURCES).await?,
+        ["items a used", "orders b used"]
+    );
+
+    case.change("UPDATE dataset_sources SET first_run_at = now()")
+        .await?;
+    case.change("UPDATE pipelines SET sources_complete = false")
+        .await?;
+    {
+        let mut world = case.fake.world();
+        world.members = reading([("items", "a"), ("orders", "c")]);
+        world.fingerprint = "g2".to_owned();
+    }
+    case.deployed().await?;
+    assert_eq!(case.place.texts(&case.db, COMPLETE).await?, ["true"]);
+    assert_eq!(
+        case.place.texts(&case.db, SOURCES).await?,
+        [
+            "items a used",
+            "items b retired indirect",
+            "items orders retired indirect",
+            "orders a retired indirect",
+            "orders b retired",
+            "orders c used",
+            "orders items retired indirect",
+        ]
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_temporary_view_gets_no_table() -> Fallible {
     let case = Case::new().await?;

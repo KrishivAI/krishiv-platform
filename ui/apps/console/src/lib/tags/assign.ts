@@ -4,7 +4,7 @@
 import { ApiError } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 import * as m from "#lib/i18n/gen/tags-assign.ts";
-import { type Tag, Unasked } from "./model.ts";
+import { lost, reasonOf, type Tag, Unasked } from "./model.ts";
 
 export type TagAssignment = components["schemas"]["TagAssignment"];
 export type TagAssignmentBody = components["schemas"]["TagAssignmentBody"];
@@ -97,10 +97,6 @@ export function assignBody(
     ...(tag.allowed_values.length > 0 ? { value: d.value } : {}),
   };
 }
-
-// A lost answer, or a gateway's error, does not say what the server did with the request.
-const lost = (error: unknown): boolean => !(error instanceof ApiError) || error.status >= 500;
-const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : "");
 
 /** Why the tag was not put on the data, or its value not changed. */
 export function assignRefusal(error: unknown, key: string, place: string): string {

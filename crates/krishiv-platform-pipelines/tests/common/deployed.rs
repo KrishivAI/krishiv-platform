@@ -313,10 +313,11 @@ impl Sources for Fake {
         &'a self,
         _tx: &'a mut TenantTx,
         _subject: &'a Subject,
-        _sources: &'a [Source],
+        sources: &'a [Source],
     ) -> SeamFuture<'a, ()> {
         Box::pin(async {
-            if self.world().filtered_later {
+            // With no source it only takes the lock.
+            if self.world().filtered_later && !sources.is_empty() {
                 Err(refusal(FILTERED))
             } else {
                 Ok(())

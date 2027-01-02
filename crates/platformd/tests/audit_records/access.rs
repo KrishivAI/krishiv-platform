@@ -5,9 +5,7 @@
 
 use std::error::Error;
 
-use krishiv_platform_types::{
-    PersonId, PlatformId as _, ServicePrincipalId, TableId, TagPolicyId, TeamId,
-};
+use krishiv_platform_types::{PersonId, PlatformId as _, ServicePrincipalId, TableId, TeamId};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -161,7 +159,7 @@ async fn certification(run: &mut Run<'_>) -> TestResult {
 
 /// The release of a view that reads `source` and that a policy blocks.
 async fn release(run: &mut Run<'_>, source: Uuid) -> TestResult {
-    let policy = Uuid::now_v7();
+    let (policy, block) = (Uuid::now_v7(), Uuid::now_v7());
     let mut tx = run.w.db.store.workspace(run.w.org, run.w.ws).await?;
     let view: Uuid = sqlx::query_scalar(
         "WITH n AS (SELECT gen_random_uuid() AS id), \
@@ -173,7 +171,7 @@ async fn release(run: &mut Run<'_>, source: Uuid) -> TestResult {
                SELECT $1, $2, id, id, 1, '[]', 'api', $3 FROM p) \
          INSERT INTO pipeline_datasets (org_id, workspace_id, id, pipeline_id, name, kind, policy_block) \
          SELECT $1, $2, gen_random_uuid(), id, 'd', 'materialized_view', jsonb_build_array(jsonb_build_object( \
-             'source', $4::uuid, 'policy', $5::uuid, 'since', now(), 'released_at', NULL)) \
+             'id', $6::uuid, 'source', $4::uuid, 'policy', $5::uuid, 'since', now(), 'released_at', NULL)) \
          FROM p RETURNING id",
     )
     .bind(run.w.org)
@@ -181,13 +179,14 @@ async fn release(run: &mut Run<'_>, source: Uuid) -> TestResult {
     .bind(run.w.person)
     .bind(source)
     .bind(policy)
+    .bind(block)
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
     let body = json!({
         "dataset_id": view.to_string(),
         "source": TableId::from_uuid(source).to_string(),
-        "policy": TagPolicyId::from_uuid(policy).to_string(),
+        "block_id": block.to_string(),
         "reason": "Checked with the data office.",
     });
     run.made("release_policy_block", with("", body)).await?;

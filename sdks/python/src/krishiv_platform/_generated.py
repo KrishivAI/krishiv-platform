@@ -1587,6 +1587,7 @@ class DashboardVersion(TypedDict):
 class DatasetBlock(TypedDict):
     """A row filter or a column mask that reached a table the dataset is made from, and blocks its reads."""
 
+    block_id: Required[str]
     may_release: Required[bool]
     policy: NotRequired[str]
     since: Required[str]
@@ -3622,6 +3623,7 @@ class PointsBody(TypedDict):
 class PolicyBlock(TypedDict):
     """An open block on a view."""
 
+    block_id: Required[str]
     dataset_id: Required[str]
     policy: Required[str]
     since: Required[str]
@@ -3632,8 +3634,8 @@ class PolicyBlock(TypedDict):
 class PolicyBlockRelease(TypedDict):
     """The body of `POST /api/v1/w/{ws}/policy-blocks:release`."""
 
+    block_id: Required[str]
     dataset_id: Required[str]
-    policy: Required[str]
     reason: Required[str]
     source: Required[str]
 

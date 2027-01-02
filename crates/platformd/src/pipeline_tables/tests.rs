@@ -632,6 +632,8 @@ async fn a_source_with_a_row_filter_or_a_column_mask_is_refused() -> TestResult 
         assert_eq!(held.first().and_then(|s| s.table_id), Some(raw));
         let error = refusal_of(world.hold(&held).await?)?;
         assert_eq!(error.class(), Some(FILTERED), "{kind}");
+        // With no source it only takes the lock, so that a run asks for the blocks of its datasets first.
+        world.hold(&[]).await??;
     }
     Ok(())
 }

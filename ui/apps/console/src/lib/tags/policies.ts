@@ -4,7 +4,7 @@
 import { ApiError } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 import * as m from "#lib/i18n/gen/tag-policies.ts";
-import { type Tag, Unasked } from "./model.ts";
+import { lost, reasonOf, type Tag, Unasked } from "./model.ts";
 
 export type TagPolicy = components["schemas"]["TagPolicy"];
 export type NewTagPolicy = components["schemas"]["NewTagPolicy"];
@@ -71,10 +71,6 @@ export function foundWrong(error: unknown): PolicyProblems {
   }
   return out;
 }
-
-// A lost answer, or a gateway's error, does not say what the server did with the request.
-const lost = (error: unknown): boolean => !(error instanceof ApiError) || error.status >= 500;
-const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : "");
 
 /** Why the policy was not created; empty when a field says it. */
 export function createRefusal(error: unknown, key: string): string {

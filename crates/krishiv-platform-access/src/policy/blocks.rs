@@ -3,14 +3,15 @@
 //! The blocks on views: a policy that reaches a source of a pipeline's dataset blocks every read of the dataset
 //! (design `platform-0.3-mv-streaming-tables.md` section 7.2).
 //!
-//! A block is an entry of `pipeline_datasets.policy_block`, one for each source and policy, written in the transaction
-//! that attaches the policy ([`super::dependents`]). It holds until a person with `MANAGE` on the source releases it
-//! with a reason; the dataset opens when all its entries are released. A policy that reaches the source again after a
-//! release writes a new entry.
+//! A block is an entry of `pipeline_datasets.policy_block` with an id of its own, one for each source and policy,
+//! written in the transaction that attaches the policy ([`super::dependents`]). It holds until a person with `MANAGE` on
+//! the source releases it with a reason; the dataset opens when all its entries are released. A policy that reaches the
+//! source again after a release writes a new entry, which the id of the old one does not release.
 //!
 //! **Who still reads** a blocked dataset is who reads all rows and columns of each blocked source as they are: `READ`
-//! on it by a grant or as its owner, and no policy that applies to them there. Being the dataset's owner or an admin of
-//! the organization opens nothing.
+//! on it by a grant or as its owner, no policy that applies to them there, and, where the source is a dataset that is
+//! blocked itself, the same for the sources of its blocks, to any depth. Being the dataset's owner or an admin of the
+//! organization opens nothing.
 
 use std::collections::BTreeSet;
 
@@ -36,10 +37,32 @@ pub(crate) struct Hit {
     pub source: Uuid,
 }
 
+/// How many of the datasets of `hits` cannot be blocked so that no copy stays open: those of a pipeline whose sources
+/// are not all recorded yet (`pipelines.sources_complete`), because what else holds the rows is not known, and those with
+/// a table and no row to write on. A temporary view of a pipeline has sources, no table and no row: what reads through
+/// it is hit itself.
+pub(crate) async fn refusing(tx: &mut TenantTx, hits: &BTreeSet<Hit>) -> Result<usize, ApiError> {
+    if hits.is_empty() {
+        return Ok(0);
+    }
+    let ids: BTreeSet<Uuid> = hits.iter().map(|h| h.dataset).collect();
+    let n: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM unnest($1::uuid[]) AS h(id) WHERE EXISTS ( \
+             SELECT 1 FROM pipelines p WHERE NOT p.sources_complete AND p.id IN ( \
+                 SELECT s.pipeline_id FROM dataset_sources s WHERE s.dataset_id = h.id \
+                 UNION SELECT d.pipeline_id FROM pipeline_datasets d WHERE d.id = h.id)) \
+         OR (NOT EXISTS (SELECT 1 FROM pipeline_datasets d WHERE d.id = h.id) AND EXISTS ( \
+             SELECT 1 FROM dataset_sources s WHERE s.dataset_id = h.id AND s.target_table_id IS NOT NULL))",
+    )
+    .bind(ids.into_iter().collect::<Vec<_>>())
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(db)?;
+    Ok(usize::try_from(n).unwrap_or(usize::MAX))
+}
+
 /// Writes the entries of `hits` and their records, in the caller's transaction, which holds the lock on table
-/// locations exclusive. Answers how many of the datasets have a table and no row to write on: the caller refuses its
-/// write then, so that no copy is left open. A temporary view of a pipeline has sources, no table and no row: what reads
-/// through it is hit itself.
+/// locations exclusive. Answers [`refusing`]: unless it is none, nothing is written and the caller refuses its write.
 pub(crate) async fn block(
     tx: &mut TenantTx,
     by: Uuid,
@@ -48,8 +71,12 @@ pub(crate) async fn block(
     if hits.is_empty() {
         return Ok(0);
     }
+    let refusing = refusing(tx, hits).await?;
+    if refusing > 0 {
+        return Ok(refusing);
+    }
     let ids: BTreeSet<Uuid> = hits.iter().map(|h| h.dataset).collect();
-    let asked: Vec<Uuid> = ids.iter().copied().collect();
+    let asked: Vec<Uuid> = ids.into_iter().collect();
     let rows: Vec<(Uuid, Uuid, String, Option<Uuid>)> = sqlx::query_as(
         "SELECT id, pipeline_id, name, table_id FROM pipeline_datasets WHERE id = ANY($1) \
          ORDER BY id FOR UPDATE",
@@ -58,27 +85,12 @@ pub(crate) async fn block(
     .fetch_all(&mut **tx)
     .await
     .map_err(db)?;
-    let found: BTreeSet<Uuid> = rows.iter().map(|r| r.0).collect();
-    let without: Vec<Uuid> = ids.difference(&found).copied().collect();
-    if !without.is_empty() {
-        let missing: i64 = sqlx::query_scalar(
-            "SELECT count(DISTINCT dataset_id) FROM dataset_sources \
-             WHERE dataset_id = ANY($1) AND target_table_id IS NOT NULL",
-        )
-        .bind(&without)
-        .fetch_one(&mut **tx)
-        .await
-        .map_err(db)?;
-        if missing > 0 {
-            return Ok(usize::try_from(missing).unwrap_or(usize::MAX));
-        }
-    }
     for (dataset, pipeline, name, table) in rows {
         for hit in hits.iter().filter(|h| h.dataset == dataset) {
             // The time after the lock: a run that took its hold before this has an older one.
             let written = sqlx::query(
                 "UPDATE pipeline_datasets SET policy_block = policy_block || jsonb_build_array(jsonb_build_object( \
-                     'source', $2::uuid, 'policy', $3::uuid, 'since', clock_timestamp(), \
+                     'id', gen_random_uuid(), 'source', $2::uuid, 'policy', $3::uuid, 'since', clock_timestamp(), \
                      'released_at', NULL, 'released_by', NULL, 'reason', NULL)) \
                  WHERE id = $1 AND NOT EXISTS ( \
                      SELECT 1 FROM jsonb_array_elements(policy_block) e \
@@ -107,19 +119,32 @@ pub(crate) struct Released {
     pub name: String,
     /// Its table.
     pub table: Option<Uuid>,
+    /// The policy of the block.
+    pub policy: Uuid,
 }
 
-/// Releases the open entry `hit` for the principal `by`; `None` when there is none.
+/// The block that a release asks for.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Asked {
+    /// `pipeline_datasets.id`.
+    pub dataset: Uuid,
+    /// The source, which the caller manages.
+    pub source: Uuid,
+    /// The block's own id.
+    pub block: Uuid,
+}
+
+/// Releases the entry `asked` for the principal `by`; `None` when it is not open.
 pub(crate) async fn release(
     tx: &mut TenantTx,
     by: Uuid,
-    hit: &Hit,
+    asked: &Asked,
     reason: &str,
 ) -> Result<Option<Released>, ApiError> {
-    let row: Option<(Uuid, String, Option<Uuid>)> = sqlx::query_as(
+    let row: Option<(Uuid, String, Option<Uuid>, Uuid)> = sqlx::query_as(
         "UPDATE pipeline_datasets SET policy_block = ( \
              SELECT jsonb_agg(CASE \
-                 WHEN e->>'source' = $2::uuid::text AND e->>'policy' = $3::uuid::text \
+                 WHEN e->>'source' = $2::uuid::text AND e->>'id' = $3::uuid::text \
                       AND e->>'released_at' IS NULL \
                  THEN e || jsonb_build_object('released_at', clock_timestamp(), 'released_by', $4::uuid, \
                                               'reason', $5::text) \
@@ -127,22 +152,24 @@ pub(crate) async fn release(
              FROM jsonb_array_elements(policy_block) WITH ORDINALITY AS x(e, at)) \
          WHERE id = $1 AND EXISTS ( \
              SELECT 1 FROM jsonb_array_elements(policy_block) e \
-             WHERE e->>'source' = $2::uuid::text AND e->>'policy' = $3::uuid::text \
+             WHERE e->>'source' = $2::uuid::text AND e->>'id' = $3::uuid::text \
                AND e->>'released_at' IS NULL) \
-         RETURNING pipeline_id, name, table_id",
+         RETURNING pipeline_id, name, table_id, (SELECT (e->>'policy')::uuid \
+             FROM jsonb_array_elements(policy_block) e WHERE e->>'id' = $3::uuid::text)",
     )
-    .bind(hit.dataset)
-    .bind(hit.source)
-    .bind(hit.policy)
+    .bind(asked.dataset)
+    .bind(asked.source)
+    .bind(asked.block)
     .bind(by)
     .bind(reason)
     .fetch_optional(&mut **tx)
     .await
     .map_err(db)?;
-    Ok(row.map(|(pipeline, name, table)| Released {
+    Ok(row.map(|(pipeline, name, table, policy)| Released {
         pipeline,
         name,
         table,
+        policy,
     }))
 }
 
@@ -212,7 +239,7 @@ pub(crate) async fn table_path(
     let row: Option<(Uuid, Uuid, Uuid, Uuid, String, Uuid)> = sqlx::query_as(
         "SELECT o.owner_id, s.id, s.owner_id, c.id, c.kind, c.owner_id \
          FROM objects o JOIN schemas s ON s.id = o.schema_id JOIN catalogs c ON c.id = s.catalog_id \
-         WHERE o.id = $1 AND o.deleted_at IS NULL AND s.deleted_at IS NULL AND c.deleted_at IS NULL",
+         WHERE o.id = $1 AND o.kind = 'table' AND o.state = 'live' AND o.deleted_at IS NULL AND s.deleted_at IS NULL AND c.deleted_at IS NULL",
     )
     .bind(table)
     .fetch_optional(&mut **tx)

@@ -98,12 +98,12 @@ pub(crate) async fn fill(w: &mut World) -> TestResult {
                    SELECT $1, $2, id, id, 1, '[]', 'api', $3 FROM p) \
              INSERT INTO pipeline_datasets (org_id, workspace_id, id, pipeline_id, name, kind, policy_block) \
              SELECT $1, $2, gen_random_uuid(), id, 'd', 'materialized_view', jsonb_build_array(jsonb_build_object( \
-                 'source', '{source}'::uuid, 'policy', '{policy}'::uuid, 'since', now(), 'released_at', NULL)) \
+                 'id', '{policy}'::uuid, 'source', '{source}'::uuid, 'policy', '{policy}'::uuid, 'since', now(), 'released_at', NULL)) \
              FROM p RETURNING id"
         ))
         .await?;
     w.name("blocked", blocked);
-    w.name("blocking", TagPolicyId::from_uuid(policy));
+    w.name("blocking", policy);
     // The kind word of a tag assignment's path; `{id}` is the table above.
     w.name("type", "table");
     Ok(())
@@ -149,7 +149,7 @@ fn body(w: &World, operation: &str) -> Option<Value> {
         "release_policy_block" => json!({
             "dataset_id": w.named["blocked"],
             "source": w.named["source"],
-            "policy": w.named["blocking"],
+            "block_id": w.named["blocking"],
             "reason": "walked",
         }),
         "assign_tag" => json!({}),

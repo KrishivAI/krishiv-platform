@@ -495,8 +495,16 @@ impl Recheck for ManagedRecheck {
                 return Ok(None);
             }
             let datasets: Vec<Uuid> = sqlx::query_scalar(
-                "SELECT id FROM pipeline_datasets \
-                 WHERE org_id = $1 AND (table_id = ANY($2) OR former_table_ids && $2) ORDER BY id FOR SHARE",
+                "WITH own AS ( \
+                     SELECT workspace_id, id FROM pipeline_datasets \
+                     WHERE org_id = $1 AND (table_id = ANY($2) OR former_table_ids && $2)) \
+                 SELECT id FROM pipeline_datasets WHERE org_id = $1 AND id IN ( \
+                     SELECT id FROM own UNION SELECT other.dataset_id FROM own \
+                     JOIN dataset_holds h \
+                       ON h.org_id = $1 AND h.workspace_id = own.workspace_id AND h.dataset_id = own.id \
+                     JOIN dataset_holds other ON other.org_id = h.org_id \
+                       AND other.workspace_id = h.workspace_id AND other.update_id = h.update_id) \
+                 ORDER BY id FOR SHARE",
             )
             .bind(self.org_id)
             .bind(tables)
@@ -505,10 +513,18 @@ impl Recheck for ManagedRecheck {
             if datasets.is_empty() {
                 return Ok(None);
             }
-            // A new statement, so it sees what was written before the locks were had.
+            // A new statement, so it sees what was written before the locks were had. What the run read for one dataset
+            // can be in another, so a block on any dataset of the run stops the commits of all of them.
             sqlx::query_scalar(
                 "SELECT t.id FROM unnest($2::uuid[]) AS t(id) \
-                 JOIN pipeline_datasets d ON d.table_id = t.id OR t.id = ANY(d.former_table_ids) \
+                 JOIN pipeline_datasets own \
+                   ON own.org_id = $1 AND (own.table_id = t.id OR t.id = ANY(own.former_table_ids)) \
+                 LEFT JOIN dataset_holds run ON run.org_id = own.org_id AND run.workspace_id = own.workspace_id \
+                   AND run.dataset_id = own.id \
+                 JOIN pipeline_datasets d ON d.org_id = own.org_id AND d.workspace_id = own.workspace_id \
+                   AND (d.id = own.id OR d.id IN (SELECT o.dataset_id FROM dataset_holds o \
+                       WHERE o.org_id = run.org_id AND o.workspace_id = run.workspace_id \
+                         AND o.update_id = run.update_id)) \
                  LEFT JOIN dataset_holds h \
                    ON h.org_id = d.org_id AND h.workspace_id = d.workspace_id AND h.dataset_id = d.id \
                  CROSS JOIN LATERAL jsonb_array_elements(d.policy_block) b \
@@ -875,6 +891,64 @@ mod tests {
             by: caller,
         };
         assert_eq!(recheck.blocked(&mut tx, &[table]).await?, None);
+        Ok(())
+    }
+
+    /// A run reads the source for all of its datasets, so a block on one of them stops the commits to the others; that
+    /// of a dataset which another run holds does not.
+    #[tokio::test]
+    async fn a_block_on_one_dataset_refuses_the_commits_of_the_others_of_its_run() -> TestResult {
+        let db = TestDb::new().await?;
+        let ids: [Uuid; 4] = std::array::from_fn(|_| Uuid::new_v4());
+        let [org, ws, table, _] = ids;
+        held_dataset(&db, ids).await?;
+        let (with, apart) = (Uuid::new_v4(), Uuid::new_v4());
+        let (with_table, apart_table) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut tx = db.store.workspace(org, ws).await?;
+        for (dataset, table, held) in [(with, with_table, true), (apart, apart_table, false)] {
+            sqlx::query(
+                "INSERT INTO pipeline_datasets (org_id, workspace_id, id, pipeline_id, name, kind, table_id) \
+                 VALUES ($1, $2, $3, $2, $3::text, 'materialized_view', $4)",
+            )
+            .bind(org)
+            .bind(ws)
+            .bind(dataset)
+            .bind(table)
+            .execute(&mut *tx)
+            .await?;
+            if held {
+                sqlx::query(
+                    "INSERT INTO dataset_holds (org_id, workspace_id, dataset_id, update_id, held_at) \
+                     VALUES ($1, $2, $3, $2, '2027-01-01T12:00:00Z')",
+                )
+                .bind(org)
+                .bind(ws)
+                .bind(dataset)
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
+        let recheck = ManagedRecheck {
+            org_id: org,
+            by: Committer::Caller {
+                principal: ws,
+                token: None,
+            },
+        };
+        let open = json!([{"since": "2027-01-01T12:30:00Z", "released_at": null}]);
+        for (blocked, refused) in [(with, [true, true, false]), (apart, [false, false, true])] {
+            sqlx::query(
+                "UPDATE pipeline_datasets SET policy_block = CASE WHEN id = $1 THEN $2 ELSE '[]'::jsonb END",
+            )
+            .bind(blocked)
+            .bind(&open)
+            .execute(&mut *tx)
+            .await?;
+            for (t, refused) in [table, with_table, apart_table].into_iter().zip(refused) {
+                let found = recheck.blocked(&mut tx, &[t]).await?;
+                assert_eq!(found, refused.then_some(t));
+            }
+        }
         Ok(())
     }
 
