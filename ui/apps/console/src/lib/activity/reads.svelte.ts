@@ -49,7 +49,7 @@ import { goingRunsQuery, runsQuery } from "./runs-query.ts";
 import { eventsQuery, ofTable, tableRow, tablesOf } from "./table-alerts.ts";
 import type { ActivityTab, Asked } from "./tabs.ts";
 
-/** How often the runs are read again while none goes on, so that a new one shows. */
+/** How often the alerts, the findings on tables, and the runs while none goes on are read again. */
 const QUIET_POLL_MS = 30_000;
 /** More runs in progress than this take several answers to read, so they are read less often. */
 const MANY_RUNS = 1000;
@@ -108,10 +108,18 @@ export function activityReads(
     refetchInterval: (q: { state: { data?: Run[] } }) =>
       (q.state.data?.length ?? 0) > MANY_RUNS ? QUIET_POLL_MS : LIVE_POLL_MS,
   }));
-  const alerts = createInfiniteQuery(() => ({ ...alertsQuery(o.ws, o.asked.mine), enabled: has("alerts") }));
+  const alerts = createInfiniteQuery(() => ({
+    ...alertsQuery(o.ws, o.asked.mine),
+    enabled: has("alerts"),
+    refetchInterval: QUIET_POLL_MS,
+  }));
   // Krishiv's own findings on tables are nobody's: "Only mine" leaves them out.
   const findsTables = $derived(has("alerts") && !o.asked.mine);
-  const events = createInfiniteQuery(() => ({ ...eventsQuery(o.ws), enabled: findsTables }));
+  const events = createInfiniteQuery(() => ({
+    ...eventsQuery(o.ws),
+    enabled: findsTables,
+    refetchInterval: QUIET_POLL_MS,
+  }));
   const found = $derived(findsTables ? (events.data?.pages ?? []).flatMap((p) => p.items).filter(ofTable) : []);
   const tables = createQueries(() => ({ queries: tablesOf(found).map((id) => objectQuery(o.ws, id)) }));
   const requests = createInfiniteQuery(() => ({ ...requestsQuery(o.ws), enabled: known && has("requests") }));

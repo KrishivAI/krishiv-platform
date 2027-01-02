@@ -3,7 +3,7 @@
 // Activity: one page with the tabs All, Queries, Runs, Alerts and Requests. Which tabs a person gets, that each has its
 // own address, what All puts together, the search and its rows, and the runs of every job.
 import { expect, test, type Page } from "@playwright/test";
-import { alertPages, LATE, QUERY } from "./alerts-stubs";
+import { ALERTS, alertPages, EVENTS, LATE, QUERY } from "./alerts-stubs";
 import {
   ACCESS_REQUESTS_PAGE,
   followLink,
@@ -121,6 +121,28 @@ test("what Krishiv found on the tables stands with the alerts, and leads to the 
   await expect(row(page, "Went from")).toHaveCount(1);
   await row(page, "Went from").getByRole("link", { name: "parcels" }).click();
   await expect(page).toHaveURL("/w/acme/catalog/main/sales/parcels");
+});
+
+test("an alert and a finding that come or go while the page is open show without a reload", async ({ page }) => {
+  const overrides: Overrides = { ...alertPages(), ...may("alerts", "catalog") };
+  const [alerts, events] = [`GET ${WS}/alerts`, `GET ${WS}/alert-events`];
+  overrides[alerts] = { json: { items: [] } };
+  overrides[events] = { json: { items: EVENTS.filter((e) => e.id === 4) } };
+  await page.clock.install({ time: new Date(NOW) });
+  const stubs = await stubApi(page, overrides);
+  await page.goto("/w/acme/alerts");
+  await stubs.settled();
+  await expect(row(page, "Went from")).toHaveCount(1);
+  await expect(row(page, "Now fine")).toHaveCount(0);
+
+  overrides[alerts] = { json: { items: ALERTS } };
+  overrides[events] = {
+    json: { items: EVENTS.filter((e) => e.id >= 4).map((e) => (e.id === 4 ? { ...e, resolved_at: NOW } : e)) },
+  };
+  await page.clock.runFor(31_000);
+  await expect(row(page, "Late orders")).toBeVisible();
+  await expect(row(page, "No new data, usually every 1 hour")).toBeVisible();
+  await expect(row(page, "Went from")).toContainText("Now fine");
 });
 
 test("Only mine leaves out what was found on tables, and a failed read keeps the alerts", async ({ page }) => {
