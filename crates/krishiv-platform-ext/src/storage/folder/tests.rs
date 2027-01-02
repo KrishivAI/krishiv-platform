@@ -424,18 +424,21 @@ fn a_chmod_during_the_hash_stops_neither_a_copy_nor_a_removal() -> Result<(), St
     Ok(())
 }
 
-/// Another file renamed over the kept name while it is hashed: the unlink must not remove it.
+/// Another file renamed over the kept name right after it is opened, or while it is hashed: the unlink must not remove it.
 #[test]
 fn a_file_renamed_over_the_kept_name_during_the_hash_stays() -> Result<(), StorageError> {
     let etag = hash_into(&mut &b"last 14"[..], std::io::sink())
         .map_err(io("hash"))?
         .etag();
-    for removal in [false, true] {
+    let cases = [stop::Point::Opened, stop::Point::Hashed]
+        .into_iter()
+        .flat_map(|at| [(at, false), (at, true)]);
+    for (at, removal) in cases {
         let v = Volume::new()?;
         let folder = v.folder();
         let mut first = true;
         stop::set(move |point| {
-            if point == stop::Point::Hashed && std::mem::take(&mut first) {
+            if point == at && std::mem::take(&mut first) {
                 let done = std::fs::read_dir(&folder).ok().and_then(|mut all| {
                     all.find_map(|e| {
                         let path = e.ok()?.path();
@@ -455,8 +458,8 @@ fn a_file_renamed_over_the_kept_name_during_the_hash_stays() -> Result<(), Stora
         } else {
             assert!(changed(&v.copy("first", "last 14")));
         }
-        assert_eq!(v.x(), "outside 1", "{removal}");
-        assert_eq!(v.kept(), Vec::<String>::new(), "{removal}");
+        assert_eq!(v.x(), "outside 1", "{at:?} {removal}");
+        assert_eq!(v.kept(), Vec::<String>::new(), "{at:?} {removal}");
     }
     Ok(())
 }
