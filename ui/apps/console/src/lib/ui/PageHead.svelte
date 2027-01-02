@@ -29,7 +29,7 @@
   }: {
     title: string;
     /** The list this page belongs to. */
-    back?: { href: string; label: string };
+    back?: { href: string; label: string; onclick?: (e: MouseEvent) => void };
     /** The steps above this page, the outermost first; the title is the last one. */
     crumbs?: readonly { href: string; label: string }[];
     /** One line of at most 90 characters that says what is here, never a rule. */
@@ -58,7 +58,7 @@
   <Crumbs steps={crumbs} current={title} />
 {:else if back}
   <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- the caller resolves it -->
-  <a class="k-up" href={back.href}>
+  <a class="k-up" href={back.href} onclick={back.onclick}>
     <svg class="i sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M19 12H5M11 6l-6 6 6 6" /></svg>
     {back.label}
   </a>

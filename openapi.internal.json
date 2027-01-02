@@ -664,20 +664,73 @@
       "NotebookFileRead": {
         "description": "Where the notebook's bytes are read.",
         "properties": {
+          "etag": {
+            "description": "The `ETag` the object at `url` has, when the catalog records one: bytes with another are not this version's.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "modified_at": {
+            "description": "When the version was written (RFC 3339).",
+            "type": "string"
+          },
+          "modified_by": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NotebookWriter",
+                "description": "Who wrote the version, when the catalog knows the person and their name."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "path": {
+            "description": "The path in the volume.",
+            "type": "string"
+          },
+          "size": {
+            "description": "The version's size in bytes.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "url": {
-            "description": "`GET` it with no credentials. It reads this one file for at most 5 minutes; anyone who has it can use it.",
+            "description": "`GET` it with no credentials. It reads this one file for at most 5 minutes; anyone who has it can use it.\nAbsent for `check`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "description": "The version's token: what a save names as its base.",
+            "type": "string"
+          },
+          "volume": {
+            "description": "The volume's full name, `<catalog>.<schema>.<volume>`.",
+            "type": "string"
+          },
+          "volume_id": {
+            "description": "The volume's id.",
             "type": "string"
           }
         },
         "required": [
-          "url"
+          "volume",
+          "volume_id",
+          "path",
+          "size",
+          "version",
+          "modified_at"
         ],
         "type": "object"
       },
       "NotebookFileVerb": {
         "description": "What the relay asks to do with a notebook's bytes.",
         "enum": [
-          "read"
+          "read",
+          "check"
         ],
         "type": "string",
         "x-krishiv-open": true
@@ -701,6 +754,24 @@
         },
         "required": [
           "keys"
+        ],
+        "type": "object"
+      },
+      "NotebookWriter": {
+        "description": "The person who wrote a notebook's version.",
+        "properties": {
+          "id": {
+            "description": "The person's id.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The name to show.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
         ],
         "type": "object"
       },

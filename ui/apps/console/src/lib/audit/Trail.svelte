@@ -17,8 +17,8 @@
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { loadPart } from "#lib/nav.ts";
   import { shownUrl } from "#lib/shown-url.ts";
-  import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
   import Icon from "#lib/ui/Icon.svelte";
@@ -349,6 +349,12 @@
   <button type="button" class="k-btn" onclick={() => go(NO_FILTERS)}>{m.clear()}</button>
 {/snippet}
 
+{#snippet none(title: string, body: string, filtered: boolean)}
+  <Lazy load={() => import("#lib/states/Empty.svelte")}>
+    {#snippet children(Empty)}<Empty {title} {body} heading={2} {...filtered && { actions: clear }} />{/snippet}
+  </Lazy>
+{/snippet}
+
 {#if phone.current && say && opened}
   <div {@attach closes}>
     {#if head}
@@ -421,7 +427,7 @@
   {#if problem}
     <p class="k-callout" role="status">{problem}</p>
   {:else if !rows && refused === 403 && filters.principal}
-    <Empty title={m.notYours()} body={m.notYoursBody()} heading={2} actions={clear} />
+    {@render none(m.notYours(), m.notYoursBody(), true)}
   {:else if !rows && refused === 400}
     <ErrorState read error={trail.error} title={m.badSearch()} onRetry={readAgain} />
   {:else if !rows && trail.isError}
@@ -430,7 +436,7 @@
     <Loading />
   {:else}
     {#if rows.length === 0}
-      <Empty title={m.emptyTitle()} body={m.emptyBody()} heading={2} {...own && { actions: clear }} />
+      {@render none(m.emptyTitle(), m.emptyBody(), own !== "")}
     {/if}
     <div class="au-list" aria-busy={trail.isPlaceholderData}>
       {#each days as [day, of] (day)}

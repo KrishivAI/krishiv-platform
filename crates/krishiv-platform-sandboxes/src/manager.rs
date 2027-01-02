@@ -9,6 +9,7 @@
 mod backends;
 mod counts;
 mod look;
+mod output;
 mod results;
 mod revocations;
 mod start;
@@ -49,6 +50,7 @@ use crate::seams::{
 };
 use crate::store::{self, Changed, Inserted, NewRow};
 use backends::Seen;
+use output::Shipped;
 use revocations::{Position, Renewals};
 
 /// The longest a session lives, and a task without a deadline.
@@ -114,7 +116,7 @@ pub struct Parts {
     pub identities: Arc<dyn Identities>,
     /// The workspaces' settings.
     pub settings: Arc<dyn Settings>,
-    /// Where the files of tasks are kept. Without one they are not, and the log says so.
+    /// Where the files and the output of tasks are kept. Without one they are not, and the log says so of files.
     pub results: Option<Arc<dyn Results>>,
     /// The time.
     pub clock: Arc<dyn Clock>,
@@ -139,6 +141,7 @@ struct Inner {
     since: Timestamp,
     renewals: Renewals,
     position: Position,
+    shipped: Shipped,
     seen: Seen,
 }
 
@@ -163,6 +166,7 @@ impl Manager {
             since,
             renewals: Renewals::default(),
             position: Position::default(),
+            shipped: Shipped::default(),
             seen: Seen::default(),
         }))
     }

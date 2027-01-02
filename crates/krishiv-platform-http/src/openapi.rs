@@ -411,7 +411,10 @@ fn operation(entry: &RouteEntry, doc: &Doc, error: &Value, schemas: &mut Schemas
             "schema": schema,
         }));
     }
-    if entry.method == Method::Post && matches!(entry.credential, Credential::Needs { .. }) {
+    if entry.method == Method::Post
+        && !entry.secret_request
+        && matches!(entry.credential, Credential::Needs { .. })
+    {
         parameters.push(json!({
             "name": "Idempotency-Key", "in": "header", "required": false,
             "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. \

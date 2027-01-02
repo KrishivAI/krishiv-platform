@@ -15,6 +15,7 @@ import { BACKFILL_SERVED, REPLAY_SERVED } from "#lib/jobs/served.ts";
 import { ONBOARDING_SERVED } from "#lib/onboarding-served.ts";
 import { DRIFT_SERVED } from "#lib/projects/served.ts";
 import { ACCESS_REQUESTS_SERVED } from "#lib/requests/served.ts";
+import { SECRETS_SERVED } from "#lib/secrets/served.ts";
 import { MY_FILES_SERVED } from "#lib/sql/served.ts";
 
 const SRC = join(import.meta.dirname, "../..");
@@ -53,13 +54,6 @@ const WAITING: Record<string, readonly string[]> = {
     "GET /w/{}/catalogs/{}/schemas/{}/tables",
     "GET /w/{}/catalogs/{}/schemas/{}/tables/{}",
     "POST /w/{}/catalogs/{}:refresh",
-  ],
-  // Secrets: the shapes are in the API, the handlers are not mounted; `secrets/served.ts` keeps the pages out of reach.
-  "CR1-S handlers": [
-    "GET /w/{}/secrets",
-    "POST /w/{}/secrets",
-    "PATCH /w/{}/secrets/{}",
-    "POST /w/{}/secrets/{}:rotate",
   ],
   // What changed outside a project: `projects/served.ts` keeps the page out of reach.
   "VC3-S": ["GET /w/{}/projects/{}/targets/{}/drift"],
@@ -165,6 +159,17 @@ describe("the routes the console calls", () => {
     // Its progress lists one backfill's runs, and the server refuses a filter it does not know.
     const runs = description.paths["/api/v1/w/{ws}/runs"] as { get: { parameters?: { name?: string }[] } };
     if (BACKFILL_SERVED) expect(runs.get.parameters?.map((p) => p.name)).toContain("backfill");
+  });
+
+  it("open the secrets page exactly when the server answers all of it", () => {
+    const routes = [
+      "GET /w/{}/secrets",
+      "POST /w/{}/secrets",
+      "PATCH /w/{}/secrets/{}",
+      "POST /w/{}/secrets/{}:rotate",
+    ];
+    expect(routes.filter((c) => !called.has(c))).toEqual([]);
+    expect(SECRETS_SERVED).toBe(routes.every((c) => served.has(c)));
   });
 
   it("open the changes outside a project exactly when the server answers them", () => {

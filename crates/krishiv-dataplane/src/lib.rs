@@ -8,7 +8,7 @@
 //! It keeps no state, has no database and decides no right by itself.
 //!
 //! [`server::Dataplane`] is the program on any [`krishiv_platform_kernel_relay::NotebookFiles`]; the binary passes
-//! [`files::NotConnected`] until `platformd` hands out storage access.
+//! [`files::PlatformdFiles`], which reads a notebook's current version and nothing else yet.
 
 pub mod config;
 pub mod files;
