@@ -469,7 +469,8 @@ impl Running {
             .texts(
                 "SELECT json_build_object('state', state, 'wait', wait_reason, 'class', error_class, \
                  'engine', engine_run_id, 'request', request_id, 'settled', settled_at IS NOT NULL, \
-                 'cancel', cancel_requested_at IS NOT NULL)::text FROM updates ORDER BY queued_at",
+                 'cancel', cancel_requested_at IS NOT NULL, 'lost', rights_lost_at IS NOT NULL)::text \
+                 FROM updates ORDER BY queued_at",
             )
             .await?;
         let row: Value = serde_json::from_str(rows.last().ok_or("no run")?)?;
@@ -1351,21 +1352,23 @@ async fn a_run_that_was_joined_keeps_its_first_reason_except_for_a_full_refresh(
 
 #[tokio::test]
 async fn a_pipeline_that_reads_a_connection_shows_no_error_text() -> Fallible {
+    // Two words with a space and capitals: no time and no id in the answer can hold them by chance.
+    const SECRET: &str = "Jane Doe";
     let it = Running::new().await?;
     let job_run = it.started().await?;
     it.work.says(0, "FAILED", vec![dataset("FAILED")])?;
     for run in it.work.shop().runs.values_mut() {
-        run.error_message = Some("the row 4711 is wrong".to_owned());
+        run.error_message = Some(format!("the row of {SECRET} is wrong"));
     }
     it.step(job_run).await?;
     let path = it.case.at("/updates");
     let seen = send(&it.owner, "GET", &path, None).await?;
     assert_eq!(seen.status, StatusCode::OK, "{}", seen.body);
-    assert!(seen.body.to_string().contains("4711"), "{}", seen.body);
+    assert!(seen.body.to_string().contains(SECRET), "{}", seen.body);
     it.case.fake.world().connection = Some(Uuid::from_u128(9));
     let seen = send(&it.owner, "GET", &path, None).await?;
     assert_eq!(seen.status, StatusCode::OK, "{}", seen.body);
-    assert!(!seen.body.to_string().contains("4711"), "{}", seen.body);
+    assert!(!seen.body.to_string().contains(SECRET), "{}", seen.body);
     Ok(())
 }
 

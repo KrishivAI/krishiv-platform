@@ -142,6 +142,7 @@ async fn a_run_that_was_told_to_stop_is_not_saved_by_its_owners_return() -> Fall
     it.work.shop().unreachable = true;
     it.step(job_run).await?;
     assert_eq!(it.last("cancel").await?, "true");
+    assert_eq!(it.last("lost").await?, "true", "the catalog goes by it");
     it.sql(ACTIVE).await?;
     it.work.shop().unreachable = false;
     it.work.shop().stops.clear();
@@ -170,6 +171,7 @@ async fn the_loss_of_a_compute_is_stored_whatever_else_fails_in_the_step() -> Fa
         }
         assert_eq!(it.last("class").await?, OWNER_MAY_NOT_USE_COMPUTE);
         assert_eq!(it.last("cancel").await?, "true", "{silent}");
+        assert_eq!(it.last("lost").await?, "true", "{silent}");
         assert_eq!(it.work.shop().stops, ["run-1"], "{silent}");
         assert_eq!(it.may_commit(token).await?, Err(RUN_STALE.to_owned()));
     }
@@ -208,6 +210,97 @@ async fn a_run_stopped_for_its_compute_says_so_however_the_engine_ends_it() -> F
     it.work.shop().no_right = Some(ErrorCode::Conflict);
     it.work.says(0, "SUCCEEDED", vec![committed()])?;
     assert_eq!(it.step(job_run).await?, COMPLETED);
+    Ok(())
+}
+
+/// What may be taken from the owner of a run while it is under way.
+const LOSSES: [Option<&str>; 3] = [None, Some(DEACTIVATED), Some(REMOVED)];
+
+/// Takes the right to use the compute from the owner, or changes them as `left` says.
+async fn taken(it: &Running, left: Option<&'static str>) -> Fallible {
+    match left {
+        Some(left) => it.sql(left).await?,
+        None => it.work.shop().no_right = Some(ErrorCode::Conflict),
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_that_somebody_stopped_is_still_asked_for_its_rights() -> Fallible {
+    for left in LOSSES {
+        for silent in [true, false] {
+            let it = Running::new().await?;
+            let job_run = it.started().await?;
+            cancel(&it, job_run).await?;
+            assert_eq!(it.step(job_run).await?, Progress::Running);
+            // Until then it may finish the dataset it is at.
+            assert_eq!(it.last("lost").await?, "false", "{left:?}");
+            it.work.shop().unreachable = silent;
+            taken(&it, left).await?;
+            it.step(job_run).await?;
+            assert_eq!(it.last("lost").await?, "true", "{left:?} {silent}");
+            // It ends as what it was asked for first.
+            it.work.shop().unreachable = false;
+            it.work.says(0, "CANCELLED", vec![dataset("CANCELLED")])?;
+            assert_eq!(it.step(job_run).await?, CANCELLED, "{left:?} {silent}");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_start_without_an_answer_is_asked_for_its_rights_before_it_is_looked_for() -> Fallible {
+    for left in LOSSES {
+        let it = Running::new().await?;
+        let job_run = it.queued().await?;
+        assert_eq!(it.step(job_run).await?, Progress::Running, "resolved");
+        it.work.shop().lost = true;
+        assert_eq!(it.step(job_run).await?, UNCONFIRMED, "no answer");
+        it.work.shop().unreachable = true;
+        // Nobody can say it now: no reason to end the run.
+        it.work.shop().no_right = Some(ErrorCode::Unavailable);
+        it.step(job_run).await?;
+        assert_eq!(it.last("cancel").await?, "false", "{left:?}");
+
+        it.work.shop().no_right = None;
+        taken(&it, left).await?;
+        let waits = Progress::Waiting("compute_unreachable");
+        assert_eq!(it.step(job_run).await?, waits, "{left:?}");
+        assert_eq!(it.last("state").await?, "resolving", "{left:?}");
+        assert_eq!(it.last("lost").await?, "true", "{left:?}");
+
+        // To get it back does not save the run, which is stopped once it is found.
+        it.work.shop().no_right = None;
+        it.sql(ACTIVE).await?;
+        it.work.shop().unreachable = false;
+        assert_eq!(it.step(job_run).await?, Progress::Running, "found");
+        assert_eq!(it.step(job_run).await?, Progress::Running, "told");
+        assert_eq!(it.work.shop().stops, ["run-1"], "{left:?}");
+        it.work.says(0, "CANCELLED", vec![dataset("CANCELLED")])?;
+        let ended = it.step(job_run).await?;
+        let why = left.map_or(failed(OWNER_MAY_NOT_USE_COMPUTE), |_| CANCELLED);
+        assert_eq!(ended, why, "{left:?}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_stopped_for_its_compute_says_so_when_it_cannot_be_read_any_more() -> Fallible {
+    for refused in [true, false] {
+        let it = Running::new().await?;
+        let job_run = it.started().await?;
+        it.work.shop().no_right = Some(ErrorCode::Conflict);
+        assert_eq!(it.step(job_run).await?, Progress::Running);
+        if refused {
+            it.work.shop().unread = Some("SOME_CLASS");
+        } else {
+            it.work.shop().runs.clear();
+        }
+        let ended = it.step(job_run).await?;
+        assert_eq!(ended, failed(OWNER_MAY_NOT_USE_COMPUTE), "{refused}");
+        // It may still write, so the next run waits for its compute.
+        assert_eq!(it.last("settled").await?, "false", "{refused}");
+    }
     Ok(())
 }
 

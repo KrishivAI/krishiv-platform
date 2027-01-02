@@ -6,6 +6,9 @@ SET lock_timeout = '5s';
 
 -- The pipeline's owner when the run was asked for. NULL: a run of a server that did not write it.
 ALTER TABLE updates ADD COLUMN owner_principal uuid;
+-- When the run was found without the rights it needs while it was under way. It writes nothing from then on, also when its
+-- owner gets them back. NULL: never, or a server that did not write it.
+ALTER TABLE updates ADD COLUMN rights_lost_at timestamptz;
 -- The owner for whom the engine was asked to start it, compared with the one that the engine has. NULL: an ask of a
 -- server that compared nothing, so only the engine can say whom that run works for.
 ALTER TABLE update_asks ADD COLUMN owner_principal uuid;

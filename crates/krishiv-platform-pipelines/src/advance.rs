@@ -117,6 +117,8 @@ struct Run {
     generation: Option<Generation>,
     sources: Vec<Source>,
     cancel: bool,
+    /// Whether it was found without the rights it needs while it was under way: the catalog takes nothing more from it.
+    lost: bool,
     /// When the engine was first asked to start it, in microseconds since 1970.
     asked_us: Option<i64>,
     /// When it was last asked.
@@ -138,7 +140,8 @@ const RUN_COLUMNS: &str = concat!(
      (SELECT v.engine_version FROM pipeline_versions v WHERE v.org_id = u.org_id \
      AND v.workspace_id = u.workspace_id AND v.id = u.pipeline_version_id)::bigint AS engine_version, \
      u.engine_run_id, u.run_as, u.compute_id, u.compute_generation, u.sources, \
-     u.cancel_requested_at IS NOT NULL AS cancel, u.stale_since IS NOT NULL AS stale, u.error_class, u.error_message, \
+     u.cancel_requested_at IS NOT NULL AS cancel, u.rights_lost_at IS NOT NULL AS lost, \
+     u.stale_since IS NOT NULL AS stale, u.error_class, u.error_message, \
      (extract(epoch FROM u.asked_at) * 1000000)::bigint AS asked_us, \
      (extract(epoch FROM u.asked_last_at) * 1000000)::bigint AS asked_last_us, \
      u.checks_state IS NOT DISTINCT FROM 'pending' AS checks_pending, ",
@@ -176,6 +179,7 @@ impl Run {
             sources: serde_json::from_value(row.try_get("sources").map_err(sql_error)?)
                 .map_err(|_| internal("the stored sources of a run are not sources"))?,
             cancel: row.try_get("cancel").map_err(sql_error)?,
+            lost: row.try_get("lost").map_err(sql_error)?,
             asked_us: row.try_get("asked_us").map_err(sql_error)?,
             asked_last_us: row.try_get("asked_last_us").map_err(sql_error)?,
             guard: None,
@@ -207,6 +211,15 @@ impl Run {
                     true,
                 )
             })
+    }
+
+    /// How this run ends when it was stopped for a failure and may still write. What is found out later does not replace
+    /// that failure.
+    fn stopped_unsettled(&self) -> Option<Ending<'_>> {
+        (self.cancel && self.error_class.is_some()).then(|| Ending {
+            settled: false,
+            ..self.stopped()
+        })
     }
 
     fn over(&self) -> Option<Progress> {
@@ -386,17 +399,23 @@ impl Pipelines {
     }
 
     /// Does the one step that `run` needs next.
-    async fn step(&self, run: Run, pipeline: &Row) -> Result<Progress, ApiError> {
+    async fn step(&self, mut run: Run, pipeline: &Row) -> Result<Progress, ApiError> {
         let subject = subject_of(run.org, run.ws, pipeline);
         if run.unstarted() {
-            self.begin(run, &subject).await
-        } else if run.state == "resolving" {
+            return self.begin(run, &subject).await;
+        }
+        // Stored before the engine hears of it: an owner who may act again before the stop arrives does not save it.
+        if !run.lost
+            && is_known_lost(&run, pipeline, &subject)
+            && self.ends(&run, &subject, None).await?
+        {
+            run.cancel = true;
+            run.lost = true;
+        }
+        if run.state == "resolving" {
             self.launch(run, &subject).await
         } else {
-            // Stored before the engine hears of it: an owner who may act again before the stop arrives does not save it.
-            let stop = is_known_to_end(&run, pipeline, &subject)
-                && (run.cancel || self.ends(&run, &subject, None).await?);
-            self.follow(run, &subject, stop).await
+            self.follow(run, &subject).await
         }
     }
 
@@ -893,6 +912,9 @@ impl Pipelines {
         }
         if let Some(ask) = asks::unclosed(&mut tx, now.id).await?.pop() {
             drop(tx);
+            // The engine may have begun it, and for the catalog it is under way.
+            self.may_go_on(&run, subject, ask.sent.generation.compute_id)
+                .await?;
             return self.look_for(&run, subject, &ask).await;
         }
         if let Some(last_us) = now.asked_last_us
@@ -1142,7 +1164,7 @@ impl Pipelines {
     }
 
     /// Reads what the engine's run did since, and ends the run when that one is over.
-    async fn follow(&self, run: Run, subject: &Subject, stop: bool) -> Result<Progress, ApiError> {
+    async fn follow(&self, run: Run, subject: &Subject) -> Result<Progress, ApiError> {
         let working = self.working()?;
         let id = run
             .engine_run
@@ -1159,7 +1181,7 @@ impl Pipelines {
         let read = if lost {
             Ok(None)
         } else {
-            if stop {
+            if run.cancel {
                 // Asked again at every step until the run is over, so an error here needs no answer.
                 let _ = working.runs.stop(subject, id).await;
             }
@@ -1178,7 +1200,7 @@ impl Pipelines {
                 .and_then(|engine| engine.run_as),
             _ => None,
         };
-        let mut asked = stop;
+        let mut asked = run.cancel;
         // The engine stops the whole pipeline, so asking for a run that is over could end the one after it.
         let going =
             matches!(&read, Ok(Some(engine)) if RunEnd::of_engine(&engine.status).is_none());
@@ -1190,15 +1212,12 @@ impl Pipelines {
             let _ = working.runs.stop(subject, id).await;
             asked = true;
         }
-        // The right to use the compute may be taken away during the run. Not to know is no reason to end it. An engine that
-        // does not answer may still be at work on it.
+        // An engine that does not answer may still be at work on it. One that was asked to stop may be too.
         let silent = matches!(&read, Err(e) if !refused(e));
         if let Some(generation) = run.generation
             && (going || silent)
+            && !self.may_go_on(&run, subject, generation.compute_id).await?
             && !asked
-            && let Err(why) = working.runs.may_use(subject, generation.compute_id).await
-            && refused(&why)
-            && self.ends(&run, subject, Some(&why)).await?
         {
             let _ = working.runs.stop(subject, id).await;
             asked = true;
@@ -1212,15 +1231,16 @@ impl Pipelines {
             return Ok(now.progress());
         }
         // The engine was asked without the lock, and the pipeline may have another owner since.
-        let stop = stop
-            || if matches!(read, Ok(Some(_))) {
-                is_to_end(&now, &pipeline, subject)
-            } else {
-                is_known_to_end(&now, &pipeline, subject)
-            };
-        if stop && !now.cancel && going {
+        let no_rights = if matches!(read, Ok(Some(_))) {
+            is_lost(&now, &pipeline, subject)
+        } else {
+            is_known_lost(&now, &pipeline, subject)
+        };
+        let stop = run.cancel || now.cancel || no_rights;
+        if no_rights && !now.lost && (going || silent) {
             // What follows may fail, and that must not take this back.
             to_stop(&mut tx, now.id, None, None).await?;
+            lose_rights(&mut tx, now.id).await?;
             tx.commit().await.map_err(store_error)?;
             (tx, pipeline, now) = self.relock(&run).await?;
             if now.over().is_some() || now.engine_run != run.engine_run {
@@ -1233,8 +1253,10 @@ impl Pipelines {
             Err(e) if !refused(&e) => return waits(tx, &now, COMPUTE_UNREACHABLE).await,
             // It is refused at every step from now on, and the run may still write.
             Err(e) => {
-                let class = e.class().unwrap_or(RUN_FAILED);
-                return over(tx, &now, &Ending::failed(class, e.message(), false)).await;
+                let ending = now.stopped_unsettled().unwrap_or_else(|| {
+                    Ending::failed(e.class().unwrap_or(RUN_FAILED), e.message(), false)
+                });
+                return over(tx, &now, &ending).await;
             }
         };
         let Some(engine) = engine else {
@@ -1246,6 +1268,8 @@ impl Pipelines {
                 now.stopped()
             } else if lost {
                 Ending::failed(COMPUTE_LOST, "The compute stopped during the run.", true)
+            } else if let Some(ending) = now.stopped_unsettled() {
+                ending
             } else {
                 Ending::failed(
                     RUN_LOST,
@@ -1312,17 +1336,37 @@ impl Pipelines {
             .await
             .map_err(sql_error)?;
         let (pipeline, now) = self.locked(&mut tx, run).await?;
-        let ends = is_to_end(&now, &pipeline, subject);
-        if ends {
+        let lost = is_lost(&now, &pipeline, subject);
+        if lost {
             to_stop(&mut tx, now.id, None, None).await?;
+            lose_rights(&mut tx, now.id).await?;
         }
         tx.commit().await.map_err(store_error)?;
-        Ok(ends)
+        Ok(now.cancel || lost)
     }
 
-    /// Stores that `run`, which is under way, is to stop, and says whether it is: because of `why`, or else when its
-    /// pipeline still does not work for its owner. In a transaction of its own, before the engine is told: once decided, a
-    /// run stops, also when its owner gets back what they lost or the rest of the step fails.
+    /// Whether the owner may still use the compute `compute` that `run` is on. That may be taken away during a run, also
+    /// during one that was asked to stop. When it was, this stores it as [`Self::ends`] does. Not to know is no reason to
+    /// end a run.
+    async fn may_go_on(
+        &self,
+        run: &Run,
+        subject: &Subject,
+        compute: Uuid,
+    ) -> Result<bool, ApiError> {
+        if run.lost {
+            return Ok(false);
+        }
+        match self.working()?.runs.may_use(subject, compute).await {
+            Err(why) if refused(&why) => Ok(!self.ends(run, subject, Some(&why)).await?),
+            _ => Ok(true),
+        }
+    }
+
+    /// Stores that `run`, which the engine may be at work on, lost its rights and is to stop, and says whether it did:
+    /// because of `why`, or else when its pipeline still does not work for its owner. One that was asked to stop before
+    /// keeps how it ends. In a transaction of its own, before the engine is told: once decided, a run stops and writes
+    /// nothing, also when its owner gets back what they lost or the rest of the step fails.
     async fn ends(
         &self,
         run: &Run,
@@ -1333,11 +1377,12 @@ impl Pipelines {
         if now.over().is_some() || now.engine_run != run.engine_run {
             return Ok(false);
         }
-        if why.is_none() && !is_known_to_end(&now, &pipeline, subject) {
+        if why.is_none() && !is_known_lost(&now, &pipeline, subject) {
             return Ok(false);
         }
         let class = why.map(|why| why.class().unwrap_or(OWNER_MAY_NOT_USE_COMPUTE));
         to_stop(&mut tx, now.id, class, why.map(ApiError::message)).await?;
+        lose_rights(&mut tx, now.id).await?;
         tx.commit().await.map_err(store_error)?;
         Ok(true)
     }
@@ -1521,6 +1566,19 @@ async fn to_stop(
     .map_err(sql_error)
 }
 
+/// Writes down that the run `id` has not the rights it needs. Nothing takes that back: `act_as` in platformd lets such a
+/// run write nothing, while one that somebody only stopped may finish the dataset it is at.
+async fn lose_rights(tx: &mut TenantTx, id: Uuid) -> Result<(), ApiError> {
+    sqlx::query(
+        "UPDATE updates SET rights_lost_at = now() WHERE id = $1 AND rights_lost_at IS NULL",
+    )
+    .bind(id)
+    .execute(&mut **tx)
+    .await
+    .map(drop)
+    .map_err(sql_error)
+}
+
 /// Writes down that `run` waits, and for what.
 async fn waits(mut tx: TenantTx, run: &Run, reason: &'static str) -> Result<Progress, ApiError> {
     if run.wait_reason.as_deref() != Some(reason) {
@@ -1550,15 +1608,20 @@ async fn waits(mut tx: TenantTx, run: &Run, reason: &'static str) -> Result<Prog
 /// Whether the run starts nothing more, commits nothing more and is stopped: it was cancelled, or its pipeline does not
 /// work any more for the owner that it was asked for by and that this step, which began with `subject`, works for.
 fn is_to_end(run: &Run, pipeline: &Row, subject: &Subject) -> bool {
-    run.cancel || !pipeline.works_for(run.owner) || !pipeline.works_for(Some(subject.owner))
+    run.cancel || is_lost(run, pipeline, subject)
 }
 
-/// [`is_to_end`] before the engine has answered: that nothing says yet whom the run works for does not end it.
-fn is_known_to_end(run: &Run, pipeline: &Row, subject: &Subject) -> bool {
+/// [`is_to_end`] for another reason than that it was cancelled.
+fn is_lost(run: &Run, pipeline: &Row, subject: &Subject) -> bool {
+    !pipeline.works_for(run.owner) || !pipeline.works_for(Some(subject.owner))
+}
+
+/// [`is_lost`] before the engine has answered: that nothing says yet whom the run works for does not end it.
+fn is_known_lost(run: &Run, pipeline: &Row, subject: &Subject) -> bool {
     if run.owner.is_none() && run.ran_as.is_none() {
-        run.cancel || !pipeline.works_for(Some(subject.owner))
+        !pipeline.works_for(Some(subject.owner))
     } else {
-        is_to_end(run, pipeline, subject)
+        is_lost(run, pipeline, subject)
     }
 }
 
