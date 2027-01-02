@@ -43,7 +43,7 @@ use krishiv_platform_store::records::audit::{
     AuditRecord, Object, Outcome as RecordOutcome, Party, PrincipalKind, RecordTable, write_record,
 };
 use krishiv_platform_store::records::denials::{Denial, Verdict, count_denial};
-use krishiv_platform_store::{StoreError, TenantTx};
+use krishiv_platform_store::{StoreError, TenantTx, ways_in};
 use krishiv_platform_types::{ApiError, ErrorCode, PersonId, PlatformId as _, SupportId};
 use sha2::{Digest as _, Sha256};
 use sqlx::PgConnection;
@@ -372,9 +372,13 @@ impl Accepting<'_> {
         commit(tx).await
     }
 
-    /// The organization's transaction, in which the sign-in setting is still `method`.
+    /// The organization's transaction, in which the sign-in setting is still `method` and stays so to its end: no
+    /// restricted session is opened for a method that has just changed.
     async fn begin(&self, method: &str) -> Result<TenantTx, HttpError> {
         let mut tx = organization(self.api, self.org_id).await?;
+        ways_in::hold_methods(&mut tx, self.org_id)
+            .await
+            .map_err(database)?;
         if methods(&mut tx, self.org_id).await.map_err(database)? != method {
             return Err(HttpError(ApiError::new(
                 ErrorCode::Conflict,

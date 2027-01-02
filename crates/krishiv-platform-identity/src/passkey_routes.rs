@@ -42,18 +42,19 @@ use krishiv_platform_store::{StoreError, TenantTx, ways_in};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ErrorCode, PersonId, PlatformId as _, SupportId};
 use sha2::{Digest as _, Sha256};
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::auth::{self, PasskeyChallenge, PasskeyResponse, SignIn, SignInState};
 use crate::authn::{Signed, cookie};
-use crate::credential::passkey::{self, Party, PasskeyError, SignInOutcome};
+use crate::credential::passkey::{self, OIDC_ONLY, Party, PasskeyError, SignInOutcome};
 use crate::me::{self, Enrolled, NewPasskey};
 use crate::notice_routes::credential_enrolled;
 use crate::own::{Context, second_step_not_allowed, session_ended, session_required, signed};
 use crate::routes::{
     AuthApi, Caller, action, commit, failed_sign_in, field, internal, signed_in, store_failure,
 };
-use crate::session::{self, Live, Origin};
+use crate::session::{self, Live, Origin, Stage};
 use crate::sign_in::{self, STEP_COOKIE};
 
 /// The class of `403` when the organization signs in only through its identity provider (section 6a rule 3).
@@ -331,6 +332,17 @@ async fn not_set_up(api: &AuthApi, from: &Caller, support: Option<&str>) -> Http
     }
 }
 
+/// Whether a session at `stage` may add a passkey. Under `oidc_only` an `enrol` session may not: the passkey would end
+/// it with a full session for a person whom the provider has not signed in.
+async fn passkey_allowed(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    stage: Option<Stage>,
+) -> Result<bool, sqlx::Error> {
+    let (method, allowed) = ways_in::policy(conn, org_id).await?;
+    Ok(allowed.passkey && (stage != Some(Stage::Enrol) || method != OIDC_ONLY))
+}
+
 /// `POST /api/v1/me/credentials/passkey:begin`.
 async fn register_begin(
     State(api): State<AuthApi>,
@@ -349,10 +361,9 @@ async fn register_begin(
     let mut attempt = context.attempt(&api).await?;
     let made = async {
         let tx = attempt.tx();
-        if !ways_in::allowed(tx, org_id)
+        if !passkey_allowed(tx, org_id, context.signed.stage)
             .await
             .map_err(database)?
-            .passkey
         {
             return Err(second_step_not_allowed());
         }
@@ -420,10 +431,13 @@ async fn register_finish(
     let mut attempt = context.attempt(&api).await?;
     let made = async {
         let tx = attempt.tx();
-        if !ways_in::allowed(tx, caller.org_id)
+        // The method stays as read until the full session is open.
+        ways_in::hold_methods(tx, caller.org_id)
+            .await
+            .map_err(database)?;
+        if !passkey_allowed(tx, caller.org_id, Some(stage))
             .await
             .map_err(database)?
-            .passkey
         {
             return Err(second_step_not_allowed());
         }

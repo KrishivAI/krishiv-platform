@@ -11344,7 +11344,7 @@ export interface components {
             email: components["schemas"]["EmailResult"];
             /**
              * Format: date-time
-             * @description When it ends (RFC 3339), 7 days on.
+             * @description When it ends (RFC 3339): an invitation 7 days on, a reset 24 hours on.
              */
             expires_at: string;
             /** @description The page that takes it. */

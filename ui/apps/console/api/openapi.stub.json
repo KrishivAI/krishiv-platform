@@ -33410,7 +33410,7 @@
             "description": "What happened to the email with the link."
           },
           "expires_at": {
-            "description": "When it ends (RFC 3339), 7 days on.",
+            "description": "When it ends (RFC 3339): an invitation 7 days on, a reset 24 hours on.",
             "format": "date-time",
             "type": "string"
           },

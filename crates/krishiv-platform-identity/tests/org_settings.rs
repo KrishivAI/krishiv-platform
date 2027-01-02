@@ -636,6 +636,88 @@ async fn a_change_to_methods_without_passwords_uses_up_the_second_step_codes() -
     Ok(())
 }
 
+/// A change of the method ends every `enrol` session of the organization, whoever's it is; the same value again ends
+/// none, and full sessions stay.
+#[tokio::test]
+async fn a_new_sign_in_method_ends_the_enrolment_sessions() -> TestResult {
+    let world = World::new().await?;
+    let token = world.token(&world.a, TokenScope::Write).await?;
+    world.code_and_passkey(&world.a).await?;
+    let mut admin = world.db.connect_admin().await?;
+    // `oidc_only` asks that an admin can sign in with the provider.
+    for sql in [
+        "INSERT INTO oidc_providers (org_id, id, name, issuer, client_id, client_secret_ref, enabled) \
+         VALUES ($1, $2, 'IdP', 'https://idp.example.com', 'client', 'env:OIDC', true)",
+        "INSERT INTO oidc_subjects (org_id, issuer, subject, principal_id) \
+         VALUES ($1, 'https://idp.example.com', 'asha', $2)",
+    ] {
+        sqlx::query(sql)
+            .bind(world.a.id)
+            .bind(world.a.asha)
+            .execute(&mut admin)
+            .await?;
+    }
+    // An invited person, one with an open reset link, and one whose link is used up; another organization's person.
+    let invited = world.coded("invited", "invite", false).await?;
+    let reset = world.coded("reset", "reset", false).await?;
+    let started = world.coded("started", "reset", true).await?;
+    sqlx::query("UPDATE invitations SET used_at = now() WHERE org_id = $1 AND principal_id = $2")
+        .bind(world.a.id)
+        .bind(started)
+        .execute(&mut admin)
+        .await?;
+    let people = [
+        (world.a.id, invited),
+        (world.a.id, reset),
+        (world.a.id, started),
+        (world.b.id, world.b.asha),
+    ];
+    for (from, to, left) in [
+        ("password_and_second_step", "password_and_second_step", 1),
+        ("password_and_second_step", "passkey_only", 0),
+        ("passkey_only", "passkey_only", 1),
+        ("passkey_only", "oidc_only", 0),
+        ("oidc_only", "oidc_only", 1),
+        ("oidc_only", "password_and_second_step", 0),
+    ] {
+        sqlx::query("DELETE FROM sessions")
+            .execute(&mut admin)
+            .await?;
+        for (org, person) in people {
+            for stage in ["enrol", "full"] {
+                sqlx::query(
+                    "INSERT INTO sessions (org_id, id, hash, principal_id, stage, expires_at) \
+                     VALUES ($1, gen_random_uuid(), sha256(uuid_send(gen_random_uuid())), $2, $3, \
+                             now() + interval '1 hour')",
+                )
+                .bind(org)
+                .bind(person)
+                .bind(stage)
+                .execute(&mut admin)
+                .await?;
+            }
+        }
+        let value = Some(json!({ "value": to }));
+        let set = world
+            .call(&token, "PUT", "sign_in.methods", None, value)
+            .await?;
+        assert_eq!(set.status, StatusCode::OK, "{}", set.body);
+        for (org, person) in people {
+            let found: (i64, i64) = sqlx::query_as(
+                "SELECT count(*) FILTER (WHERE stage = 'enrol'), count(*) FILTER (WHERE stage = 'full') \
+                 FROM sessions WHERE org_id = $1 AND principal_id = $2",
+            )
+            .bind(org)
+            .bind(person)
+            .fetch_one(&mut admin)
+            .await?;
+            let left = if org == world.a.id { left } else { 1 };
+            assert_eq!(found, (left, 1), "{from} to {to}: {person}");
+        }
+    }
+    Ok(())
+}
+
 /// The delete of an admin's only passkey is not committed yet when `passkey_only` is asked for: the change waits
 /// for it, sees the passkey gone and is refused.
 #[tokio::test]

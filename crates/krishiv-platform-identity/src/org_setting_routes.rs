@@ -42,6 +42,12 @@
 //! subject of an enabled provider (`oidc_only`). `details.admins` names each (`{id, name}`); nothing changes. A `PUT`
 //! of `sign_in.second_steps` takes the same locks and is refused the same way under `password_and_second_step`.
 //!
+//! **A new sign-in method starts enrolments again.** A `PUT` that changes `sign_in.methods` ends the `enrol` sessions
+//! of the whole organization in its transaction, under the lock above: each was opened for the earlier method. The
+//! same value again ends none, and full sessions stay. A sign-in, an accepted link and the end of an enrolment hold
+//! the lock shared ([`krishiv_platform_store::ways_in::hold_methods`]), so none of them acts on the earlier method
+//! after the change.
+//!
 //! **Who.** An organization admin (each entry asks the role; the router's access check decides it). A change by a
 //! token needs scope `write`. A change writes `org_setting.set` (object `org_setting`, its id and name the key;
 //! details the value and the new version) in the transaction of the row.
@@ -345,9 +351,11 @@ async fn put(
     let mut attempt = context.attempt(&api).await?;
     let made = async {
         let tx = attempt.tx();
+        let mut new_method = false;
         if key == SIGN_IN_METHODS {
             ways_in::lock_admins(tx, org_id).await.map_err(db)?;
             let methods = body.value.as_str().unwrap_or(METHODS[0]);
+            new_method = ways_in::methods(tx, org_id).await.map_err(db)? != methods;
             let admins: Vec<AdminRef> = ways_in::without(tx, org_id, methods, None)
                 .await
                 .map_err(db)?
@@ -406,6 +414,11 @@ async fn put(
         let (version, set_at) = written.ok_or_else(|| HttpError(ApiError::stale_version()))?;
         if key == SIGN_IN_METHODS && body.value.as_str() != Some(ways_in::DEFAULT_METHODS) {
             crate::invitation::void_second_step(tx, org_id)
+                .await
+                .map_err(db)?;
+        }
+        if new_method {
+            crate::session::end_every_enrol(tx, org_id)
                 .await
                 .map_err(db)?;
         }

@@ -14,7 +14,9 @@
 //!
 //! A reset of only the second step reads the method and then makes a code for it, so it holds the advisory lock shared
 //! ([`hold_methods`]), after the admin bindings and before the person's row, as a grant does: a change of the method
-//! sees its code, or it reads the new method.
+//! sees its code, or it reads the new method. A password sign-in, an accepted invitation or reset link and the end of
+//! an enrolment hold it the same way, first in their transaction: a change of the method ends the `enrol` session they
+//! opened, or they read the new method.
 //!
 //! **A way in** is a passkey, or a password with a one-time code, or a password inside the enrolment window
 //! (`password_and_second_step`, where a passkey or a code counts only if `sign_in.second_steps` allows it); a passkey (`passkey_only`); a subject of an enabled provider (`oidc_only`).
