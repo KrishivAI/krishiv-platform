@@ -169,6 +169,18 @@ impl RoleCheck {
         Ok(standing(&facts))
     }
 
+    /// Whether the caller is an active principal that belongs to `workspace_id`, a live workspace: a member of it, itself
+    /// or through an active team, or the holder of a role there. An organization admin is asked like anyone else: to
+    /// manage a workspace is not to be in it ([`Standing::Admin`] does not tell the two apart).
+    ///
+    /// # Errors
+    ///
+    /// A store failure.
+    pub async fn belongs(&self, caller: &Caller, workspace_id: Uuid) -> Result<bool, StoreError> {
+        let facts = self.facts(caller, Some(workspace_id), None).await?;
+        Ok(belongs(&facts))
+    }
+
     async fn facts(
         &self,
         caller: &Caller,
@@ -329,12 +341,17 @@ fn is_workspace_admin(facts: &Facts) -> bool {
     facts.active && facts.live && facts.roles.contains(&WsRole::Admin)
 }
 
+/// [`RoleCheck::belongs`] over what was read.
+fn belongs(facts: &Facts) -> bool {
+    facts.active && facts.live && (facts.member || !facts.roles.is_empty())
+}
+
 fn standing(facts: &Facts) -> Standing {
     if !facts.active || !facts.live {
         Standing::Gone
     } else if facts.org_admin || is_workspace_admin(facts) {
         Standing::Admin
-    } else if facts.member || !facts.roles.is_empty() {
+    } else if belongs(facts) {
         Standing::Member
     } else {
         Standing::Gone
@@ -517,6 +534,23 @@ mod tests {
         let mut deleted = facts(true, false, &[]);
         deleted.live = false;
         assert_eq!(on(&deleted), Outcome::Hidden);
+    }
+
+    #[test]
+    fn an_organization_admin_belongs_to_a_workspace_by_membership_or_a_role_only() {
+        for org_admin in [false, true] {
+            assert!(!belongs(&facts(org_admin, false, &[])));
+            assert!(belongs(&facts(org_admin, false, &[WsRole::Viewer])));
+            let member = facts(org_admin, true, &[]);
+            assert!(belongs(&member));
+            let mut inactive = member.clone();
+            inactive.active = false;
+            assert!(!belongs(&inactive));
+            let mut deleted = member;
+            deleted.live = false;
+            assert!(!belongs(&deleted));
+        }
+        assert_eq!(standing(&facts(true, false, &[])), Standing::Admin);
     }
 
     #[test]

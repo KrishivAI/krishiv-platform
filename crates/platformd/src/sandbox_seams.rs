@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use jiff::Timestamp;
 
-use krishiv_platform_access::decide::{RoleCheck, Standing};
+use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_api::sandboxes::{RequestedBy, SandboxKey};
 use krishiv_platform_api::workspace_token::{JobAttempt, SandboxRun, Subject};
 use krishiv_platform_api::{Caller, store_cause};
@@ -48,7 +48,7 @@ const SESSIONS: SessionLimits = SessionLimits {
 
 /// The rights of the owner of a sandbox, read from the store each time.
 ///
-/// The owner must be active and still in the workspace. The owner of a session that has a compute must also still hold
+/// The owner must be active and still in the workspace, an organization admin too. The owner of a session that has a compute must also still hold
 /// `USE` on it, and the owner of a task `RUN`, as the placement of its run asked: on the compute it has **now**, as a
 /// right lost on an earlier one ends nothing.
 pub(crate) struct OwnerRights {
@@ -89,9 +89,10 @@ impl OwnerRights {
             org_id: key.org.as_uuid(),
             principal_id: owner,
         };
-        match self.check.standing(&caller, workspace).await {
-            Ok(Standing::Member | Standing::Admin) => {}
-            Ok(Standing::Gone) => return Err(IdentityError::Refused),
+        // Asked first, and not as a part of the rights below: those count an organization admin into every workspace.
+        match self.check.belongs(&caller, workspace).await {
+            Ok(true) => {}
+            Ok(false) => return Err(IdentityError::Refused),
             Err(error) => return Err(undecided(&store_cause(&error))),
         }
         let Some(compute) = compute else {
@@ -614,6 +615,65 @@ mod tests {
             Ok(()),
             "still a member"
         );
+        Ok(())
+    }
+
+    /// The workspace is left, whatever else the person still has there: the compute itself, or a team's grants.
+    #[tokio::test]
+    async fn an_organization_admin_who_left_the_workspace_has_no_sandbox_any_more() -> TestResult {
+        const OWNS: &[&str] = &[
+            "UPDATE computes SET owner_principal = $3 WHERE org_id = $1 AND workspace_id = $2 AND kind = 'shared'",
+        ];
+        const TEAM: [&str; 2] = [
+            "INSERT INTO principals (org_id, id, kind, name, name_key) \
+             SELECT $1, '00000000-0000-0000-0000-000000000009', 'team', 't', 't' \
+             WHERE $2::uuid IS NOT NULL AND $3::uuid IS NOT NULL",
+            "INSERT INTO team_members (org_id, team_id, principal_id) \
+             SELECT $1, '00000000-0000-0000-0000-000000000009', $3 WHERE $2::uuid IS NOT NULL",
+        ];
+        const ON_COMPUTE: &[&str] = &[
+            TEAM[0],
+            TEAM[1],
+            "INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, granted_by) \
+             VALUES ($1, $2, gen_random_uuid(), 'compute', '00000000-0000-0000-0000-000000000001', 'RUN', '', \
+                     '00000000-0000-0000-0000-000000000009', $3)",
+        ];
+        const ON_WORKSPACE: &[&str] = &[
+            TEAM[0],
+            TEAM[1],
+            "INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, granted_by) \
+             VALUES ($1, $2, gen_random_uuid(), 'workspace', $2::text, 'RUN', '', \
+                     '00000000-0000-0000-0000-000000000009', $3)",
+        ];
+        for (holds, tasks) in [
+            (OWNS, &[SHARED][..]),
+            (ON_COMPUTE, &[SHARED][..]),
+            (ON_WORKSPACE, &[SHARED, OWN][..]),
+        ] {
+            let w = world().await?;
+            w.computes().await?;
+            w.run(
+                "INSERT INTO org_role_bindings (org_id, principal_id, role, bound_by) \
+                 SELECT $1, $3, 'org_admin', $3 WHERE $2::uuid IS NOT NULL",
+            )
+            .await?;
+            for sql in holds {
+                w.run(sql).await?;
+            }
+            let owners = OwnerRights::new(&w.db.store, Arc::new(SystemClock));
+            for id in tasks {
+                assert_eq!(w.task(id).await?, Ok(()), "a member: {id}");
+            }
+            w.run("DELETE FROM workspace_members WHERE org_id = $1 AND workspace_id = $2 AND principal_id = $3")
+                .await?;
+            for id in tasks {
+                assert_eq!(w.task(id).await?, Err(IdentityError::Refused), "{id}");
+            }
+            for profile in [Profile::Session, Profile::Task] {
+                let may = owners.decide(&w.key, w.asha, profile, None).await;
+                assert_eq!(may, Err(IdentityError::Refused), "{profile:?}");
+            }
+        }
         Ok(())
     }
 
