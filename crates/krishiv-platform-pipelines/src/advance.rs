@@ -1030,7 +1030,18 @@ impl Pipelines {
         match answer {
             Ok(Answer::Run(engine)) => {
                 asks::started(&mut tx, now.pipeline, token, &engine).await?;
-                under_way(tx, &now, &engine).await
+                under_way(&mut tx, &now, &engine).await?;
+                // The id of the engine's run must stay, whatever fails after this.
+                tx.commit().await.map_err(store_error)?;
+                let Some(end) = RunEnd::of_engine(&engine.status) else {
+                    return Ok(Progress::Running);
+                };
+                let (tx, pipeline, now) = self.relock(run).await?;
+                if now.over().is_some() || now.engine_run.as_ref() != Some(&engine.run_id) {
+                    return Ok(now.progress());
+                }
+                let stop = is_to_end(&now, &pipeline, subject);
+                self.ended(tx, &now, &pipeline, &engine, end, stop).await
             }
             Ok(Answer::Refused(e)) => {
                 asks::close(&mut tx, now.pipeline, token, Closed::Refused).await?;
@@ -1131,7 +1142,15 @@ impl Pipelines {
         match found {
             Ok(Found::Run(engine)) => {
                 asks::started(&mut tx, now.pipeline, sent.token, &engine).await?;
-                under_way(tx, &now, &engine).await
+                under_way(&mut tx, &now, &engine).await?;
+                let Some(end) = RunEnd::of_engine(&engine.status) else {
+                    tx.commit().await.map_err(store_error)?;
+                    return Ok(Progress::Running);
+                };
+                // Stored with it: the next read may get no answer, and the run would end as one without its rights.
+                let (pipeline, now) = self.locked(&mut tx, run).await?;
+                let stop = is_to_end(&now, &pipeline, subject);
+                self.ended(tx, &now, &pipeline, &engine, end, stop).await
             }
             Ok(Found::Never) => {
                 if !ask.stop_counts(asks::unproven(&mut tx, now.pipeline).await?) {
@@ -1284,9 +1303,9 @@ impl Pipelines {
             };
             return over(tx, &now, &ending).await;
         };
-        datasets(&mut tx, &now, &engine.datasets).await?;
-        self.tell_lineage(&mut tx, &now, &pipeline).await?;
         let Some(end) = RunEnd::of_engine(&engine.status) else {
+            datasets(&mut tx, &now, &engine.datasets).await?;
+            self.tell_lineage(&mut tx, &now, &pipeline).await?;
             if now.wait_reason.is_some() {
                 sqlx::query("UPDATE updates SET wait_reason = NULL WHERE id = $1")
                     .bind(now.id)
@@ -1301,9 +1320,24 @@ impl Pipelines {
             }
             return Ok(Progress::Running);
         };
-        asks::close_run(&mut tx, now.id, id, Closed::Ended).await?;
+        self.ended(tx, &now, &pipeline, &engine, end, stop).await
+    }
+
+    /// Ends `now`, whose run `engine` is over as `end` in the engine. `stop`: it was to stop, or has lost its rights.
+    async fn ended(
+        &self,
+        mut tx: TenantTx,
+        now: &Run,
+        pipeline: &Row,
+        engine: &EngineRun,
+        end: RunEnd,
+        stop: bool,
+    ) -> Result<Progress, ApiError> {
+        datasets(&mut tx, now, &engine.datasets).await?;
+        self.tell_lineage(&mut tx, now, pipeline).await?;
+        asks::close_run(&mut tx, now.id, &engine.run_id, Closed::Ended).await?;
         if end == RunEnd::Failed && now.stale && !stop && !now.cancel {
-            return again(tx, &now).await;
+            return again(tx, now).await;
         }
         let ending = if stop || now.cancel || now.job_run.is_some() || end == RunEnd::Failed {
             None
@@ -1321,9 +1355,9 @@ impl Pipelines {
             // It was stopped for a failure, and the engine may have been done before it heard of that.
             now.stopped()
         } else {
-            ending_of(end, &engine)
+            ending_of(end, engine)
         };
-        over(tx, &now, &ending).await
+        over(tx, now, &ending).await
     }
 
     /// Stores that the engine runs `run` as `who`, and says whether the run is to end now. In a transaction of its own:
@@ -1531,7 +1565,7 @@ pub(crate) fn replaced() -> ApiError {
 }
 
 /// Writes down that the engine carries out `run`, as its run `engine`.
-async fn under_way(mut tx: TenantTx, run: &Run, engine: &EngineRun) -> Result<Progress, ApiError> {
+async fn under_way(tx: &mut TenantTx, run: &Run, engine: &EngineRun) -> Result<(), ApiError> {
     sqlx::query(
         "UPDATE updates SET state = 'running', wait_reason = NULL, engine_run_id = $2, compute_id = $3, \
          compute_generation = $4, run_as = $5, started_at = now() WHERE id = $1",
@@ -1541,13 +1575,11 @@ async fn under_way(mut tx: TenantTx, run: &Run, engine: &EngineRun) -> Result<Pr
     .bind(engine.generation.map(|g| g.compute_id))
     .bind(engine.generation.map(|g| g.number))
     .bind(&engine.run_as)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await
     .map_err(sql_error)?;
-    emptied(&mut tx, run.pipeline, &run.asked.full_refresh).await?;
-    event(&mut tx, run.key(), "started", None, &json!({})).await?;
-    tx.commit().await.map_err(store_error)?;
-    Ok(Progress::Running)
+    emptied(tx, run.pipeline, &run.asked.full_refresh).await?;
+    event(tx, run.key(), "started", None, &json!({})).await
 }
 
 /// Writes down that the run `id` is to stop, and the failure it is stopped for. The first who asks decides that.

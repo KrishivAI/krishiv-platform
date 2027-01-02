@@ -93,8 +93,7 @@ async fn a_short_run_that_ended_before_it_was_found_is_not_run_twice() -> Fallib
     let job_run = asked_in_vain(&it).await?;
     it.work.lands(0)?;
     it.work.says(0, "SUCCEEDED", vec![committed()])?;
-    assert_eq!(it.step(job_run).await?, Progress::Running, "found");
-    assert_eq!(it.step(job_run).await?, COMPLETED);
+    assert_eq!(it.step(job_run).await?, COMPLETED, "found, and over");
     assert_eq!(sent(&it), [1]);
     Ok(())
 }

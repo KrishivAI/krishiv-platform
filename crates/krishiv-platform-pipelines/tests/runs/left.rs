@@ -299,10 +299,23 @@ async fn a_start_without_an_answer_keeps_the_end_it_had_before_the_loss() -> Fal
     assert_eq!(it.step(job_run).await?, UNCONFIRMED, "no answer");
     it.work.says(0, "SUCCEEDED", vec![committed()])?;
     it.work.shop().no_right = Some(ErrorCode::Conflict);
-    assert_eq!(it.step(job_run).await?, Progress::Running, "found");
-    assert_eq!(it.last("lost").await?, "false");
+    // At once: were the end left to the next read, one without an answer would store the loss first.
+    it.work.shop().misses = true;
     assert_eq!(it.step(job_run).await?, COMPLETED);
+    assert_eq!(it.last("lost").await?, "false");
+    assert_eq!(it.last("settled").await?, "true");
     assert_eq!(it.datasets().await?, ["orders completed"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_that_is_over_when_its_start_is_answered_ends_at_once() -> Fallible {
+    let it = Running::new().await?;
+    let job_run = it.queued().await?;
+    assert_eq!(it.step(job_run).await?, Progress::Running, "resolved");
+    it.work.shop().quick = true;
+    assert_eq!(it.step(job_run).await?, COMPLETED);
+    assert_eq!(it.last("settled").await?, "true");
     Ok(())
 }
 
@@ -341,6 +354,37 @@ async fn a_loss_is_stored_while_the_engine_keeps_back_what_became_of_a_start() -
     assert_eq!(it.step(job_run).await?, waits);
     assert_eq!(it.last("lost").await?, "true");
     assert_eq!(it.work.shop().asks.len(), 1, "it is not sent again");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_loss_is_stored_however_long_the_platform_takes_to_find_it() -> Fallible {
+    let mut it = Running::new().await?;
+    it.pipelines = it.pipelines.with_engine_answers_within(SOON);
+    let job_run = it.started().await?;
+    it.work.shop().thinks = SOON * 3;
+    it.work.shop().no_right = Some(ErrorCode::Conflict);
+    assert_eq!(it.step(job_run).await?, Progress::Running);
+    assert_eq!(it.last("lost").await?, "true");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_start_on_a_stopped_compute_is_settled_while_the_engine_keeps_its_runs_back() -> Fallible
+{
+    let mut it = Running::new().await?;
+    it.pipelines = it.pipelines.with_engine_answers_within(SOON);
+    let job_run = it.queued().await?;
+    assert_eq!(it.step(job_run).await?, Progress::Running, "resolved");
+    it.work.shop().late = true;
+    assert_eq!(it.step(job_run).await?, UNCONFIRMED, "no answer");
+    cancel(&it, job_run).await?;
+    it.work.shop().hangs = Some("find");
+    let waits = Progress::Waiting("compute_unreachable");
+    assert_eq!(it.step(job_run).await?, waits, "it may still begin");
+    it.work.shop().stopped = true;
+    assert_eq!(it.step(job_run).await?, CANCELLED);
+    assert_eq!(it.last("settled").await?, "true");
     Ok(())
 }
 

@@ -88,6 +88,10 @@ struct Shop {
     unreachable: bool,
     /// The engine takes this call, and never answers it.
     hangs: Option<&'static str>,
+    /// How long the question whether the owner may use the compute takes.
+    thinks: std::time::Duration,
+    /// The engine is done with a run before it answers the start.
+    quick: bool,
     /// The class the engine refuses to read a run with.
     unread: Option<&'static str>,
     /// The compute of every run is confirmed as stopped.
@@ -156,6 +160,9 @@ impl Work {
         if shop.silent {
             run.run_as = None;
         }
+        if shop.quick {
+            run.status = "SUCCEEDED".to_owned();
+        }
         if shop.lost {
             return Err(no_answer());
         }
@@ -213,6 +220,8 @@ impl Runs for Work {
 
     fn may_use<'a>(&'a self, _subject: &'a Subject, _compute: Uuid) -> SeamFuture<'a, ()> {
         Box::pin(async {
+            let thinks = self.shop().thinks;
+            tokio::time::sleep(thinks).await;
             self.shop().no_right.map_or(Ok(()), |code| {
                 Err(ApiError::new(code, "May the owner use it?")
                     .with_class(OWNER_MAY_NOT_USE_COMPUTE, None))

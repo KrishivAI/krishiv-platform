@@ -46,8 +46,13 @@ use crate::statement_access::DecisionStatements;
 /// How many of a pipeline's newest runs are searched for one whose start was not answered.
 const NEWEST: i32 = 10;
 
-/// How long an engine may take to say that it can take a run: half of what the whole start is given.
+/// How long an engine may take to say that it can take a run. This and the next two together stay below what the
+/// pipelines module gives a whole start.
 const READY: Duration = Duration::from_secs(15);
+/// How long it may take to start the run and name it.
+const BEGIN: Duration = Duration::from_secs(15);
+/// How long it may take to say what it knows of the run it has just named, which the start can do without.
+const FIRST_READ: Duration = Duration::from_secs(5);
 
 /// How the engine names a run that the platform started for the pipeline's owner.
 const BY_PLATFORM: &str = "admin";
@@ -498,34 +503,45 @@ impl EngineRuns {
             Ok(Err(error)) => return Ok(not_started(error)),
             Err(_) => return Ok(not_started(no_engine())),
         };
-        let started = client
-            .run_pipeline(RunPipelineRequest {
-                pipeline_id: id.clone(),
-                refresh: ask.datasets.clone(),
-                full_refresh: ask.full_refresh.clone(),
-                full_refresh_all: false,
-                request_id: ask.request_id.to_string(),
-            })
-            .await;
+        let start = client.run_pipeline(RunPipelineRequest {
+            pipeline_id: id.clone(),
+            refresh: ask.datasets.clone(),
+            full_refresh: ask.full_refresh.clone(),
+            full_refresh_all: false,
+            request_id: ask.request_id.to_string(),
+        });
+        let started = tokio::time::timeout(BEGIN, start)
+            .await
+            .map_err(|_| no_engine())?;
         let run_id = match started {
             Ok(run_id) => run_id,
             Err(error) if refused_unlogged(&error) => return Ok(not_started(call_error(error))),
             Err(error) => return Err(call_error(error)),
         };
-        // The run is under way whatever this read says: its id must reach the caller.
-        let run = match client.pipeline_run(&id, &run_id).await {
-            Ok(Some(run)) => engine_run(run, Some(ask.generation), now_us()),
-            Ok(None) | Err(_) => EngineRun {
-                run_id,
-                status: "queued".to_owned(),
-                run_as: None,
-                generation: Some(ask.generation),
-                error_class: None,
-                error_message: None,
-                datasets: Vec::new(),
-            },
-        };
+        let read = client.pipeline_run(&id, &run_id);
+        let run = first_read(read, run_id.clone(), ask.generation).await;
         Ok(Answer::Run(Box::new(run)))
+    }
+}
+
+/// The run `run_id` that the engine has just named, as `read` shows it. It is under way whatever that says or whether it
+/// answers at all: its id must reach the caller.
+async fn first_read(
+    read: impl Future<Output = Result<Option<PipelineRun>, CallError>>,
+    run_id: String,
+    generation: Generation,
+) -> EngineRun {
+    match tokio::time::timeout(FIRST_READ, read).await {
+        Ok(Ok(Some(run))) => engine_run(run, Some(generation), now_us()),
+        Ok(Ok(None) | Err(_)) | Err(_) => EngineRun {
+            run_id,
+            status: "queued".to_owned(),
+            run_as: None,
+            generation: Some(generation),
+            error_class: None,
+            error_message: None,
+            datasets: Vec::new(),
+        },
     }
 }
 
@@ -820,6 +836,18 @@ mod tests {
             nanos: 5_000,
         };
         assert_eq!(times(run(Some(ended))), [Some(2_000_005), None, None]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_run_that_the_engine_named_keeps_its_id_when_its_first_read_gets_no_answer() {
+        let generation = Generation {
+            compute_id: Uuid::from_u128(7),
+            number: 1,
+        };
+        let run = first_read(std::future::pending(), "r-1".to_owned(), generation).await;
+        assert_eq!(run.run_id, "r-1");
+        assert_eq!(run.generation, Some(generation));
+        assert!(RunEnd::of_engine(&run.status).is_none(), "{}", run.status);
     }
 
     #[test]
