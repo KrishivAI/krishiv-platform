@@ -17,6 +17,17 @@ function fake(
   };
 }
 
+it("a request that changes a source or a live table carries a key, so that a second try does nothing twice", () => {
+  for (const path of [
+    "w/{ws}/connections/{con}:cdc-check",
+    "w/{ws}/cdc/slots/{slot}:drop",
+    "w/{ws}/ingest/streams/{stream}:detach",
+    "w/{ws}/ingest/streams/{stream}:resync",
+    "w/{ws}/resync-requests/{resync}:confirm",
+  ])
+    expect(IDEMPOTENT_OPERATIONS.has(`POST /api/v1/${path}`), path).toBe(true);
+});
+
 describe("api client", () => {
   it("sends the CSRF header and returns typed data", async () => {
     const seen: Request[] = [];

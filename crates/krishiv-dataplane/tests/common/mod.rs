@@ -7,12 +7,18 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use krishiv_platform_kernel_relay::{KeyList, TicketKeys};
+use krishiv_platform_types::{FileId, PlatformId as _};
 use p256::ecdsa::signature::Signer as _;
 use p256::ecdsa::{Signature, SigningKey};
 use serde_json::{Value, json};
 
 /// The notebook every ticket is for.
 pub(crate) const FILE: &str = "0190a000-0000-7000-8000-0000000000f1";
+
+/// [`FILE`] as the console writes it in a path.
+pub(crate) fn file_id() -> String {
+    FileId::from_uuid(FILE.parse().expect("a uuid")).to_string()
+}
 /// A kernel.
 pub(crate) const KERNEL: &str = "0190a000-0000-7000-8000-0000000000e1";
 /// The key's id.

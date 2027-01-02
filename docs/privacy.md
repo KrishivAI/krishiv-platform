@@ -13,7 +13,7 @@ addresses that the install, an admin or a user of the platform gave it.
 | Goes to | What sends it there |
 |---|---|
 | Database | The addresses in the files that `KRISHIV_DATABASE_APP_URL_FILE` and the other `KRISHIV_DATABASE_*_URL_FILE` settings name. The platform keeps its own data there. |
-| Object store | `KRISHIV_OBJECT_STORE_URL`. The files of volumes. A browser reaches the store at `KRISHIV_OBJECT_STORE_PUBLIC_URL`, if that is set. |
+| Object store | `KRISHIV_OBJECT_STORE_URL`. The files of volumes. A browser reaches the store at `KRISHIV_OBJECT_STORE_PUBLIC_URL`, if that is set. The program that serves a compute's notebooks reads a notebook with a signed address that `platformd` gives it. |
 | Computes | A compute that someone starts. The platform sends it statements and reads their results. A compute is a process beside the platform, or a Pod if the platform runs computes on Kubernetes. |
 | Identity provider | An admin adds an OpenID Connect provider ([Single sign-on](reference/identity/index.md#single-sign-on)). The platform asks it for its keys and exchanges sign-in codes. |
 | An organization's mail server | An admin sets one ([Invitations by email](console/admin.md#invitations-by-email)). The platform hands it invitations, the sign-in resets that an admin asks to email, and the admin's test email: a name, an address and a one-use link. |
@@ -21,7 +21,7 @@ addresses that the install, an admin or a user of the platform gave it.
 | Kubernetes API | `KRISHIV_COMPUTES_KUBERNETES_NAMESPACE`. The API server of the cluster the platform runs in. |
 | The platform's own programs | The programs of one install call each other, on other machines if the install puts them there: a router and the collector beside a compute call `platformd` over TLS, and the sandbox manager calls its agents. |
 | A customer's PostgreSQL server | *(design)* A PostgreSQL server that someone registers. This version has no way to register one, so it connects to none. |
-| Webhooks | *(design)* An address that someone adds for events. This version refuses to add one, so it sends none. |
+| Webhooks | An address that a workspace's admin adds for events. It gets the events of the types that webhook asks for. Without a webhook, nothing is sent. |
 | Hosts a sandbox may reach | *(design)* The host names an admin allows for sandboxes. This version starts no sandboxes. |
 
 A name in an address is looked up with the machine's own name server.

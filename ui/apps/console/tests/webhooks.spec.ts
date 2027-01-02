@@ -62,14 +62,13 @@ test("the list shows where each webhook sends, what it sends and why the server 
   await expect(row(page, "audit_feed")).toContainText("Its owner is no longer an active member");
 });
 
-test("the workspace's settings offer no way to the page while no webhook can be made", async ({ page }) => {
-  // `WEBHOOKS_SERVED` (src/lib/webhooks/served.ts) is false until the server can make one; then the link comes back.
+test("the workspace's settings link to the page", async ({ page }) => {
   await page.clock.setFixedTime(new Date(NOW));
   const stubs = await stubApi(page);
   await page.goto("/w/acme/settings");
   await stubs.settled();
   await expect(page.getByRole("heading", { name: "Settings", level: 1 })).toBeVisible();
-  await expect(page.getByRole("main").getByRole("link", { name: "Webhooks" })).toHaveCount(0);
+  await expect(page.getByRole("main").getByRole("link", { name: "Webhooks" })).toBeVisible();
 });
 
 test("a new webhook's signing secret is shown until Done, and then is nowhere", async ({ page }) => {

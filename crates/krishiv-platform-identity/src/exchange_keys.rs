@@ -27,7 +27,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use axum::http::HeaderValue;
 use axum::http::header::ACCEPT;
 use jiff::Timestamp;
-use krishiv_platform_outbound::{Client, Egress, Limits, OutboundError, Request, Rules};
+use krishiv_platform_outbound::{Client, Egress, Http, Limits, OutboundError, Request, Rules};
 use krishiv_platform_types::clock::Clock;
 use serde_json::Value;
 
@@ -131,7 +131,7 @@ impl OutboundExchangeKeys {
     pub fn for_install(egress: Egress, clock: Arc<dyn Clock>) -> Result<Self, OutboundError> {
         let rules = Rules {
             egress,
-            allow_http: false,
+            http: Http::Never,
         };
         // A customer's identity provider may have nothing newer than TLS 1.2.
         let client = Client::with_tls12(rules, Limits::default())?;
