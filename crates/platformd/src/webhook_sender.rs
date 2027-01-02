@@ -11,21 +11,29 @@
 //! admin of the workspace (its own or the organization's): no per-object decision exists for an event yet, so a
 //! member's endpoint is passed over. An owner who was deactivated or left pauses the endpoint (`owner_gone`).
 //!
-//! **Not composed into `serve` yet.** It needs a [`SigningSecrets`] over the secrets store, which does not exist,
-//! and one sender per install at a time (two would each send every event).
+//! **One sender per install.** [`Sender::run`] passes while it holds a lock of a database session; the other copies
+//! of the process ask for the lock again every [`TICK`].
+//! A pass asks for its lock every 2 seconds and waits at most 2 seconds for the answer; once it knows that the lock
+//! is lost, it begins no `POST` any more. Until then, up to 4 seconds, another copy can send the same event, with the
+//! same id. Each attempt is then recorded under a number of its own, and one that succeeded ends the event, also when
+//! the other failed. A connection that is being made when the loss is noticed is closed without its `POST`; only a
+//! `POST` that was already being written still goes out.
 
 use std::collections::VecDeque;
 use std::fmt;
 use std::future::Future;
-use std::pin::Pin;
+use std::pin::{Pin, pin};
 use std::sync::Arc;
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use krishiv_platform_access::decide::{RoleCheck, Standing};
 use krishiv_platform_http::caller::Caller;
 use krishiv_platform_outbound::{Client, Request, webhook};
-use krishiv_platform_store::outbox::Event;
-use krishiv_platform_store::webhooks::{self, Attempt, Endpoint, Halt};
+use krishiv_platform_store::SessionLock;
+use krishiv_platform_store::listen::Wakes;
+use krishiv_platform_store::outbox::{Event, STAMPED};
+use krishiv_platform_store::webhooks::{self, Attempt, Endpoint, Halt, Outcome};
 use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_types::{
     AccessRequestId, OrgId, PlatformId as _, Secret, TableId, WorkspaceId,
@@ -33,6 +41,7 @@ use krishiv_platform_types::{
 use tokio::task::JoinSet;
 
 use crate::log_text::log_error;
+use crate::serve::log;
 
 /// The most endpoints sent to at a time.
 pub const CONCURRENT: usize = 8;
@@ -40,10 +49,26 @@ pub const CONCURRENT: usize = 8;
 /// The most events read for one endpoint in a pass.
 pub const BATCH: u32 = 100;
 
-/// The signing secrets of an endpoint could not be opened. It never carries a secret.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("the endpoint's signing secret cannot be opened")]
-pub struct SecretsUnavailable;
+/// How long one endpoint's events are sent in a pass; the rest go in the next one, so a slow receiver does not hold
+/// the others back for a whole batch.
+pub const TURN: Duration = Duration::from_secs(10);
+
+/// The longest wait between two passes, and between two asks for the lock. The first retry is due after 10 seconds.
+pub const TICK: Duration = Duration::from_secs(5);
+
+/// How often the lock is asked for during a pass, and how long an answer may take.
+const LOCK_CHECK: Duration = Duration::from_secs(2);
+
+/// How long a stop waits for the deliveries on their way: an exchange's deadline and the write of its record.
+const STOP_LIMIT: Duration = Duration::from_secs(15);
+
+/// The lock the install's one sender holds.
+const LOCK: &str = "webhook-sender";
+
+/// The signing secrets of an endpoint could not be opened, with why. It never carries a secret.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("the endpoint's signing secret cannot be opened: {0}")]
+pub struct SecretsUnavailable(pub String);
 
 /// What [`SigningSecrets::open`] answers.
 pub type OpenFuture<'a> =
@@ -55,6 +80,14 @@ pub trait SigningSecrets: Send + Sync + fmt::Debug {
     fn open<'a>(&'a self, endpoint: &'a Endpoint) -> OpenFuture<'a>;
 }
 
+/// What [`Sender::send`] did.
+enum Sent {
+    /// Nothing: the pass ended before the `POST`. It is no attempt.
+    Nothing,
+    /// One attempt: the receiver's status, or `None` when it gave none.
+    Attempt(Option<u16>),
+}
+
 /// What one pass did.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Report {
@@ -64,6 +97,8 @@ pub struct Report {
     pub failed: u32,
     /// Endpoints this pass stopped, with why.
     pub halted: Vec<(uuid::Uuid, Halt)>,
+    /// Some endpoint has more to send now.
+    pub more: bool,
 }
 
 /// The sender.
@@ -72,6 +107,10 @@ pub struct Sender {
     store: Store,
     client: Client,
     secrets: Arc<dyn SigningSecrets>,
+    /// Set by a stop: no delivery begins any more.
+    stopping: Arc<AtomicBool>,
+    /// Set when the lock is lost during a pass: that pass begins no delivery any more.
+    lost: Arc<AtomicBool>,
 }
 
 impl Sender {
@@ -83,7 +122,112 @@ impl Sender {
             store,
             client,
             secrets,
+            stopping: Arc::default(),
+            lost: Arc::default(),
         }
+    }
+
+    /// Sends what is due until `stop`, while this is the install's one sender: after each stamp of the outbox and
+    /// every [`TICK`]. A stop lets the deliveries on their way end and be recorded.
+    pub async fn run(self, stop: impl Future<Output = ()> + Send) {
+        let mut stop = pin!(stop);
+        let wakes = tokio::select! {
+            () = &mut stop => return,
+            wakes = Wakes::start(&self.store, STAMPED, TICK) => wakes,
+        };
+        let mut lock = None;
+        loop {
+            let more = {
+                let mut turn = pin!(self.turn(&mut lock));
+                tokio::select! {
+                    more = &mut turn => more,
+                    () = &mut stop => {
+                        self.stopping.store(true, Ordering::Release);
+                        if tokio::time::timeout(STOP_LIMIT, turn).await.is_err() {
+                            log("webhook_sender", "stopped before its deliveries ended");
+                        }
+                        break;
+                    }
+                }
+            };
+            if more {
+                continue;
+            }
+            // A copy that waits for the lock is not woken: each ask opens a connection.
+            let stamped = async {
+                if lock.is_some() {
+                    wakes.notified().await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            };
+            tokio::select! {
+                () = &mut stop => break,
+                () = stamped => {}
+                () = tokio::time::sleep(TICK) => {}
+            }
+        }
+        if let Some(lock) = lock {
+            lock.release().await;
+        }
+    }
+
+    /// One pass, if the lock is held or free; whether there is more to send now.
+    async fn turn(&self, lock: &mut Option<SessionLock>) -> bool {
+        let held = match lock.take() {
+            Some(mut held) => still_held(&mut held).await.map(|()| Some(held)),
+            None => self.store.session_lock(LOCK, uuid::Uuid::nil()).await,
+        };
+        let held = match held {
+            Ok(Some(held)) => lock.insert(held),
+            Ok(None) => return false,
+            Err(e) => {
+                log_error("webhook_sender_lock", None, &e);
+                return false;
+            }
+        };
+        let (done, lost) = self.pass_while(held).await;
+        if lost {
+            *lock = None;
+        }
+        match done {
+            Ok(report) => report.more && !lost,
+            Err(e) => {
+                log_error("webhook_sender_pass", None, &e);
+                false
+            }
+        }
+    }
+
+    /// One pass that asks for the lock every [`LOCK_CHECK`], and whether the lock was lost during it. Another copy
+    /// may send from then on, so the pass begins no delivery any more; those on their way end and are recorded.
+    async fn pass_while(&self, held: &mut SessionLock) -> (Result<Report, StoreError>, bool) {
+        let this = Self {
+            lost: Arc::default(),
+            ..self.clone()
+        };
+        let mut pass = pin!(this.pass());
+        let lost = async {
+            loop {
+                tokio::time::sleep(LOCK_CHECK).await;
+                if let Err(e) = still_held(held).await {
+                    return e;
+                }
+            }
+        };
+        tokio::select! {
+            done = &mut pass => (done, false),
+            e = lost => {
+                this.lost.store(true, Ordering::Release);
+                log_error("webhook_sender_lock", None, &e);
+                (pass.await, true)
+            }
+        }
+    }
+
+    /// Whether no delivery may begin any more.
+    fn ended(&self) -> bool {
+        self.stopping.load(Ordering::Acquire) || self.lost.load(Ordering::Acquire)
     }
 
     /// Sends each `active` endpoint what it is due now. A failure of one endpoint is logged and does not stop the
@@ -99,7 +243,8 @@ impl Sender {
         let mut running = JoinSet::new();
         let mut report = Report::default();
         loop {
-            while running.len() < CONCURRENT
+            while !self.ended()
+                && running.len() < CONCURRENT
                 && let Some(endpoint) = waiting.pop_front()
             {
                 let sender = self.clone();
@@ -117,6 +262,7 @@ impl Sender {
                     report.delivered += one.delivered;
                     report.failed += one.failed;
                     report.halted.extend(one.halted);
+                    report.more |= one.more;
                     if let Err(e) = done {
                         log_error("webhook_endpoint_failed", None, &e);
                     }
@@ -127,6 +273,7 @@ impl Sender {
     }
 
     async fn endpoint(&self, endpoint: &Endpoint, report: &mut Report) -> Result<(), StoreError> {
+        let began = Instant::now();
         let standing = self.standing(endpoint).await?;
         if standing == Standing::Gone {
             return self.halt(endpoint, Halt::OwnerGone, report).await;
@@ -136,12 +283,17 @@ impl Sender {
         tx.commit().await?;
         if standing == Standing::Admin {
             for event in &pending.events {
+                if self.ended() || began.elapsed() >= TURN {
+                    report.more = true;
+                    return Ok(());
+                }
                 if !self.event(endpoint, event, report).await? {
                     return Ok(());
                 }
             }
         }
         self.advance(endpoint, pending.through).await?;
+        report.more = pending.events.len() >= BATCH as usize;
         Ok(())
     }
 
@@ -157,8 +309,8 @@ impl Sender {
 
     /// Sends `event` if it is due; `false` when the endpoint's turn ends here.
     ///
-    /// The endpoint and its owner are read again for each event: a pause, a new address or an owner who lost the
-    /// workspace stops the rest of the batch.
+    /// The endpoint and its owner are read again for each event: a pause, a change of the endpoint or an owner who
+    /// lost the workspace stops the rest of the batch.
     async fn event(
         &self,
         read: &Endpoint,
@@ -173,11 +325,8 @@ impl Sender {
             return Ok(false);
         };
         let endpoint = &current.endpoint;
-        // A new address, new types or a new owner take effect in the next pass, from a fresh read.
-        if endpoint.url != read.url
-            || endpoint.event_types != read.event_types
-            || endpoint.owner_id != read.owner_id
-        {
+        // A change takes effect in the next pass, from a fresh read.
+        if endpoint.version != read.version {
             return Ok(false);
         }
         match self.standing(endpoint).await? {
@@ -189,46 +338,72 @@ impl Sender {
             _ => return Ok(false),
         }
         let failing_for = current.failing_for.unwrap_or_default();
-        let attempts = match progress {
-            None => 0,
-            Some(p) => {
-                // The wait was decided when the last attempt failed.
-                let at_last = failing_for.saturating_sub(p.since_last);
-                match webhook::retry_after(p.attempts, at_last) {
-                    None => {
-                        self.halt(endpoint, Halt::Failing, report).await?;
-                        return Ok(false);
-                    }
-                    Some(wait) if p.since_last < wait => return Ok(false),
-                    Some(_) => p.attempts,
-                }
+        if let Some(p) = progress {
+            // The wait was decided when the last attempt failed.
+            let at_last = failing_for.saturating_sub(p.since_last);
+            // Once the window is over there is no wait: an endpoint that is still active then was changed during its
+            // last attempt or right after it, or the sender ended there. It gets one more, and a failure stops it.
+            if webhook::retry_after(p.failures, at_last).is_some_and(|wait| p.since_last < wait) {
+                return Ok(false);
             }
-        };
-        let number = attempts.saturating_add(1);
+        }
         let started = Instant::now();
-        let status = self.send(endpoint, event).await;
+        let Sent::Attempt(status) = self.send(endpoint, event).await else {
+            return Ok(false);
+        };
         let attempt = Attempt {
             event_id: event.id,
-            number,
+            position: event.position,
             status,
             duration_ms: i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX),
         };
         let mut tx = self.store.cross_organization().await?;
-        webhooks::record(&mut tx, endpoint, &attempt).await?;
+        let recorded = webhooks::record(&mut tx, endpoint, &attempt).await?;
         tx.commit().await?;
         if status.is_some_and(|s| (200..300).contains(&s)) {
             report.delivered += 1;
-            return self.advance(endpoint, event.position).await;
+            // An event sent just before a change of the endpoint is sent again.
+            return Ok(recorded.outcome == Outcome::Moved);
         }
         report.failed += 1;
-        if webhook::retry_after(number, failing_for).is_none() {
+        if recorded.outcome == Outcome::Waiting
+            && webhook::retry_after(recorded.number, failing_for).is_none()
+        {
             self.halt(endpoint, Halt::Failing, report).await?;
         }
         Ok(false)
     }
 
-    /// One `POST`: the receiver's status, or `None` when it gave none (secret, address, connection or deadline).
-    async fn send(&self, endpoint: &Endpoint, event: &Event) -> Option<u16> {
+    /// One `POST`, unless the pass has ended by then. No status: secret, address, connection or deadline.
+    async fn send(&self, endpoint: &Endpoint, event: &Event) -> Sent {
+        let request = self.request(endpoint, event).await;
+        // The reads before it and the opening of the secrets take their time. Secrets that could not be opened are no
+        // attempt of a pass that has ended.
+        if self.ended() {
+            return Sent::Nothing;
+        }
+        let Some(request) = request else {
+            return Sent::Attempt(None);
+        };
+        // Asked again once the connection is open: making it can take up to the exchange's deadline.
+        let mut wrote = false;
+        let sent = self
+            .client
+            .send_for_status_if(&request, || {
+                wrote = !self.ended();
+                wrote
+            })
+            .await;
+        // Nor is a connection that failed an attempt of a pass that has ended.
+        if !wrote && self.ended() {
+            return Sent::Nothing;
+        }
+        // The error is not logged: it can hold the address, and a URL's path can hold a token.
+        Sent::Attempt(sent.ok().flatten().map(|s| s.as_u16()))
+    }
+
+    /// The signed request of `event`; `None` when it cannot be signed.
+    async fn request(&self, endpoint: &Endpoint, event: &Event) -> Option<Request> {
         let secrets = match self.secrets.open(endpoint).await {
             Ok(secrets) => secrets,
             Err(e) => {
@@ -242,18 +417,15 @@ impl Sender {
         let headers = webhook::headers(&keys, &event.id.to_string(), sent_at, body.as_bytes())
             .inspect_err(|e| log_error("webhook_not_signed", None, e))
             .ok()?;
-        let request = Request {
+        Some(Request {
             method: http::Method::POST,
             url: endpoint.url.clone(),
             headers,
             body: body.into(),
-        };
-        // The error is not logged: it can hold the address, and a URL's path can hold a token.
-        let status = self.client.send_for_status(&request).await.ok()?;
-        Some(status.as_u16())
+        })
     }
 
-    /// `false` when the endpoint did not move: it is no longer `active`, or another sender moved it.
+    /// `false` when the endpoint did not move: it is no longer `active`, it was changed, or another sender moved it.
     async fn advance(&self, endpoint: &Endpoint, position: i64) -> Result<bool, StoreError> {
         let mut tx = self.store.cross_organization().await?;
         let moved = webhooks::advance(&mut tx, endpoint, position).await?;
@@ -268,13 +440,24 @@ impl Sender {
         report: &mut Report,
     ) -> Result<(), StoreError> {
         let mut tx = self.store.cross_organization().await?;
-        let halted = webhooks::halt(&mut tx, endpoint, why).await?;
+        let halted = webhooks::halt(&mut tx, endpoint, why, webhook::RETRY_WINDOW).await?;
         tx.commit().await?;
         if halted {
             report.halted.push((endpoint.id, why));
         }
         Ok(())
     }
+}
+
+/// Asks whether the lock is still held; no answer within [`LOCK_CHECK`] counts as lost.
+async fn still_held(lock: &mut SessionLock) -> Result<(), StoreError> {
+    tokio::time::timeout(LOCK_CHECK, lock.check())
+        .await
+        .unwrap_or_else(|_| {
+            Err(StoreError::Refused(
+                "the session of the lock did not answer".to_owned(),
+            ))
+        })
 }
 
 /// The event of TA4.10 as the body: the same bytes at each attempt.
