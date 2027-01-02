@@ -472,13 +472,19 @@ async fn a_grant_of_create_admits_nobody_from_outside() -> TestResult {
     w.stop().await
 }
 
-/// What the newest `count` records of the caller `who` say, without what is new in every record.
-async fn newest(w: &World, who: &str, count: usize) -> Result<Vec<Value>, Box<dyn Error>> {
+/// What the newest `count` records of the calls of the person `who` say, without what is new in every record. The admin
+/// whose session is `boss` reads them: the person is not shown the refusals of what is hidden from them.
+async fn newest(
+    w: &World,
+    boss: &str,
+    who: &str,
+    count: usize,
+) -> Result<Vec<Value>, Box<dyn Error>> {
     let path = format!(
-        "/api/v1/w/{}/audit?outcome=denied&page_size=200",
+        "/api/v1/w/{}/audit?outcome=denied&page_size=200&principal={who}",
         WorkspaceId::from_uuid(w.ws)
     );
-    let (status, mut page) = w.send("GET", &path, who, "", &Value::Null).await?;
+    let (status, mut page) = w.send("GET", &path, boss, "", &Value::Null).await?;
     let items = page["items"]
         .as_array_mut()
         .ok_or_else(|| format!("{status}: no records"))?;
@@ -492,12 +498,11 @@ async fn newest(w: &World, who: &str, count: usize) -> Result<Vec<Value>, Box<dy
 }
 
 /// How many records of refusals `who` has.
-async fn denials(w: &World, who: &str) -> Result<usize, Box<dyn Error>> {
-    Ok(newest(w, who, usize::MAX).await?.len())
+async fn denials(w: &World, boss: &str, who: &str) -> Result<usize, Box<dyn Error>> {
+    Ok(newest(w, boss, who, usize::MAX).await?.len())
 }
 
-/// A caller reads the records of their own calls, and a refusal by name leaves the same ones for an object they may not
-/// see as for a name that names nothing.
+/// A refusal by name leaves the same records for an object that the caller may not see as for a name that names nothing.
 #[tokio::test]
 async fn a_refusal_by_name_leaves_one_record_whatever_the_name_names() -> TestResult {
     let mut w = World::new().await?;
@@ -549,10 +554,10 @@ async fn a_refusal_by_name_leaves_one_record_whatever_the_name_names() -> TestRe
                     ),
                     _ => ("PUT", format!("{marked}/tags/{tag}"), json!({})),
                 };
-                let before = denials(&w, &member).await?;
+                let before = denials(&w, &boss, &own_id).await?;
                 let answer = said(w.send(method, &path, &member, "", &body).await?);
-                let made = denials(&w, &member).await? - before;
-                left.push((answer, newest(&w, &member, made).await?));
+                let made = denials(&w, &boss, &own_id).await? - before;
+                left.push((answer, newest(&w, &boss, &own_id, made).await?));
             }
             let (answer, records) = &left[0];
             // A kind that takes no such call is refused before anything is looked up, without a record.
@@ -590,6 +595,7 @@ async fn a_refusal_by_id_is_recorded_under_the_id() -> TestResult {
     let mut wrong = Vec::new();
     for (at, (kind, name, _, verb)) in NAMED.iter().enumerate() {
         let member = w.member(&format!("member{at}"), None).await?;
+        let own_id = krishiv_platform_types::PersonId::from_uuid(member).to_string();
         let member = w.session(member).await?;
         let held = json!({"object": format!("{kind}/{name}"), "grantee": person, "verbs": [verb]});
         let (status, answer) = w.send("POST", &grants, &boss, "", &held).await?;
@@ -607,10 +613,10 @@ async fn a_refusal_by_id_is_recorded_under_the_id() -> TestResult {
         let grant = json!({"object": object, "grantee": person, "verbs": [verb]});
         let ask = json!({"principal": person, "verb": verb, "object": object});
         for (path, body) in [(grants.clone(), grant), (explain, ask)] {
-            let before = denials(&w, &member).await?;
+            let before = denials(&w, &boss, &own_id).await?;
             let (status, answer) = w.send("POST", &path, &member, "", &body).await?;
-            let made = denials(&w, &member).await? - before;
-            let records = newest(&w, &member, made).await?;
+            let made = denials(&w, &boss, &own_id).await? - before;
+            let records = newest(&w, &boss, &own_id, made).await?;
             if status != 404 || records.len() != 1 || records[0]["object"]["id"] != id {
                 wrong.push(format!("{object}, {path}: {status} {answer}, {records:?}"));
             }
@@ -632,6 +638,7 @@ async fn a_path_by_name_leaves_one_record_whatever_the_name_names() -> TestResul
     let operations = crate::operations()?;
     let mut wrong = Vec::new();
     let member = w.member("by_job", None).await?;
+    let own_id = krishiv_platform_types::PersonId::from_uuid(member).to_string();
     let member = w.session(member).await?;
     let there = w.named["job"].clone();
     let mut walked = 0;
@@ -642,11 +649,11 @@ async fn a_path_by_name_leaves_one_record_whatever_the_name_names() -> TestResul
         let mut left = Vec::new();
         for name in [there.as_str(), "absent"] {
             w.name("job", name);
-            let before = denials(&w, &member).await?;
+            let before = denials(&w, &boss, &own_id).await?;
             let mut answers = w.walk(&member, &[(*id, *entry)]).await?;
             let answer = said(answers.pop().ok_or("one call, one answer")?);
-            let made = denials(&w, &member).await? - before;
-            left.push((answer, newest(&w, &member, made).await?));
+            let made = denials(&w, &boss, &own_id).await? - before;
+            left.push((answer, newest(&w, &boss, &own_id, made).await?));
         }
         w.name("job", &there);
         walked += 1;
