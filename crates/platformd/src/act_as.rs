@@ -41,8 +41,9 @@
 //!
 //! A catalog call of a pipeline's run also names the run, in `x-krishiv-pipeline-run`. It opens the helper tables of the
 //! tables that this pipeline fills with AUTO CDC ([`krishiv_platform_catalog::iceberg::helpers`]) to that request, and
-//! nothing else: without the header they do not exist for the caller. The run must be open on the member for the acting
-//! principal; a header that names anything else is refused.
+//! nothing else: without the header they do not exist for the caller. Its value is the request id of the run's newest
+//! ask, which the start sent to the engine. That run must be open on the member for the acting principal; a header that
+//! names anything else, an earlier ask of the run included, is refused.
 //!
 //! The headers are read **only** here: the public listener's authenticator never looks at them.
 //!
@@ -263,27 +264,27 @@ async fn run_of(
     if values.next().is_some() || token.kind != TokenKind::Compute {
         return Err(bad());
     }
-    let id = value
+    let request = value
         .to_str()
         .ok()
         .and_then(principal_uuid)
         .ok_or_else(bad)?;
     let mut tx = store.workspace(token.org_id, token.workspace_id).await?;
-    let targets: Option<Vec<Uuid>> = sqlx::query_scalar(concat!(
-        "SELECT ARRAY(SELECT d.table_id FROM pipeline_datasets d WHERE d.org_id = u.org_id \
+    let found: Option<(Uuid, Vec<Uuid>)> = sqlx::query_as(concat!(
+        "SELECT u.id, ARRAY(SELECT d.table_id FROM pipeline_datasets d WHERE d.org_id = u.org_id \
          AND d.workspace_id = u.workspace_id AND d.pipeline_id = u.pipeline_id AND d.auto_cdc_type IS NOT NULL \
          AND d.retired_at IS NULL AND d.table_id IS NOT NULL) ",
         open_updates!(),
-        " AND u.id = $4"
+        " AND u.request_id = $4"
     ))
     .bind(token.holder_id)
     .bind(caller.principal_id)
     .bind(token.workspace_id)
-    .bind(id)
+    .bind(request)
     .fetch_optional(&mut *tx)
     .await?;
     tx.commit().await?;
-    let targets = targets.ok_or_else(bad)?;
+    let (id, targets) = found.ok_or_else(bad)?;
     Ok(Some(PipelineRun {
         id,
         targets: Arc::from(targets),
@@ -749,7 +750,7 @@ mod tests {
         let other = Uuid::new_v4();
         member_row(&w, other, "member_token").await?;
         let (run, pipeline, version) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
-        let (update, filled) = (Uuid::new_v4(), Uuid::new_v4());
+        let (update, request, filled) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
         let mut tx = w.db.store.workspace(w.org, w.ws).await?;
         sqlx::query(
             "INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, \
@@ -790,7 +791,7 @@ mod tests {
         sqlx::query(
             "INSERT INTO updates (org_id, workspace_id, id, pipeline_id, job_run_id, state, \
              trigger_kind, requested_by, request_id) \
-             VALUES ($1, $2, $3, $4, $5, 'resolving', 'manual', $6, $3)",
+             VALUES ($1, $2, $3, $4, $5, 'resolving', 'manual', $6, $7)",
         )
         .bind(w.org)
         .bind(w.ws)
@@ -798,6 +799,7 @@ mod tests {
         .bind(pipeline)
         .bind(run)
         .bind(w.asha)
+        .bind(request)
         .execute(&mut *tx)
         .await?;
         // One table filled with AUTO CDC, one without, and one that the live version no longer fills.
@@ -815,7 +817,7 @@ mod tests {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
-        let id = update.to_string();
+        let id = request.to_string();
         // What the run header `ids` opens; `None` is a refusal.
         let opens = async |kind: TokenKind, member: Uuid, who: Uuid, ids: &[&str]| {
             let mut sent = HeaderMap::new();
@@ -850,9 +852,12 @@ mod tests {
             None
         );
         let unknown = Uuid::new_v4().to_string();
-        let simple = update.simple().to_string();
+        let simple = request.simple().to_string();
+        // The run's own id, which the engine is never told.
+        let own = update.to_string();
         for ids in [
             vec![unknown.as_str()],
+            vec![own.as_str()],
             vec![""],
             vec![simple.as_str()],
             vec![&id, &id],
@@ -894,6 +899,11 @@ mod tests {
             None,
             "another member"
         );
+        // The start is asked again under a new id, and the earlier ask opens nothing more.
+        set("UPDATE updates SET request_id = gen_random_uuid() \
+             WHERE compute_id = (SELECT compute_id FROM compute_members WHERE id = $1)")
+        .await?;
+        assert_eq!(opens(compute, w.member, w.asha, &[&id]).await, None);
         set("UPDATE updates SET state = 'completed', ended_at = now() \
              WHERE compute_id = (SELECT compute_id FROM compute_members WHERE id = $1)")
         .await?;
