@@ -3,7 +3,7 @@
 // DB2-4: the alert pages: the list, one alert with its evaluations and the text it runs, and the form that makes and
 // changes one, with each refusal it can meet.
 import { expect, test, type Page } from "@playwright/test";
-import { ALERTS, alertPages, DOCUMENT, held, LATE, LATE_PAGE, QUERY, query, text, WS } from "./alerts-stubs";
+import { ALERTS, alertPages, DOCUMENT, EVENTS, held, LATE, LATE_PAGE, QUERY, query, text, WS } from "./alerts-stubs";
 import { MEERA } from "./dashboards-stubs";
 import { CAPABILITIES, NOW, stubApi, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
@@ -27,39 +27,47 @@ async function open(page: Page, path: string, overrides: Overrides = alertPages(
   return { sent, bodies };
 }
 const title = (page: Page, name: string) => page.getByRole("heading", { level: 1, name });
-/** The list's rows, its head with them. */
-const alertRows = (page: Page) => page.getByRole("table").getByRole("row");
+const alertRows = (page: Page) => page.locator("li.k-item");
+/** Each alert, and each finding on a table; a finding of an alert is the alert's own row. */
+const ALL_ROWS = ALERTS.length + EVENTS.filter((e) => e.subject_kind === "table").length;
 const more = (page: Page) => page.locator("summary").filter({ hasText: "More options" });
 const save = (page: Page) => page.getByRole("button", { name: "Save", exact: true });
 const create = (page: Page) => page.getByRole("button", { name: "Create alert" });
 
-test("the list says each alert's state, its last evaluation and its owner", async ({ page }) => {
+test("the list has the alerts with a problem by their time, and the others below", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
   await open(page, "/w/acme/alerts");
   await expect(title(page, "Activity")).toBeVisible();
   await expect(
     page.getByRole("navigation", { name: "Activity" }).getByRole("link", { name: "Alerts" }),
   ).toHaveAttribute("aria-current", "page");
-  const row = (name: string) => page.getByRole("row").filter({ hasText: name });
-  await expect(row("Late orders")).toContainText("Triggered");
-  await expect(row("Late orders")).toContainText("You");
-  await expect(row("Empty shops")).toContainText("Meera Shah");
-  await expect(row("Empty shops")).toContainText("OK");
-  await expect(row("Refunds above the limit")).toContainText("Error");
-  await expect(row("No orders from a shop")).toContainText("No data");
-  await expect(row("New customers")).toContainText("Not evaluated yet");
-  await expect(row("New customers")).toContainText("Never");
+  const row = (name: string) => alertRows(page).filter({ hasText: name });
+  await expect(row("Late orders")).toContainText("Alert, the highest late");
+  await expect(row("Refunds above the limit")).toContainText("Alert, the last check failed");
+  await expect(row("No orders from a shop")).toContainText("Alert, the query gave no data");
+  const quiet = page.getByRole("region", { name: "No problem now" });
+  await expect(quiet.getByRole("listitem")).toHaveCount(3);
+  await expect(quiet).toContainText("Empty shops");
+  await expect(row("New customers")).toContainText("Not checked yet");
   await expect(row("Stock below ten")).toContainText("Off");
-  await expect(alertRows(page)).toHaveCount(7);
-  await page.getByRole("link", { name: "Late orders" }).click();
+  await expect(alertRows(page)).toHaveCount(ALL_ROWS);
+
+  await row("Late orders").getByRole("button").click();
+  const side = page.getByRole("complementary", { name: "Alert" });
+  await expect(side).toContainText("Late orders");
+  await side.getByRole("link", { name: "All checks of this alert" }).click();
   await expect(page).toHaveURL(LATE_PAGE);
 });
 
-test("a person who may create alerts is offered one", async ({ page }) => {
-  const offered = page.getByRole("link", { name: "New alert" });
+test("a person who may create alerts is offered one, in a window", async ({ page }) => {
   await open(page, "/w/acme/alerts");
-  await expect(offered).toBeVisible();
-  await page.goto("/w/acme/alerts/new");
-  await expect(create(page)).toBeVisible();
+  await page.getByRole("button", { name: "New alert" }).click();
+  const window = page.getByRole("dialog", { name: "New alert" });
+  await expect(window).toBeVisible();
+  await fitsEverywhere(page, window, { modal: true });
+  await page.keyboard.press("Escape");
+  await expect(window).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "New alert" })).toBeFocused();
 });
 
 test("a person who may not create alerts is offered none, and the form's page says why", async ({ page }) => {
@@ -69,8 +77,8 @@ test("a person who may not create alerts is offered none, and the form's page sa
       json: { ...CAPABILITIES, verbs: { ...CAPABILITIES.verbs, alert: [] }, pages: [...CAPABILITIES.pages, "alerts"] },
     },
   });
-  await expect(alertRows(page)).toHaveCount(7);
-  await expect(page.getByRole("link", { name: "New alert" })).toHaveCount(0);
+  await expect(alertRows(page)).toHaveCount(ALL_ROWS);
+  await expect(page.getByRole("button", { name: "New alert" })).toHaveCount(0);
   await page.goto("/w/acme/alerts/new");
   await expect(page.getByText("You cannot create alerts in this workspace.")).toBeVisible();
   await expect(create(page)).toHaveCount(0);
@@ -78,29 +86,31 @@ test("a person who may not create alerts is offered none, and the form's page sa
 
 test("every alert page says that alerts send no messages yet", async ({ page }) => {
   await open(page, "/w/acme/alerts");
-  const said = page.getByText("Alerts do not send messages yet. Open one to see its state.");
+  const said = page.getByText("Alerts do not send messages yet.");
   for (const path of ["/w/acme/alerts", "/w/acme/alerts/new", LATE_PAGE, `${LATE_PAGE}/edit`]) {
     await page.goto(path);
     await expect(said, path).toBeVisible();
   }
 });
 
-test("only the caller's own alerts, and a way back when none is", async ({ page }) => {
-  const overrides = alertPages();
-  const { sent } = await open(page, "/w/acme/alerts", overrides);
-  await expect(alertRows(page)).toHaveCount(7);
-  overrides[`GET ${WS}/alerts`] = { json: { items: [] } };
-  await page.getByLabel("Mine only").check();
-  await expect(page).toHaveURL(/owner=me/);
-  await expect(page.getByRole("heading", { name: "No match" })).toBeVisible();
+test("a link to the caller's own alerts, and a way back when none is", async ({ page }) => {
+  const overrides: Overrides = { ...alertPages(), [`GET ${WS}/alerts`]: { json: { items: [] } } };
+  const { sent } = await open(page, "/w/acme/alerts?owner=me", overrides);
+  await expect(page.getByRole("heading", { name: "Nothing found" })).toBeVisible();
   expect(sent("GET", `${WS}/alerts`).at(-1)?.url).toContain("created_by=me");
   overrides[`GET ${WS}/alerts`] = { json: { items: ALERTS } };
-  await page.getByRole("button", { name: "Clear filters" }).click();
-  await expect(alertRows(page)).toHaveCount(7);
+  await page.getByRole("button", { name: "Remove the filter: Only mine" }).click();
+  await expect(page).toHaveURL("/w/acme/alerts");
+  await expect(alertRows(page)).toHaveCount(ALL_ROWS);
 });
 
 test("a workspace without alerts, and an alert that is not there", async ({ page }) => {
-  await open(page, "/w/acme/alerts", { ...alertPages(), [`GET ${WS}/alerts`]: { json: { items: [] } } });
+  const none = { json: { items: [] } };
+  await open(page, "/w/acme/alerts", {
+    ...alertPages(),
+    [`GET ${WS}/alerts`]: none,
+    [`GET ${WS}/alert-events`]: none,
+  });
   await expect(page.getByText("No alerts yet")).toBeVisible();
   await page.goto("/w/acme/alerts/alr_gone");
   await expect(page.getByText("No such alert")).toBeVisible();

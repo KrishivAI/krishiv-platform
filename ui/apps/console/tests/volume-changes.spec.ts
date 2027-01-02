@@ -59,7 +59,7 @@ test.describe("data in", () => {
     );
 
   const inList = (page: Page, text: string) =>
-    expect(page.getByRole("table", { name: "Files", includeHidden: true })).toContainText(text);
+    expect(page.getByRole("list", { name: "Files", includeHidden: true })).toContainText(text);
 
   const saved = (n: number, day: string) => ({
     version: `s${n}`,
@@ -278,7 +278,7 @@ test.describe("data in", () => {
     await page.getByRole("dialog").getByRole("button", { name: "Move" }).click();
     await expect(page.getByRole("status").filter({ hasText: "Moved 3 files to archive/" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Undo" })).toBeVisible();
-    await page.getByRole("button", { name: "incoming/" }).click();
+    await page.getByRole("button", { name: "incoming", exact: true }).click();
     await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
     await expect(page.getByText("Moved 3 files to archive/")).toHaveCount(0);
   });
@@ -331,7 +331,7 @@ test.describe("data in", () => {
       },
     );
     await rowAction(page, "readme.txt", "Delete");
-    await page.getByRole("button", { name: "incoming/" }).click();
+    await page.getByRole("button", { name: "incoming", exact: true }).click();
     await inList(page, "a.csv");
     const answered = page.waitForResponse((r) => r.request().method() === "DELETE");
     const reread = page.waitForResponse((r) => new URL(r.url()).pathname === FILES_API);

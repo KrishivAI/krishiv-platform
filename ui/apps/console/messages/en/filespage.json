@@ -1,17 +1,16 @@
 {
-  "filesPlaces": "Volumes",
   "filesMine": "My files",
-  "filesMineEmptyBody": "Your own files live here. Upload files, or copy them in with krishiv fs cp.",
-  "filesPick": "Choose a volume",
-  "filesPickBody": "Its files and folders show here.",
+  "filesMineLine": "Your own volume",
+  "filesIn": "In {schema}",
+  "filesVolumes": "Volumes",
   "filesNoVolumes": "No volumes yet",
   "filesNoVolumesBody": "A volume holds files next to your tables. The volumes you may read show here.",
   "filesNoVolumesSoFar": "No volumes found so far",
-  "filesNoVolumesSoFarBody": "This workspace has more schemas than were read at once.",
+  "filesNoVolumesSoFarBody": "There are more schemas than were read at once.",
   "filesMoreSchemas": "Look in more schemas",
   "filesReading": "Looking for volumes",
-  "filesAllPlaces": "All volumes",
   "filesInCatalog": "Open in Catalog",
   "filesNotFound": "This volume was not found",
-  "filesNotFoundBody": "It may have been renamed or deleted, or you may not have access to it."
+  "filesNotFoundBody": "It may have been renamed or deleted, or you may not have access to it.",
+  "filesNewVolume": "New volume"
 }

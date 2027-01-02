@@ -105,7 +105,12 @@ impl ConnectEngine {
                     engine_handle: None,
                 })
             }
-            Err(CallError::Engine(e)) if e.is("INVALID_HANDLE.OPERATION_ALREADY_EXISTS") => {
+            // `DISCONNECTED`: another attach (a repeat that follows the row) took this call's stream over, so the
+            // engine has the operation.
+            Err(CallError::Engine(e))
+                if e.is("INVALID_HANDLE.OPERATION_ALREADY_EXISTS")
+                    || e.is("INVALID_CURSOR.DISCONNECTED") =>
+            {
                 Ok(Submitted::Known)
             }
             Err(CallError::Engine(e)) if e.is("INVALID_HANDLE.OPERATION_ABANDONED") => {

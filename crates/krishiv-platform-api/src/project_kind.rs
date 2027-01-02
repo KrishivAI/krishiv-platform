@@ -88,7 +88,8 @@ pub trait ProjectKind: Send + Sync + 'static {
     /// The problems, all at once.
     fn check(&self, name: &str, spec: &Value) -> Result<ManagedFields, Vec<FieldProblem>>;
 
-    /// The object with `id` as it is now; `None` if it is gone.
+    /// The object with `id` as `tx` sees it; `None` if it is gone. Only a read: it takes no lock and writes nothing,
+    /// because `tx` may be a read-only transaction, which refuses both. Everything it answers comes from `tx`.
     fn read<'a>(&'a self, tx: &'a mut TenantTx, id: Uuid) -> KindFuture<'a, Option<KindObject>>;
 
     /// The id of the object that `name` names now, managed or not; `None` if the name is free.

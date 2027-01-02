@@ -1796,6 +1796,176 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/cdc/slots/{slot}:drop": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Drops an orphaned replication slot on its source, and the publication if the platform made it. Needs MANAGE on the connection. */
+    post: operations["drop_cdc_slot"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/cdc/slots/{slot}:mark-handled": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Says that an orphaned slot was dropped by hand. Needs MANAGE on the connection. */
+    post: operations["mark_cdc_slot_handled"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/connections/{con}:cdc-check": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Checks that the source is ready for a change stream. When the operation has succeeded, its `progress` is `{passes, findings, add_tables}`. Needs MANAGE on the connection. */
+    post: operations["check_cdc_setup"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/ingest/streams": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The streams that the caller may see, newest first. */
+    get: operations["list_ingest_streams"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/ingest/streams/{stream}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** One stream. */
+    get: operations["get_ingest_stream"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/ingest/streams/{stream}/events": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** What happened to a stream, newest first. */
+    get: operations["list_ingest_stream_events"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/ingest/streams/{stream}:detach": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Takes the table out of the stream. Needs MANAGE on the pipeline. */
+    post: operations["detach_ingest_stream"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/ingest/streams/{stream}:resync": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Estimates a sync again. Needs MANAGE on the pipeline. */
+    post: operations["resync_ingest_stream"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/resync-requests/{resync}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** One sync again. Needs MANAGE on the pipeline. */
+    get: operations["get_resync_request"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/resync-requests/{resync}:confirm": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Confirms a sync again: the table is emptied and filled from the source. */
+    post: operations["confirm_resync_request"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/w/{ws}/computes": {
     parameters: {
       query?: never;
@@ -2147,7 +2317,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** One query by the engine's id: the running or queued one, else the newest that ended. */
+    /** One query by the engine's id: the running or queued one, else the newest that ended. `compute` and `session` narrow it to one query key (an engine query id is unique only within its session). */
     get: operations["get_query"];
     put?: never;
     post?: never;
@@ -2186,6 +2356,23 @@ export interface paths {
     get: operations["list_schemas"];
     put?: never;
     post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/schemas/{sch}/volumes": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** CREATE VOLUME in a schema of a managed catalog. Needs `CREATE VOLUME` on the schema, with `USE` on its parents. */
+    post: operations["create_volume"];
     delete?: never;
     options?: never;
     head?: never;
@@ -2752,7 +2939,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** What differs in the workspace from what was last deployed to the target: fields edited and objects deleted outside the project. Not listed in openapi.json yet: from `krishiv-platform-projects`. */
+    /** What differs in the workspace from what was last deployed to the target: fields edited and objects deleted outside the project. */
     get: operations["get_project_drift"];
     put?: never;
     post?: never;
@@ -3950,7 +4137,7 @@ export interface paths {
     /** The webhooks of the workspace, by name. */
     get: operations["list_webhooks"];
     put?: never;
-    /** Adds a webhook. The signing secret is in this answer only. */
+    /** Adds a webhook. The signing secret is in this answer only. `503` while the install has no root key. */
     post: operations["create_webhook"];
     delete?: never;
     options?: never;
@@ -5276,10 +5463,12 @@ export interface components {
       warnings: string[];
       identity_by_address?: boolean;
     };
-    /** @description Sessions one compute holds on the database now. */
+    /** @description Sessions held on the database now, by a compute or by Krishiv itself. */
     ConnectionSession: {
-      /** @description The compute's name. */
-      compute: string;
+      id: string;
+      /** @description The compute's name; null for a session of Krishiv itself. */
+      compute?: string | null;
+      /** @description check or listing; open value. */
       kind: string;
       slots: number;
       granted_at: string;
@@ -5314,6 +5503,8 @@ export interface components {
     };
     /** @description A table of a registered database, as the database lists it now. */
     ForeignTable: {
+      /** @description Its name: an external table has no other id. */
+      id: string;
       name: string;
       /** @description table or view; open value. */
       kind: string;
@@ -5325,9 +5516,13 @@ export interface components {
     ForeignTableList: {
       items: components["schemas"]["ForeignTable"][];
       next_page_token?: string | null;
+      /** @description The database has more tables than one listing holds. */
+      truncated?: boolean;
     };
     /** @description One table with its columns. No column value and no value statistic is in it. */
     ForeignTableDetail: {
+      /** @description Its name: an external table has no other id. */
+      id: string;
       name: string;
       /** @description table or view; open value. */
       kind: string;
@@ -5335,8 +5530,17 @@ export interface components {
       /** @description The database's own estimate. */
       estimated_rows?: number | null;
       has_primary_key?: boolean;
-      last_analyzed_at?: string | null;
-      columns: components["schemas"]["CatalogColumn"][];
+      /** @description Absent for a caller without READ on the table. */
+      columns?: components["schemas"]["ForeignColumn"][];
+    };
+    ForeignColumn: {
+      name: string;
+      /** @description As the database writes it. */
+      type: string;
+      nullable: boolean;
+      comment?: string | null;
+      /** @description Its place in the primary key, from 1. */
+      key_position?: number | null;
     };
     ObjectPatch: {
       /** @description null clears it. */
@@ -5852,6 +6056,15 @@ export interface components {
       comment?: string | null;
       created_at: string;
       version: number;
+    };
+    /** @description `POST /schemas/{sch}/volumes` body: a new managed volume. */
+    VolumeCreate: {
+      /** @description Its comment, 4,000 characters at most. */
+      comment?: string | null;
+      /** @description Its name, by the rules of an object's name. */
+      name: string;
+      /** @description Keep old versions of its files (`WITH VERSIONS`). */
+      versions?: boolean;
     };
     /** @description GET /schemas/{sch}/objects item and GET /objects/{id} answer. Draft shapes of the catalog API: not yet in openapi.json. */
     ObjectItem: {
@@ -8497,9 +8710,9 @@ export interface components {
     };
     /** @description A field that differs. */
     ProjectDriftField: {
-      /** @description The field's name. */
+      /** @description Its name. Where the name itself looks like a secret, a fixed text that several fields of an object can have. */
       name: string;
-      /** @description Whether the values are left out: both are null then. True for every field of a secret, and wherever either value, or the field's name, is one a plan would refuse as a secret. */
+      /** @description Whether the values are left out: both are null then. True for every field of a secret, and wherever either value, the field's name or a name inside a value is one a plan would refuse as a secret. */
       hidden: boolean;
       /** @description The value that was last deployed. Null when it was not set; a field that is null on one side and absent on the other is not listed. */
       deployed: unknown;
@@ -8706,6 +8919,8 @@ export interface components {
       client_ip?: string | null;
       /** @description The compute, when the action is one of a compute or ran on one. */
       compute_id?: string | null;
+      /** @description That compute's name now, a deleted one's too; null when there is none or the reader is not an admin. */
+      compute_name?: string | null;
       /** @description Other facts, by name. */
       details: unknown;
       /** @description The record's id (`aud_`). */
@@ -8749,12 +8964,12 @@ export interface components {
       id?: string | null;
       /** @description Its kind, such as `workspace`. */
       kind: string;
-      /** @description Its name at the time, when the record holds it. */
+      /** @description Its name at the time, when the record holds it; else, for an admin, the compute's name now, even if deleted. */
       name?: string | null;
     };
     /** @description Who acted, or for whom. */
     AuditParty: {
-      /** @description Its id (`usr_` or `sp_`). */
+      /** @description Its id (`usr_`, `sp_`, or `mcpc_` for a connected program). */
       id: string;
       /** @description `person`, `service` or `agent`. */
       kind?: string | null;
@@ -11179,6 +11394,8 @@ export interface components {
       fingerprint?: string | null;
       /** @description Why, for the audit log: at most 1,024 characters. */
       reason?: string | null;
+      /** @description A confirmation for each replication slot that the deploy makes or drops on a source's database. `fingerprint` is needed with it. */
+      slot_confirmations?: components["schemas"]["SlotConfirmation"][];
     };
     /** @description What to change of a pipeline. An absent field stays as it is. */
     PatchPipeline: {
@@ -11272,6 +11489,8 @@ export interface components {
        * @description The number of the version that was checked.
        */
       version: number;
+      /** @description The replication slots that it makes and drops on the databases it reads the changes of. Each needs a confirmation in the deploy. */
+      slots?: components["schemas"]["PlannedSlot"][];
     };
     /** @description A person, service principal or agent. */
     PipelinePrincipal: {
@@ -12330,7 +12549,7 @@ export interface components {
       safe_wal_size?: number | null;
       /** @description Its name in the source. */
       slot_name: string;
-      /** @description Where it is in its life. */
+      /** @description Where it is in its life: `creating`, `created`, `active`, `idle`, `lost`, `dropping` or `orphaned`. A slot that was dropped is not listed. */
       state: string;
       /**
        * Format: int64
@@ -12344,6 +12563,22 @@ export interface components {
       wal_rate?: number | null;
       /** @description What Postgres says of the slot's log: `reserved`, `extended`, `unreserved` or `lost`. */
       wal_status?: string | null;
+      /** @description The pipeline that it was made for. */
+      pipeline_id?: string | null;
+      /** @description `managed` when the platform made the publication, and drops it with the slot; else `provided`. */
+      publication_mode?: string | null;
+      /** @description The database of the source that it is in. */
+      database?: string | null;
+      /** @description The position up to which the source may forget its log, as far as this slot is concerned. */
+      confirmed_lsn?: string | null;
+      /** @description When the platform lost control of it. */
+      orphaned_at?: string | null;
+      /** @description Why it is orphaned: `unreachable`, `in_use`, `check_refused` or `not_ours`. */
+      orphan_cause?: string | null;
+      /** @description For `check_refused`, what differs from the record: `system_identifier`, `database`, `plugin` or `owner`. */
+      orphan_field?: string | null;
+      /** @description What is wrong with it now. */
+      alerts?: components["schemas"]["CdcSlotAlert"][];
     };
     /** @description A slot to watch. */
     WatchCdcSlot: {
@@ -12381,6 +12616,252 @@ export interface components {
        *     runs as may not run it).
        */
       subject_kind: string;
+    };
+    /** @description Something wrong with a slot, as the API shows it. */
+    CdcSlotAlert: {
+      /** @description `lost`, `room_left`, `unbounded`, `inactive`, `unseen` or `not_created`. */
+      kind: string;
+      /** @description `warning` or `critical`. */
+      severity: string;
+      /**
+       * Format: int64
+       * @description The bytes left for `room_left`, and the bytes kept for `unbounded`.
+       */
+      bytes?: number | null;
+      /**
+       * Format: int64
+       * @description The seconds until nothing is left, at the present write rate.
+       */
+      seconds?: number | null;
+      /** @description Since when, where that is known. For `unseen`, when the slot was last seen. */
+      since?: string | null;
+    };
+    /** @description The slot that the caller means, by its name. */
+    ConfirmCdcSlot: {
+      /** @description The slot's name, typed again. */
+      slot_name: string;
+    };
+    /** @description What a change stream will need. The role is the connection's `replication_user`. */
+    CdcCheckRequest: {
+      /** @description The publication's name. */
+      publication_name: string;
+      /** @description The tables to follow: 1 to 1000. */
+      tables: components["schemas"]["CdcTable"][];
+      /** @description Who makes the publication. `provided` unless given. */
+      publication?: components["schemas"]["PublicationOwner"];
+      /** @description Where the source runs. `self_managed` unless given. */
+      service?: components["schemas"]["SourceService"];
+      /** @description Whether a source that sets no limit on the log of a slot is accepted. Its disk can then fill. `false` unless given. */
+      allow_unbounded_wal?: boolean;
+    };
+    /** @description A replication slot that a deploy makes or drops. */
+    PlannedSlot: {
+      /**
+       * @description What it does.
+       * @enum {string}
+       */
+      action: "create" | "drop";
+      /** @description The connection to the source. */
+      connection_id: string;
+      /** @description The slot's name on the source. */
+      slot_name: string;
+      /** @description The publication it reads. */
+      publication: string;
+      /**
+       * @description Who keeps the publication.
+       * @enum {string}
+       */
+      publication_mode: "provided" | "managed";
+      /** @description The server it is on, as `host:port`. */
+      server: string;
+      /** @description The database it is in. */
+      database: string;
+      /** @description The tables that are read through it, as `schema.table`. */
+      tables: string[];
+      /**
+       * Format: int64
+       * @description How much log the source keeps for the slot, in bytes; `null` where it is not known or has no bound.
+       */
+      wal_limit_bytes?: number | null;
+    };
+    /** @description A confirmation of a slot that a deploy makes or drops. */
+    SlotConfirmation: {
+      /**
+       * @description What the plan does.
+       * @enum {string}
+       */
+      action: "create" | "drop";
+      /** @description The connection to the source. */
+      connection_id: string;
+      /** @description The slot's name, as the plan has it. */
+      slot_name: string;
+      /** @description The publication's name, as the plan has it. */
+      publication: string;
+      /** @description The server that the slot is on, as the plan has it. */
+      server: string;
+      /** @description The database that the slot is in, as the plan has it. */
+      database: string;
+    };
+    /** @description What to confirm with a pause. */
+    PausePipeline: {
+      /** @description The name of the pipeline's replication slot, when it has one: the source keeps its log for the slot while the pipeline is paused. */
+      confirm_slot?: string | null;
+    };
+    /** @description Why a stream stopped or has trouble. */
+    IngestError: {
+      /** @description The error class. */
+      class: string;
+      /** @description The source's SQLSTATE. */
+      sqlstate?: string | null;
+      /** @description The constraint it concerns. */
+      constraint?: string | null;
+      /** @description The table it concerns. */
+      table?: string | null;
+    };
+    /** @description One table of a source that a pipeline follows. */
+    IngestStream: {
+      /** @description `ist_…`. */
+      id: string;
+      /** @description The pipeline that reads it. */
+      pipeline_id: string;
+      /** @description The connection it is read through. */
+      connection_id: string;
+      /** @description The table in the source, as `schema.table`. */
+      source_object: string;
+      /** @description The dataset it is written to. */
+      target_table: string;
+      /** @description The id of that table; `null` before the first run made it. */
+      target_table_id?: string | null;
+      /** @description `snapshot_then_changes`, or `changes` without a first copy. */
+      mode: string;
+      /** @description `pending`, `snapshotting`, `streaming`, `paused`, `degraded`, `failed`, `resync_pending`, `resyncing` or `removed`. More words may come. */
+      state: string;
+      /** @description The position in the source's log that it has taken in, as the source writes it. For people only. */
+      position?: string | null;
+      /** @description When its newest change was written to the target. */
+      last_commit_at?: string | null;
+      /**
+       * Format: int64
+       * @description How old the newest change is that it has taken in, in seconds.
+       */
+      lag_seconds?: number | null;
+      /**
+       * Format: int64
+       * @description How much of the source's log it has still to take in, in bytes.
+       */
+      lag_bytes?: number | null;
+      /**
+       * Format: int64
+       * @description The rows of the first copy that are written.
+       */
+      rows_copied: number;
+      /**
+       * Format: int64
+       * @description The rows that the first copy has, as the source estimates them.
+       */
+      rows_total?: number | null;
+      /** @description Why it stopped or has trouble. */
+      last_error?: components["schemas"]["IngestError"] | null;
+      /** @description The sync again that somebody confirmed and that is not over. */
+      pending_resync_id?: string | null;
+      /** @description When something here changed last. */
+      updated_at: string;
+    };
+    /** @description Something that happened to a stream. */
+    IngestEvent: {
+      /**
+       * Format: int64
+       * @description Its number in the stream, from 1.
+       */
+      seq: number;
+      /** @description When it happened. */
+      at: string;
+      /** @description What happened: `created`, `state`, `detached` or `unpublished`. More words may come. */
+      kind: string;
+      /** @description The state before it. */
+      before?: string | null;
+      /** @description The state after it. */
+      after?: string | null;
+      /** @description Who did it; `null` when the platform or the engine did. */
+      actor?: components["schemas"]["PipelinePrincipal"] | null;
+      /** @description The run it happened in. */
+      update_id?: string | null;
+    };
+    /** @description A page of a list. */
+    IngestStreamList: {
+      /** @description The items. */
+      items: components["schemas"]["IngestStream"][];
+      /** @description Gets the next page; absent on the last one. */
+      next_page_token?: string | null;
+    };
+    /** @description A page of a list. */
+    IngestEventList: {
+      /** @description The items. */
+      items: components["schemas"]["IngestEvent"][];
+      /** @description Gets the next page; absent on the last one. */
+      next_page_token?: string | null;
+    };
+    /** @description Takes a table out of its pipeline's stream. */
+    DetachStream: {
+      /** @description The table in the source, as `schema.table`, to confirm which one. */
+      source_object: string;
+      /** @description Why: 1 to 500 characters, kept in the audit log. */
+      reason: string;
+    };
+    /** @description Asks for a table to be copied again. */
+    ResyncStream: {
+      /** @description Why: 1 to 500 characters, kept in the audit log. */
+      reason: string;
+    };
+    /** @description Confirms a sync again. */
+    ConfirmResync: {
+      /** @description The `target_table` of the stream, which is emptied and filled again. */
+      table_name: string;
+    };
+    /** @description What a sync again is expected to cost. */
+    ResyncEstimate: {
+      /**
+       * Format: int64
+       * @description The rows to copy.
+       */
+      rows?: number | null;
+      /**
+       * Format: int64
+       * @description Their size in the source, in bytes.
+       */
+      bytes?: number | null;
+      /**
+       * Format: int64
+       * @description How long the last copy of this table took, in seconds.
+       */
+      seconds?: number | null;
+      /** @description Whether the history of changes in the target stays. */
+      keeps_history: boolean;
+    };
+    /** @description A sync again of one stream. */
+    ResyncRequest: {
+      /** @description `rsr_…`. */
+      id: string;
+      /** @description The stream. */
+      stream_id: string;
+      /** @description `estimated`, `expired`, `confirmed`, `running`, `done`, `failed` or `cancelled`. More words may come. */
+      state: string;
+      /** @description What it is expected to cost. */
+      estimate: components["schemas"]["ResyncEstimate"];
+      /** @description What it does with the replication slot on the source. Confirming the request is the yes to it. */
+      slots: components["schemas"]["PlannedSlot"][];
+      /** @description What to tell a person before the confirmation. */
+      warnings: string[];
+      /** @description When it was asked for. */
+      created_at: string;
+      /** @description Until when it can be confirmed. */
+      expires_at: string;
+      /** @description When somebody confirmed it. */
+      confirmed_at?: string | null;
+      /** @description The run that does it. */
+      update_id?: string | null;
+      /** @description Why it failed. */
+      last_error_class?: string | null;
     };
   };
   responses: never;
@@ -12530,7 +13011,10 @@ export interface operations {
   };
   delete_pipeline: {
     parameters: {
-      query?: never;
+      query?: {
+        /** @description The name of the pipeline's replication slot, when it has one. */
+        confirm_slot?: string;
+      };
       header?: {
         /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
         "If-Match"?: string;
@@ -18262,6 +18746,450 @@ export interface operations {
       };
     };
   };
+  drop_cdc_slot: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        slot: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ConfirmCdcSlot"];
+      };
+    };
+    responses: {
+      /** @description The answer. */
+      202: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Operation"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  mark_cdc_slot_handled: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        slot: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ConfirmCdcSlot"];
+      };
+    };
+    responses: {
+      /** @description The answer. */
+      204: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  check_cdc_setup: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        con: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CdcCheckRequest"];
+      };
+    };
+    responses: {
+      /** @description The answer. */
+      202: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Operation"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  list_ingest_streams: {
+    parameters: {
+      query?: {
+        /** @description How many, at most 200. */
+        page_size?: number;
+        /** @description The `next_page_token` of the page before. */
+        page_token?: string;
+        /** @description Only those of this pipeline. */
+        pipeline_id?: string;
+        /** @description Only those in this state. */
+        state?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The answer. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["IngestStreamList"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  get_ingest_stream: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        stream: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The answer. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["IngestStream"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  list_ingest_stream_events: {
+    parameters: {
+      query?: {
+        /** @description How many, at most 200. */
+        page_size?: number;
+        /** @description The `next_page_token` of the page before. */
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        stream: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The answer. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["IngestEventList"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  detach_ingest_stream: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        stream: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["DetachStream"];
+      };
+    };
+    responses: {
+      /** @description The answer. */
+      202: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["IngestStream"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  resync_ingest_stream: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        stream: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ResyncStream"];
+      };
+    };
+    responses: {
+      /** @description The answer. */
+      201: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ResyncRequest"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  get_resync_request: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        resync: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The answer. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ResyncRequest"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  confirm_resync_request: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        resync: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ConfirmResync"];
+      };
+    };
+    responses: {
+      /** @description The answer. */
+      202: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ResyncRequest"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
   computesList: {
     parameters: {
       query?: {
@@ -19271,6 +20199,89 @@ export interface operations {
       /** @description The error object (TA4.6). */
       default: {
         headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  create_volume: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        sch: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["VolumeCreate"];
+      };
+    };
+    responses: {
+      /** @description The new volume. */
+      201: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ObjectItem"];
+        };
+      };
+      /** @description The name or the comment is not one a volume takes, or the catalog takes no managed volume. */
+      400: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The caller sees the securable but may not change it, or it lies in the `system` catalog. */
+      403: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description No such securable, or the caller cannot see it. */
+      404: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description A live volume of the schema has this name. */
+      409: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {
@@ -28004,7 +29015,11 @@ export interface operations {
       };
       cookie?: never;
     };
-    requestBody?: never;
+    requestBody?: {
+      content: {
+        "application/json": components["schemas"]["PausePipeline"];
+      };
+    };
     responses: {
       /** @description The paused pipeline. */
       200: {

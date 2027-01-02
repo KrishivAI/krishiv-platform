@@ -100,10 +100,10 @@ async function layoutProblems(page: Page): Promise<string[]> {
       if (r.width === 0) continue;
       // Hidden (a closed drawer) or visually hidden for screen readers only (1 px, `sr-only`): not laid out text.
       if (!el.checkVisibility({ visibilityProperty: true }) || (r.width <= 1 && r.height <= 1)) continue;
-      // A page's tabs stay in one row that scrolls sideways where they do not fit: the row must be on the screen, and
-      // the open tab in it; the others are a swipe or a Tab away.
-      const strip = el.parentElement?.closest(".k-page-tabs");
-      const open = el.closest('.k-page-tabs [aria-current="page"]');
+      // A page's tabs, and its steps back on a phone, stay in one row that scrolls sideways where they do not fit: the
+      // row must be on the screen, and the open tab or this page's step in it; the others are a swipe or a Tab away.
+      const strip = el.parentElement?.closest(".k-page-tabs, .k-crumbs");
+      const open = el.closest(':is(.k-page-tabs, .k-crumbs) [aria-current="page"]');
       if ((!strip || open) && (r.right > doc.clientWidth + 0.5 || r.left < -0.5))
         out.push(`off-screen: ${el.tagName} ${r.left}-${r.right}`);
       const s = getComputedStyle(el);
@@ -171,8 +171,6 @@ async function screenProblems(page: Page): Promise<string[]> {
       if (Math.abs(off) > 1) out.push(`search ${off} px from the middle of the window`);
     }
     for (const row of document.querySelectorAll<HTMLElement>("[role=tablist], .k-tabs")) {
-      // Known: a compute's tabs do not fit one row of a phone and wrap there (computes.css), until they are redrawn.
-      if (row.matches(".c-tabs") && window.innerWidth < 768) continue;
       const tabs = [...row.children].filter(visible).map((e) => e.getBoundingClientRect());
       const first = tabs[0];
       // Known too: a table's tabs take a second row on a phone once Lineage is one of them, never a third.
@@ -317,38 +315,42 @@ export function pageGates(pages: GatedPage[]): void {
 
     test(`${path} keyboard: every control in order, visibly, then out of the page`, async ({ page }) => {
       await open(page, path, ready, overrides, part);
-      const focusable = await page.evaluate(() => {
-        const CONTROL = "a[href], button, input, select, textarea, summary, [tabindex]";
-        // A shadow host whose content takes the focus (the SQL editor's CodeMirror, UI16) is one stop of its own.
-        const els = [...document.querySelectorAll<HTMLElement>("*")].filter(
-          (e) => e.matches(CONTROL) || !!e.shadowRoot?.querySelector('[contenteditable="true"], [tabindex]'),
-        );
-        return (
-          els
-            .filter((e) => (e.shadowRoot || e.tabIndex >= 0) && !e.hasAttribute("disabled") && e.checkVisibility())
-            // What is inert takes no focus (a dashboard's panels while it is being changed).
-            .filter((e) => !e.closest("[inert]"))
-            // A radio group is one stop: its checked radio (arrow keys move inside it).
-            .filter(
-              (e) =>
-                !(e instanceof HTMLInputElement && e.type === "radio" && e.name && !e.checked) ||
-                !document.querySelector(`input[type=radio][name="${e.name}"]:checked`),
-            )
-            .map((e, i) => {
-              e.dataset.kbIndex = String(i);
-              return `${e.tagName.toLowerCase()} ${e.ariaLabel ?? e.textContent.trim().slice(0, 40)}`;
-            })
-        );
-      });
-      expect(focusable, focusable.join("\n")).toHaveLength(controls);
+      let focusable: string[] = [];
+      // What a list loads late (the settings a person may open) is there before the count is right.
+      await expect(async () => {
+        focusable = await page.evaluate(() => {
+          const CONTROL = "a[href], button, input, select, textarea, summary, [tabindex]";
+          // A shadow host whose content takes the focus (the SQL editor's CodeMirror, UI16) is one stop of its own.
+          const els = [...document.querySelectorAll<HTMLElement>("*")].filter(
+            (e) => e.matches(CONTROL) || !!e.shadowRoot?.querySelector('[contenteditable="true"], [tabindex]'),
+          );
+          return (
+            els
+              .filter((e) => (e.shadowRoot || e.tabIndex >= 0) && !e.hasAttribute("disabled") && e.checkVisibility())
+              // What is inert is shown and takes no focus: a chart while its dashboard is changed.
+              .filter((e) => !e.closest("[inert]"))
+              // A radio group is one stop: its checked radio (arrow keys move inside it).
+              .filter(
+                (e) =>
+                  !(e instanceof HTMLInputElement && e.type === "radio" && e.name && !e.checked) ||
+                  !document.querySelector(`input[type=radio][name="${e.name}"]:checked`),
+              )
+              .map((e, i) => {
+                e.dataset.kbIndex = String(i);
+                return `${e.tagName.toLowerCase()} ${e.ariaLabel ?? e.textContent.trim().slice(0, 40)}`;
+              })
+          );
+        });
+        expect(focusable, focusable.join("\n")).toHaveLength(controls);
+      }).toPass({ timeout: 10_000 });
       const seen: string[] = [];
       // The ring is what focus changes: each stop's outline and shadow (and those of the frames around a shadow host's
       // editable content, up to the host) are read before the Tab and after it. A shadow that is always there is no ring.
       type Ring = { on: boolean; key: string };
       type RingWindow = { __ring: (e: Element) => Ring[] };
       await page.evaluate(() => {
-        const sig = (e: Element): Ring => {
-          const s = getComputedStyle(e);
+        const sig = (e: Element, part?: string): Ring => {
+          const s = getComputedStyle(e, part);
           return {
             on: (s.outlineStyle !== "none" && parseFloat(s.outlineWidth) > 0) || s.boxShadow !== "none",
             key: [s.outlineStyle, s.outlineWidth, s.outlineColor, s.boxShadow].join("|"),
@@ -361,7 +363,8 @@ export function pageGates(pages: GatedPage[]): void {
             chain.push(inner);
             inner = inner.parentElement;
           }
-          return chain.map(sig);
+          // A link or button that covers its row has the ring on what covers it.
+          return [...chain.map((e) => sig(e)), sig(el, "::after")];
         };
       });
       for (let i = 0; i < focusable.length; i++) {

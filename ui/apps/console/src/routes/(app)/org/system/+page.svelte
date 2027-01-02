@@ -109,9 +109,9 @@
   );
 
   // Loaded once the page is up, not when it is needed: what it says may be that the network is gone.
-  const refusalBox = () => import("#lib/org/BackupRefusal.svelte");
+  const refusalBox = () => import("#lib/org/BackupNowRefusal.svelte");
   onMount(() => void refusalBox().catch(() => undefined));
-  let refusal = $state<{ text: string; hint?: string } | undefined>();
+  let refusal = $state.raw<{ error: unknown }>();
   let asked = $state(false);
   const key = retryKey();
   const request = createMutation(() => ({
@@ -127,15 +127,7 @@
       key.done();
       asked = true;
     } catch (error) {
-      if (error instanceof ApiError && error.errorClass === "backup_running") {
-        refusal = { text: b.nowRunning() };
-      } else if (error instanceof ApiError && error.status === 403) {
-        refusal = { text: b.refused() };
-      } else {
-        const reason = error instanceof Error ? error.message : String(error);
-        const hint = error instanceof ApiError ? error.body?.hint : undefined;
-        refusal = { text: b.nowFailed({ reason }), ...(hint && { hint }) };
-      }
+      refusal = { error };
     }
     void client.invalidateQueries({ queryKey: backupsQuery().queryKey });
   }
@@ -181,8 +173,8 @@
   />
 
   {#if refusal}
-    {@const { text, hint } = refusal}
-    <Lazy load={refusalBox}>{#snippet children(Refusal)}<Refusal {text} {hint} />{/snippet}</Lazy>
+    {@const { error } = refusal}
+    <Lazy load={refusalBox}>{#snippet children(Refusal)}<Refusal {error} />{/snippet}</Lazy>
   {/if}
   {#if asked}
     <div class="k-callout k-callout--plain" role="status" {@attach seenNow}><Icon name="check" />{b.nowDone()}</div>

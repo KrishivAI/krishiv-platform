@@ -143,11 +143,12 @@ pub struct CatalogRow {
 }
 
 impl CatalogRow {
-    /// The `system` catalog takes no write. When `foreign` and `shared_in` catalogs are made, a namespace create
-    /// in them must not write a `schemas` row either: this check widens then.
+    /// The `system` catalog and a foreign one take no write: what a foreign one holds is its database's, and a
+    /// `schemas` row in it would be a schema that the database does not have. When `shared_in` catalogs are made,
+    /// this check widens again.
     #[must_use]
     pub fn read_only(&self) -> bool {
-        self.kind == "system"
+        matches!(self.kind.as_str(), "system" | "foreign")
     }
 }
 
@@ -250,6 +251,43 @@ pub async fn create_managed_catalog(
     .bind(&name.name)
     .bind(&name.key)
     .bind(writer.principal)
+    .fetch_one(&mut *conn)
+    .await;
+    match created {
+        Ok(row) => Ok(catalog_row(&row)?),
+        Err(e) if is_unique_violation(&e) => Err(IcebergError::CatalogExists(name.name)),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Creates a foreign catalog over the connection `connection`, owned by the writer. `options` is its stored form
+/// (`connections::foreign::ForeignOptions`). The caller holds the connection's row, so that it is not deleted
+/// meanwhile.
+///
+/// # Errors
+///
+/// As [`create_managed_catalog`].
+pub async fn create_foreign_catalog(
+    conn: &mut PgConnection,
+    writer: Writer,
+    name: &str,
+    connection: Uuid,
+    options: &str,
+) -> Result<CatalogRow, IcebergError> {
+    let name = Name::new(NameLevel::Catalog, name)?;
+    let created = sqlx::query(concat!(
+        "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by, \
+                               connection_id, options) \
+         VALUES ($1, $2, gen_random_uuid(), $3, $4, 'foreign', $5, $5, $6, $7::jsonb) RETURNING ",
+        catalog_columns!()
+    ))
+    .bind(writer.org_id)
+    .bind(writer.workspace_id)
+    .bind(&name.name)
+    .bind(&name.key)
+    .bind(writer.principal)
+    .bind(connection)
+    .bind(options)
     .fetch_one(&mut *conn)
     .await;
     match created {

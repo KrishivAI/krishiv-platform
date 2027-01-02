@@ -384,10 +384,16 @@ impl GrantRoutes {
         let nodes = Self::nodes(workspace, &body.object, found.as_deref());
 
         // Read before the locks, so no second connection is taken while they are held; also for an object that is not
-        // there, so that the time of the answer does not tell it from a hidden one.
+        // there, so that the time of the answer does not tell it from a hidden one. An id that finds nothing is read
+        // as it was given: the form of an id decides how many reads it takes.
         let object = found.as_deref().and_then(<[Named]>::last);
-        let node_id = object.map_or_else(|| Uuid::nil().to_string(), |o| o.node.id.clone());
-        let listed = match self.resolver(kind) {
+        let resolver = self.resolver(kind);
+        let node_id = match object {
+            Some(object) => object.node.id.clone(),
+            None if resolver.is_some_and(|r| r.is_id(wire_id)) => wire_id.to_owned(),
+            None => Uuid::nil().to_string(),
+        };
+        let listed = match resolver {
             Some(resolver) => resolver
                 .listed(
                     self.store(),

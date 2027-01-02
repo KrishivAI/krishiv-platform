@@ -1,18 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! What a statement or a load that waited for its compute was allowed by besides `RUN`, asked again before it is
-//! submitted: its API token, an agent's token with the workspace's agent settings, and `READ` on the volume of a load.
+//! submitted: its API token or browser session, an agent's token with the workspace's agent settings, and `READ` on the volume of a load.
 //! Each question is the one its own route asks of a new request.
 
 use krishiv_platform_api::Caller;
 use krishiv_platform_api::access::HoldsCheck;
 use krishiv_platform_api::audited::Recorder;
-use krishiv_platform_computes::statement_api::{AgentCall, RefusalRecord, RestsOn};
+use krishiv_platform_computes::statement_api::{AgentCall, RefusalRecord, RefusedAgain, RestsOn};
 use krishiv_platform_computes::statements::Owner;
+use krishiv_platform_identity::session;
 use krishiv_platform_mcp::DataTools;
 use krishiv_platform_mcp::errors::{TOKEN_NOT_LIVE, invalid_argument, tool_disabled};
+use krishiv_platform_store::records::denials::HIDDEN_REASON;
 use krishiv_platform_store::{StoreError, TenantTx};
-use krishiv_platform_types::{ApiError, ErrorCode, PlatformId, TokenId, VolumeId, WorkspaceId};
+use krishiv_platform_types::{
+    ApiError, ErrorCode, PlatformId, SessionId, TokenId, VolumeId, WorkspaceId,
+};
 use uuid::Uuid;
 
 use super::{DecisionStatements, Refused, commit, failure, record_denial};
@@ -27,6 +31,9 @@ pub(crate) const DESCRIBE_TABLE: &str = "describe_table";
 /// The record's reason when a token ended.
 const TOKEN_ENDED: &str = "token_not_live";
 
+/// The record's reason when a browser session ended.
+const SESSION_ENDED: &str = "session_not_live";
+
 /// A refusal: the record's reason, what was refused, and the answer.
 type Ended = (&'static str, Refused, ApiError);
 
@@ -39,15 +46,14 @@ impl DecisionStatements {
         compute_id: Uuid,
         rests: &RestsOn,
         record: RefusalRecord,
-    ) -> Result<Option<ApiError>, ApiError> {
+    ) -> Result<Option<RefusedAgain>, ApiError> {
         let compute = Refused::Compute(compute_id);
         // Before the transaction: the check takes a connection of its own.
         let unread = match rests.volume {
             Some(volume) if !self.reads(owner, volume).await? => {
                 let compute = compute_id;
                 let source = Refused::Source { volume, compute };
-                let reason = ErrorCode::PermissionDenied.as_str();
-                Some((reason, source, ApiError::not_found()))
+                Some((HIDDEN_REASON, source, ApiError::not_found()))
             }
             _ => None,
         };
@@ -67,6 +73,18 @@ impl DecisionStatements {
                 "The token of this request is no longer valid: nothing ran.",
             );
             ended = Some((TOKEN_ENDED, compute, answer));
+        }
+        if let Some(session) = rests.session
+            && ended.is_none()
+            && !session_lives(&mut tx, owner, SessionId::from_uuid(session.0))
+                .await
+                .map_err(|e| failure(&e))?
+        {
+            let answer = ApiError::new(
+                ErrorCode::Unauthenticated,
+                "You are not signed in any more: nothing ran.",
+            );
+            ended = Some((SESSION_ENDED, compute, answer));
         }
         if let Some(call) = &rests.agent
             && ended.is_none()
@@ -96,7 +114,11 @@ impl DecisionStatements {
             .await?;
         }
         commit(tx, recorded).await?;
-        Ok(Some(answer))
+        Ok(Some(RefusedAgain {
+            answer,
+            reason,
+            chain: None,
+        }))
     }
 
     /// Whether `owner` holds `READ` on `volume`.
@@ -129,6 +151,16 @@ async fn token_lives(tx: &mut TenantTx, owner: &Owner, token: TokenId) -> Result
     .bind(owner.principal)
     .fetch_one(&mut **tx)
     .await?)
+}
+
+/// Whether the browser session of the person is there and not past its end: a sign-out and a revoke delete it. How long
+/// it was idle does not count: who waits for a compute has not left.
+async fn session_lives(
+    tx: &mut TenantTx,
+    owner: &Owner,
+    session: SessionId,
+) -> Result<bool, StoreError> {
+    Ok(session::held(tx, owner.org_id, owner.principal, session).await?)
 }
 
 /// The workspace's agent settings, whether agents may come in and which data tools they have, while the call's token
@@ -189,7 +221,7 @@ mod tests {
     use std::error::Error;
     use std::sync::Arc;
 
-    use krishiv_platform_api::CallerToken;
+    use krishiv_platform_api::{CallerSession, CallerToken};
     use krishiv_platform_computes::statement_api::StatementAccess as _;
     use krishiv_platform_mcp::vocabulary::Vocabulary;
     use krishiv_platform_testkit::TestDb;
@@ -278,7 +310,7 @@ mod tests {
             let asked = self
                 .access
                 .still_rests(&self.owner, self.compute, rests, record);
-            Ok(asked.await?.map(|e| e.code()))
+            Ok(asked.await?.map(|refused| refused.answer.code()))
         }
 
         /// The object kind and the reason of each recorded refusal.
@@ -365,13 +397,61 @@ mod tests {
             .access
             .still_rests(&stranger, w.compute, &token(live), RefusalRecord::Caller)
             .await?;
-        assert_eq!(asked.map(|e| e.code()), Some(gone));
+        assert_eq!(asked.map(|refused| refused.answer.code()), Some(gone));
         w.exec(
             "DELETE FROM api_tokens WHERE org_id = $1 AND id = $3 AND $2 <> $3",
             &[live],
         )
         .await?;
         w.refused_as(&token(live), gone, "compute", TOKEN_ENDED)
+            .await
+    }
+
+    #[tokio::test]
+    async fn a_browser_session_that_ended_refuses() -> TestResult {
+        let w = World::new().await?;
+        let (live, past, none) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+        let session = |id: Uuid| RestsOn {
+            session: Some(CallerSession(id)),
+            ..RestsOn::default()
+        };
+        for id in [live, past] {
+            w.exec(
+                "INSERT INTO sessions (org_id, id, hash, principal_id, created_at, last_seen_at, expires_at) \
+                 SELECT $1, $3, uuid_send($3), $4, now() - interval '1 day', now() - interval '13 hours', \
+                        now() + interval '1 hour' WHERE $2 <> $3",
+                &[id, w.owner.principal],
+            )
+            .await?;
+            w.holds(&session(id)).await?;
+        }
+        w.exec(
+            "UPDATE sessions SET expires_at = now() - interval '1 second' \
+             WHERE org_id = $1 AND id = $3 AND $2 <> $3",
+            &[past],
+        )
+        .await?;
+        let gone = ErrorCode::Unauthenticated;
+        for id in [past, none] {
+            w.refused_as(&session(id), gone, "compute", SESSION_ENDED)
+                .await?;
+        }
+        // The session of someone else is not this owner's.
+        let stranger = Owner {
+            principal: Uuid::now_v7(),
+            ..w.owner
+        };
+        let asked = w
+            .access
+            .still_rests(&stranger, w.compute, &session(live), RefusalRecord::Caller)
+            .await?;
+        assert_eq!(asked.map(|refused| refused.answer.code()), Some(gone));
+        w.exec(
+            "DELETE FROM sessions WHERE org_id = $1 AND id = $3 AND $2 <> $3",
+            &[live],
+        )
+        .await?;
+        w.refused_as(&session(live), gone, "compute", SESSION_ENDED)
             .await
     }
 
@@ -495,8 +575,7 @@ mod tests {
             &[],
         )
         .await?;
-        let denied = ErrorCode::PermissionDenied.as_str();
-        w.refused_as(&rests, ErrorCode::NotFound, "volume", denied)
+        w.refused_as(&rests, ErrorCode::NotFound, "volume", HIDDEN_REASON)
             .await
     }
 

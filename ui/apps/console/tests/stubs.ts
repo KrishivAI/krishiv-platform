@@ -1868,7 +1868,7 @@ export const EXTERNAL: Overrides = {
     },
   },
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/connections/con_crm/sessions": {
-    json: { items: [{ compute: "etl-m", kind: "read", slots: 2, granted_at: NOW }] },
+    json: { items: [{ id: "ses_1", compute: null, kind: "listing", slots: 1, granted_at: NOW }] },
   },
 };
 
@@ -1980,8 +1980,6 @@ export const QUERIES = [
     query_id: "q_wait1",
     state: "queued",
     compute_id: "cmp-1",
-    // The API tags a live row only as job run, agent or other (no tags yet): what a person sees while a statement runs.
-    source: "other",
     statement_text: "SELECT region, percentile(temp_c, 0.95) FROM samples.fleet.readings GROUP BY region",
     submitted_at: "2026-11-28T17:40:40Z",
     // Asha's console statement runs it: its `:cancel` stops the query.
@@ -2183,6 +2181,7 @@ export const NOTEBOOK_SESSION = {
 export const relayNotebook = (token = "v1") => ({
   file_id: NB_FILE,
   volume: "me.files",
+  volume_id: "vol_notebooks",
   path: "reports/late devices.ipynb",
   version_token: token,
   size: 900,
@@ -2192,7 +2191,7 @@ export const relayNotebook = (token = "v1") => ({
 /** The notebook's kept versions (catalog `list_file_versions`), newest first: the head, Bea's earlier save and a write
  * from outside the platform. Volume and path go as one segment each. */
 export const NB_VERSIONS_PATH =
-  "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/volumes/me.files/files/reports%2Flate%20devices.ipynb/versions";
+  "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/volumes/vol_notebooks/files/reports%2Flate%20devices.ipynb/versions";
 export const NB_VERSIONS = {
   versions: [
     {
@@ -2860,8 +2859,12 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
         return FAILURE_CAUSES;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/home":
         return HOME;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/alert-events":
+        return { items: [] };
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries":
         return queryList(url.searchParams);
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_wait1":
+        return QUERIES.find((r) => r.query_id === "q_wait1");
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_7f3a91":
         return QUERY_RECORD;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs":
@@ -3224,16 +3227,22 @@ export const CRM = {
     json: { items: [{ id: "cat_crm", kind: "catalog", full_name: "crm" }] },
   },
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/catalogs/cat_crm": { json: FOREIGN },
-  // As the server lists them: no id, a schema is its name.
+  // As the server lists them: the id of a schema or a table is its name.
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/catalogs/cat_crm/schemas": {
-    json: { items: [{ name: "public" }, { name: "sales" }] },
+    json: {
+      items: [
+        { id: "public", name: "public" },
+        { id: "sales", name: "sales" },
+      ],
+    },
   },
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/catalogs/cat_crm/schemas/sales/tables": {
     json: {
       items: [
-        { name: "orders", kind: "table", estimated_rows: 120000, has_primary_key: true },
-        { name: "log", kind: "table", estimated_rows: null, has_primary_key: false },
+        { id: "orders", name: "orders", kind: "table", estimated_rows: 120000, has_primary_key: true },
+        { id: "log", name: "log", kind: "table", estimated_rows: null, has_primary_key: false },
       ],
+      truncated: false,
     },
   },
 };

@@ -322,11 +322,33 @@ struct HeldRow {
 /// `503` (`unavailable`) for a managed object of a kind this platform does not serve: its plan cannot be worked out,
 /// and the plan is not at fault.
 pub async fn held(tx: &mut TenantTx, kinds: &Kinds, target: Uuid) -> Result<Vec<Held>, ApiError> {
+    read_held(tx, kinds, target, false).await
+}
+
+/// [`held`] without the objects that the last deployment did not declare: their kinds are not asked.
+///
+/// # Errors
+/// As [`held`], for a declared object.
+pub async fn declared(
+    tx: &mut TenantTx,
+    kinds: &Kinds,
+    target: Uuid,
+) -> Result<Vec<Held>, ApiError> {
+    read_held(tx, kinds, target, true).await
+}
+
+async fn read_held(
+    tx: &mut TenantTx,
+    kinds: &Kinds,
+    target: Uuid,
+    only_declared: bool,
+) -> Result<Vec<Held>, ApiError> {
     let rows: Vec<HeldRow> = sqlx::query_as(
-        "SELECT object_kind, object_id, address, hold, applied FROM managed_objects WHERE target_id = $1 \
-         ORDER BY address",
+        "SELECT object_kind, object_id, address, hold, applied FROM managed_objects \
+         WHERE target_id = $1 AND (hold = 'declared' OR NOT $2) ORDER BY address",
     )
     .bind(target)
+    .bind(only_declared)
     .fetch_all(&mut **tx)
     .await
     .map_err(refused)?;

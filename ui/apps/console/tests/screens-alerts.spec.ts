@@ -6,7 +6,7 @@ import { MONITORING_OVERRIDES, NOW } from "./stubs";
 import { pagePictures } from "./page-pictures";
 
 pagePictures([
-  { name: "monitoring", path: "/w/acme/monitoring", ready: "Activity", at: NOW, overrides: MONITORING_OVERRIDES },
+  { name: "monitoring", path: "/w/acme/monitoring", ready: "Health", at: NOW, overrides: MONITORING_OVERRIDES },
   { name: "alerts", path: "/w/acme/alerts", ready: "Activity", at: NOW, overrides: alertPages() },
   { name: "alert", path: LATE_PAGE, ready: "Late orders", at: NOW, overrides: alertPages({ query_changed: true }, 3) },
   { name: "alert-edit", path: `${LATE_PAGE}/edit`, ready: "Edit Late orders", at: NOW, overrides: alertPages() },

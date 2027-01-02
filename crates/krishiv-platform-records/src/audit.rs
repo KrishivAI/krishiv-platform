@@ -29,6 +29,7 @@
 //! **The order** is the time, then the id, newest first: the tables' primary key, read backward. The page token holds
 //! both, and the start of the range, so that a search with no `from` keeps the range of its first page.
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
@@ -47,8 +48,8 @@ use krishiv_platform_store::records::denials::HIDDEN_REASON;
 use krishiv_platform_store::{Store, TenantTx};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{
-    AUDIT_ACTIONS, ApiError, AuditRecordId, ErrorCode, OrgId, Page, PageSize, PageToken, PersonId,
-    PlatformId, ServicePrincipalId, WorkspaceId,
+    AUDIT_ACTIONS, ApiError, AuditRecordId, ComputeId, ErrorCode, McpClientId, OrgId, Page,
+    PageSize, PageToken, PersonId, PlatformId, ServicePrincipalId, WorkspaceId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -334,7 +335,7 @@ pub fn install_audit_entries() -> Vec<&'static RouteEntry> {
 /// Who acted, or for whom.
 #[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
 pub struct AuditParty {
-    /// Its id (`usr_` or `sp_`).
+    /// Its id (`usr_`, `sp_`, or `mcpc_` for a connected program).
     pub id: String,
     /// Its name when the record was written, else its name now; null when it has none.
     pub name: Option<String>,
@@ -349,7 +350,7 @@ pub struct AuditObject {
     pub kind: String,
     /// Its id, when it has one.
     pub id: Option<String>,
-    /// Its name at the time, when the record holds it.
+    /// Its name at the time, when the record holds it; else, for an admin, the compute's name now, even if deleted.
     pub name: Option<String>,
 }
 
@@ -405,6 +406,8 @@ pub struct AuditEntry {
     pub details: Value,
     /// The compute, when the action is one of a compute or ran on one.
     pub compute_id: Option<String>,
+    /// That compute's name now, a deleted one's too; null when there is none or the reader is not an admin.
+    pub compute_name: Option<String>,
     /// The query.
     pub query_id: Option<String>,
     /// The request's support id.
@@ -828,6 +831,7 @@ fn read_row(row: &PgRow) -> Result<Read, ApiError> {
         chain: json("chain")?,
         details: json("details")?.unwrap_or_else(|| json!({})),
         compute_id: text("compute_id")?,
+        compute_name: None,
         query_id: text("query_id")?,
         support_id: text("support_id")?,
         repeat_count: row.try_get("repeat_count").map_err(sql_error)?,
@@ -843,29 +847,116 @@ fn principal_uuid(id: &str) -> Option<Uuid> {
         .ok()
 }
 
-/// Gives each party of `records` with no stored name the name it has now.
-async fn name_parties(tx: &mut TenantTx, records: &mut [Read]) -> Result<(), ApiError> {
-    let mut unnamed: Vec<(&mut AuditParty, Uuid)> = records
-        .iter_mut()
-        .flat_map(|r| [r.entry.principal.as_mut(), r.entry.actor.as_mut()])
-        .flatten()
-        .filter(|p| p.name.is_none())
-        .filter_map(|p| principal_uuid(&p.id).map(|id| (p, id)))
-        .collect();
-    if unnamed.is_empty() {
-        return Ok(());
+/// A connected program's id in the `oauth_clients` table.
+fn program_uuid(id: &str) -> Option<Uuid> {
+    id.parse::<McpClientId>().map(|c| c.as_uuid()).ok()
+}
+
+/// A compute's id in the `computes` table; the engine's records name it by the bare UUID.
+fn compute_uuid(id: &str) -> Option<Uuid> {
+    id.parse::<ComputeId>()
+        .map(|c| c.as_uuid())
+        .ok()
+        .or_else(|| Uuid::try_parse(id).ok())
+}
+
+/// The names `sql` (the ids as `$1`) gives the rows of `ids`; no question to the database for none.
+async fn names_of(
+    tx: &mut TenantTx,
+    sql: &'static str,
+    ids: Vec<Uuid>,
+) -> Result<HashMap<Uuid, String>, ApiError> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
     }
-    let ids: Vec<Uuid> = unnamed.iter().map(|(_, id)| *id).collect();
-    let names: std::collections::HashMap<Uuid, String> =
-        sqlx::query_as::<_, (Uuid, String)>("SELECT id, name FROM principals WHERE id = ANY($1)")
-            .bind(ids)
-            .fetch_all(&mut **tx)
-            .await
-            .map_err(sql_error)?
-            .into_iter()
-            .collect();
-    for (party, id) in &mut unnamed {
-        party.name = names.get(id).cloned();
+    Ok(sqlx::query_as::<_, (Uuid, String)>(sql)
+        .bind(ids)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(sql_error)?
+        .into_iter()
+        .collect())
+}
+
+/// Gives each party of `records` with no stored name the name it has now, and with `computes` (the reader is an
+/// admin) each compute its name. A deleted compute keeps its row, so it keeps its name here.
+///
+/// Another reader gets a compute's id only: a record of a refused action can name a compute that they may not see.
+async fn name_records(
+    tx: &mut TenantTx,
+    records: &mut [Read],
+    computes: bool,
+) -> Result<(), ApiError> {
+    let unnamed = |of: fn(&str) -> Option<Uuid>| -> Vec<Uuid> {
+        records
+            .iter()
+            .flat_map(|r| [r.entry.principal.as_ref(), r.entry.actor.as_ref()])
+            .flatten()
+            .filter(|p| p.name.is_none())
+            .filter_map(|p| of(&p.id))
+            .collect()
+    };
+    let (principals, programs) = (unnamed(principal_uuid), unnamed(program_uuid));
+    let computes = records
+        .iter()
+        .filter(|_| computes)
+        .flat_map(|r| {
+            let object = r
+                .entry
+                .object
+                .as_ref()
+                .filter(|o| o.kind == ComputeId::KIND.name);
+            [
+                r.entry.compute_id.as_deref(),
+                object.and_then(|o| o.id.as_deref()),
+            ]
+        })
+        .flatten()
+        .filter_map(compute_uuid)
+        .collect();
+    let principals = names_of(
+        tx,
+        "SELECT id, name FROM principals WHERE id = ANY($1)",
+        principals,
+    )
+    .await?;
+    let programs = names_of(
+        tx,
+        "SELECT id, name FROM oauth_clients WHERE id = ANY($1)",
+        programs,
+    )
+    .await?;
+    let computes = names_of(
+        tx,
+        "SELECT id, name FROM computes WHERE id = ANY($1)",
+        computes,
+    )
+    .await?;
+    let compute_name = |id: &str| compute_uuid(id).and_then(|id| computes.get(&id).cloned());
+    for AuditEntry {
+        principal,
+        actor,
+        object,
+        compute_id,
+        compute_name: name,
+        ..
+    } in records.iter_mut().map(|r| &mut r.entry)
+    {
+        for party in [principal, actor].into_iter().flatten() {
+            if party.name.is_none() {
+                party.name = principal_uuid(&party.id)
+                    .and_then(|id| principals.get(&id))
+                    .or_else(|| program_uuid(&party.id).and_then(|id| programs.get(&id)))
+                    .cloned();
+            }
+        }
+        *name = compute_id.as_deref().and_then(compute_name);
+        if let Some(object) = object
+            && object.kind == ComputeId::KIND.name
+            && object.name.is_none()
+        {
+            object.name = object.id.as_deref().and_then(compute_name);
+        }
     }
     Ok(())
 }
@@ -1003,7 +1094,7 @@ impl AuditTrail {
         let (mut tx, mut records) = self.read(&caller, trail, &sql).await?;
         let more = records.len() > size;
         records.truncate(size);
-        name_parties(&mut tx, &mut records).await?;
+        name_records(&mut tx, &mut records, seen.all).await?;
         // Every read of the installation's records is recorded: they are no one's own.
         if seen.all && (!own_only || matches!(trail, Trail::Installation)) {
             let details = filters.details()?;
@@ -1050,7 +1141,7 @@ impl AuditTrail {
             .map_err(|_| ApiError::not_found().with_cause(no_such_record(text)))?;
         let seen = self.seen(&caller, trail).await?;
         let (mut tx, mut records) = self.read(&caller, trail, &one_sql(trail, id)).await?;
-        name_parties(&mut tx, &mut records).await?;
+        name_records(&mut tx, &mut records, seen.all).await?;
         let found = records
             .pop()
             .ok_or_else(|| ApiError::not_found().with_cause(no_such_record(text)))?

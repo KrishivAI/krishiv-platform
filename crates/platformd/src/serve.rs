@@ -33,12 +33,13 @@
 //! ([`krishiv_platform_api::forwarded`]), with [`PUBLIC_TRUSTED_NETWORKS`] required beside it (the networks the
 //! proxies connect from); off by default, and the listener is not served behind a proxy without it.
 //!
-//! **Connections:** one replica opens up to 16 application, 16 + 16 cross-organization and position
+//! **Connections:** one replica opens up to 16 application, 17 + 17 cross-organization and position
 //! connections (the `LISTEN`s of the operations, the housekeeping, the outbox relay, the compute
-//! loop, the volumes' copy worker, the job scheduler's two loops and, with a router domain, the
-//! router table hold up to 8 of the cross-organization 16), and one housekeeping connection (the
-//! records partitions, at start and in the hourly `records.partitions` work): 49. Size
-//! `max_connections` for that times the replicas.
+//! loop, the volumes' copy worker, the job scheduler's two loops, with a root key the webhook sender
+//! and, with a router domain, the router table hold up to 9 of the cross-organization 17), one
+//! housekeeping connection (the records partitions, at start and in the hourly `records.partitions`
+//! work) and, outside the pools, one for the lock of the webhook sender: 52. Each pipeline that is
+//! being deployed holds one more meanwhile. Size `max_connections` for that times the replicas.
 //!
 //! **Sign-in and access:** the public router authenticates every request with identity's layer
 //! ([`krishiv_platform_identity::authn::authenticate`]: a session cookie or a bearer token gives the
@@ -99,7 +100,7 @@ use krishiv_platform_identity::verifier::PlatformKeys;
 use krishiv_platform_jobs::logs::RunLogs;
 use krishiv_platform_jobs::task_log::LogStore;
 use krishiv_platform_mail::Sender;
-use krishiv_platform_outbound::Rules;
+use krishiv_platform_outbound::{Http, Rules};
 use krishiv_platform_records::queries::Queries;
 use krishiv_platform_records::serve::{IngestCounters, IngestService};
 use krishiv_platform_sandboxes::seams::Results;
@@ -130,6 +131,7 @@ use crate::program_engine::{Assertions, ProgramEngine};
 use crate::result_shares::StatementShares;
 use crate::root_key::RootKeys;
 use crate::sandbox_loop::{SandboxSettings, Setup};
+use crate::secret_vault::RootVault;
 use crate::seed_sealer::RootSeeds;
 use crate::table_loads;
 use crate::task_logs::VolumeLogs;
@@ -191,10 +193,10 @@ pub use started::Started;
 
 /// Connections of the application pool.
 const APP_CONNECTIONS: u32 = 16;
-/// Connections of each cross-organization pool. With every loop on, eight `LISTEN`s hold one each for the life of the
+/// Connections of each cross-organization pool. With every loop on, nine `LISTEN`s hold one each for the life of the
 /// process (the module documentation names them). The rest must be enough for the loops' transactions: a pool that
 /// the listeners fill lets no loop work again. A new listener raises this number with it.
-pub const XORG_CONNECTIONS: u32 = 16;
+pub const XORG_CONNECTIONS: u32 = 17;
 /// How long a call waits for a pool's connection.
 pub(crate) const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
 /// The limit on each database step of [`start`] (a connect has none of its own: a host that does not answer would
@@ -429,7 +431,7 @@ async fn prepare(
     let auth = auth.with_mailer(OrgMailer::new(
         Sender::new(Rules {
             egress: config.egress.clone(),
-            allow_http: false,
+            http: Http::Never,
         }),
         root_keys.as_ref().map(|root_keys| {
             Arc::new(RootMailPasswords(Arc::clone(root_keys))) as Arc<dyn PasswordSealer>
@@ -493,6 +495,7 @@ fn routes(
         events,
         records,
         sizes,
+        root_keys,
         ..
     } = prepared;
     let recorder = events.as_ref().map(|(events, ..)| Arc::clone(events));
@@ -511,7 +514,7 @@ fn routes(
         store.clone(),
         Arc::new(mounts::AdminManaged::new(store.clone())),
     );
-    let webhooks = features::webhooks::state(config, store);
+    let webhooks = features::webhooks::state(config, store, root_keys.as_ref());
     let public_state = PublicState::new(
         store.clone(),
         auth,
@@ -538,6 +541,10 @@ fn routes(
         health: storage_health,
     } = ManagedStorage::open(config, store)?;
     let browse = crate::trash::browse_routes(store.clone(), Arc::clone(&commits));
+    let browse = match root_keys {
+        Some(root_keys) => browse.with_vault(Arc::new(RootVault(Arc::clone(root_keys)))),
+        None => browse,
+    };
     let iceberg_state = mounts::iceberg_state(store.clone(), commits);
     let branch_work = branch_work(&iceberg_state);
     // Runs need the job loops, so an installation without the compute loop has none.
@@ -663,7 +670,7 @@ async fn finish(
     let (router, copies, contents) =
         Box::pin(files_routes(router, &store, volumes, shares, loads)).await?;
     let (router, context) = features::proposals::mount(router, &store, &iceberg_state)?;
-    let router = features::connections::mount(router, config, &store)?;
+    let router = features::connections::mount(router, config, &store, root_keys.clone())?;
     let mcp_reads = features::mcp::reads(
         &store,
         computes,
@@ -688,7 +695,8 @@ async fn finish(
     let external = External::new(
         store.clone(),
         Arc::new(RootConnectionSecrets::new(root_keys.clone())),
-    );
+    )
+    .with_listings(browse.listings());
     // Boxed: its future would otherwise add to this one's stack frame.
     let router_routes = Box::pin(start_router(config, &store, &metrics)).await?;
     // A plain function: the routers it assembles stay off this future's stack frame.
@@ -755,7 +763,9 @@ async fn finish(
     extra_work.extend(log_retention.map(|work| Arc::new(work) as Arc<dyn Work>));
     extra_work.extend(ext.tenancy.work(&store));
     extra_work.push(Arc::new(features::jobs::project_apply(&store)));
+    let webhooks = features::webhooks::sender(config, &store, root_keys.as_ref())?;
     Ok(Started {
+        webhooks,
         store,
         ops,
         public,

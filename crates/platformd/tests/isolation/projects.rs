@@ -22,6 +22,10 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
         Class::Projects,
     ),
     (
+        "/api/v1/w/{ws}/projects/{project}/targets/{target}/drift",
+        Class::Projects,
+    ),
+    (
         "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments",
         Class::Projects,
     ),
@@ -158,6 +162,6 @@ async fn the_other_organizations_projects_are_absent() -> TestResult {
             }
         }
     }
-    assert_eq!(tested, 5, "the project GETs served");
+    assert_eq!(tested, 6, "the project GETs served");
     Ok(())
 }

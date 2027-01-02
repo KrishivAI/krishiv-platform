@@ -19,7 +19,7 @@ use krishiv_platform_store::outbox::{
 use krishiv_platform_store::queue::housekeeping::{BoxFuture, Housekeeping, Work};
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_store::webhooks::{
-    self, Attempt, DeliveriesRemoval, EndpointHold, Halt, KEEP_DELIVERIES,
+    self, Attempt, DeliveriesRemoval, EndpointHold, Halt, KEEP_DELIVERIES, Outcome,
 };
 use krishiv_platform_store::{CrossOrgTx, StoreError};
 use krishiv_platform_testkit::{ManualClock, TestDb};
@@ -28,6 +28,7 @@ use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 const LEASE: SignedDuration = SignedDuration::from_secs(2);
 
 fn sqlstate<T>(result: Result<T, sqlx::Error>) -> Option<String> {
@@ -1092,19 +1093,77 @@ async fn the_organizations_newest_position_is_one_index_probe() -> TestResult {
 /// An `active` endpoint of workspace `a1` asking for `run.finished`, at the newest position.
 async fn endpoint(s: &Setup) -> Result<Uuid, Box<dyn Error>> {
     let id = Uuid::new_v4();
-    let mut tx = s.db.store.workspace(s.a, s.a1).await?;
+    endpoint_of(s, s.a, s.a1, id).await?;
+    Ok(id)
+}
+
+/// The same with this id, in this workspace.
+async fn endpoint_of(s: &Setup, org: Uuid, ws: Uuid, id: Uuid) -> TestResult {
+    let mut tx = s.db.store.workspace(org, ws).await?;
     sqlx::query(
         "INSERT INTO webhook_endpoints (org_id, workspace_id, id, name, name_key, url, event_types, secret_ref, \
              position, owner_id) \
          VALUES ($1, $2, $3, 'h', 'h', 'https://hooks.example.com/k', '{run.finished}', 'env:HOOK', 0, $3)",
     )
-    .bind(s.a)
-    .bind(s.a1)
+    .bind(org)
+    .bind(ws)
     .bind(id)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(id)
+    Ok(())
+}
+
+#[tokio::test]
+async fn endpoints_of_two_workspaces_with_one_id_are_each_sent_their_own() -> TestResult {
+    let s = setup().await?;
+    let id = endpoint(&s).await?;
+    endpoint_of(&s, s.a, s.a2, id).await?;
+    endpoint_of(&s, s.b, s.b1, id).await?;
+    let mut own = Vec::new();
+    for (org, ws) in [(s.a, s.a1), (s.a, s.a2), (s.b, s.b1)] {
+        let e = event(Some(ws), Uuid::new_v4(), 1);
+        append(&s, org, Some(ws), &e).await?;
+        own.push((ws, vec![e.id]));
+    }
+    relay_of(&s, 100).pass().await?;
+
+    let mut tx = s.db.store.cross_organization().await?;
+    let mut sent = Vec::new();
+    for endpoint in webhooks::active_endpoints(&mut tx).await? {
+        let pending = webhooks::pending(&mut tx, &endpoint, 10).await?;
+        let ids: Vec<Uuid> = pending.events.iter().map(|e| e.id).collect();
+        sent.push((endpoint.workspace_id, ids));
+        // `true`: one row moved, its own.
+        assert!(webhooks::advance(&mut tx, &endpoint, pending.through).await?);
+    }
+    tx.rollback().await?;
+    own.sort();
+    sent.sort();
+    assert_eq!(sent, own);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_change_begun_before_the_endpoint_is_not_sent_to_it() -> TestResult {
+    let s = setup().await?;
+    let before = event(Some(s.a1), Uuid::new_v4(), 1);
+    let mut open = s.db.store.workspace(s.a, s.a1).await?;
+    outbox::append(&mut open, &before).await?;
+    endpoint(&s).await?;
+    open.commit().await?;
+    let after = event(Some(s.a1), Uuid::new_v4(), 1);
+    append(&s, s.a, Some(s.a1), &after).await?;
+    relay_of(&s, 100).pass().await?;
+
+    let mut tx = s.db.store.cross_organization().await?;
+    let found = webhooks::active_endpoints(&mut tx).await?;
+    let endpoint = found.first().ok_or("one endpoint")?;
+    let pending = webhooks::pending(&mut tx, endpoint, 10).await?;
+    let ids: Vec<Uuid> = pending.events.iter().map(|e| e.id).collect();
+    assert_eq!(ids, [after.id]);
+    tx.rollback().await?;
+    Ok(())
 }
 
 #[tokio::test]
@@ -1148,19 +1207,24 @@ async fn an_endpoint_is_sent_its_own_workspaces_asked_types_only_and_records_wha
     assert_eq!(one.through, one.events[0].position);
 
     assert_eq!(webhooks::progress(&mut tx, endpoint, mine.id).await?, None);
+    let mine_at = all.events[0].position;
     for (number, status) in [(1, None), (2, Some(500))] {
         let attempt = Attempt {
             event_id: mine.id,
-            number,
+            position: mine_at,
             status,
             duration_ms: 12,
         };
-        webhooks::record(&mut tx, endpoint, &attempt).await?;
+        let recorded = webhooks::record(&mut tx, endpoint, &attempt).await?;
+        assert_eq!(
+            (recorded.number, recorded.outcome),
+            (number, Outcome::Waiting)
+        );
     }
     let progress = webhooks::progress(&mut tx, endpoint, mine.id)
         .await?
         .ok_or("attempts were recorded")?;
-    assert_eq!(progress.attempts, 2);
+    assert_eq!(progress.failures, 2);
     let current = webhooks::current(&mut tx, endpoint)
         .await?
         .ok_or("active")?;
@@ -1170,10 +1234,62 @@ async fn an_endpoint_is_sent_its_own_workspaces_asked_types_only_and_records_wha
             .is_some_and(|f| f >= progress.since_last)
     );
 
+    let changed = webhooks::Endpoint {
+        version: endpoint.version + 1,
+        ..endpoint.clone()
+    };
+    assert!(!webhooks::advance(&mut tx, &changed, all.through).await?);
+    // A delivery to the endpoint as it was before a change says nothing about it as it is now.
+    let attempt = |status| Attempt {
+        event_id: mine.id,
+        position: mine_at,
+        status,
+        duration_ms: 12,
+    };
+    let recorded = webhooks::record(&mut tx, &changed, &attempt(Some(200))).await?;
+    assert_eq!((recorded.number, recorded.outcome), (3, Outcome::Unchanged));
+    // It ends the retry window all the same, and the event is due at once.
+    let now = webhooks::current(&mut tx, endpoint)
+        .await?
+        .ok_or("active")?;
+    assert_eq!(
+        (now.endpoint.position, now.failing_for),
+        (endpoint.position, None)
+    );
+    assert_eq!(webhooks::progress(&mut tx, endpoint, mine.id).await?, None);
+    let recorded = webhooks::record(&mut tx, &changed, &attempt(Some(500))).await?;
+    assert_eq!((recorded.number, recorded.outcome), (4, Outcome::Unchanged));
+    let now = webhooks::current(&mut tx, endpoint)
+        .await?
+        .ok_or("active")?;
+    assert_eq!(now.failing_for, None);
+    let recorded = webhooks::record(&mut tx, endpoint, &attempt(Some(500))).await?;
+    assert_eq!((recorded.number, recorded.outcome), (5, Outcome::Waiting));
+    // Its retry window has only begun, whatever the sender read before.
+    assert!(!webhooks::halt(&mut tx, endpoint, Halt::Failing, DAY).await?);
+    // One sender fails, another delivers, and then the first wants to stop the endpoint.
+    let recorded = webhooks::record(&mut tx, endpoint, &attempt(Some(200))).await?;
+    assert_eq!((recorded.number, recorded.outcome), (6, Outcome::Moved));
+    assert!(!webhooks::halt(&mut tx, endpoint, Halt::Failing, DAY).await?);
+    let recorded = webhooks::record(&mut tx, endpoint, &attempt(None)).await?;
+    assert_eq!((recorded.number, recorded.outcome), (7, Outcome::Unchanged));
+    let now = webhooks::current(&mut tx, endpoint)
+        .await?
+        .ok_or("active")?;
+    assert_eq!((now.endpoint.position, now.failing_for), (mine_at, None));
+
     assert!(webhooks::advance(&mut tx, endpoint, all.through).await?);
     assert!(!webhooks::advance(&mut tx, endpoint, all.through).await?);
-    assert!(webhooks::halt(&mut tx, endpoint, Halt::OwnerGone).await?);
-    assert!(!webhooks::halt(&mut tx, endpoint, Halt::Failing).await?);
+    let now = webhooks::current(&mut tx, endpoint)
+        .await?
+        .ok_or("active")?;
+    let newer = webhooks::Endpoint {
+        version: endpoint.version + 1,
+        ..now.endpoint.clone()
+    };
+    assert!(!webhooks::halt(&mut tx, &newer, Halt::OwnerGone, DAY).await?);
+    assert!(webhooks::halt(&mut tx, &now.endpoint, Halt::OwnerGone, DAY).await?);
+    assert!(!webhooks::halt(&mut tx, &now.endpoint, Halt::Failing, DAY).await?);
     // The holder is cleared after each write, so the role still writes nothing on its own.
     let stray = sqlx::query("UPDATE webhook_endpoints SET position = position + 1")
         .execute(&mut *tx)

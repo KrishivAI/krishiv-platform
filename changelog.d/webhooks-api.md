@@ -1,2 +1,2 @@
-- Internal: the webhook routes under `/api/v1/w/{ws}/webhooks` (list, create, read, change with pause and resume, delete, deliveries), for a workspace's admins. A create answers `503` until the server has a secrets store, so no webhook can be made yet.
+- Internal: the webhook routes under `/api/v1/w/{ws}/webhooks` (list, create, read, change with pause and resume, delete, deliveries), for a workspace's admins. A create answers `503` in an install without a root key.
 - Upgrade: nothing to do.

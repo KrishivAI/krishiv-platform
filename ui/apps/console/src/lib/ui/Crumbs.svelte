@@ -5,14 +5,13 @@
      `back` instead, never both. Pages pass the steps to `PageHead` as `crumbs`. -->
 <script lang="ts">
   import * as f from "#lib/i18n/gen/frame.ts";
-  import { showCurrent } from "./tabs.ts";
+  import { followCurrent } from "./tabs.ts";
 
   let { steps, current }: { steps: readonly { href: string; label: string }[]; current: string } = $props();
 
   let row: HTMLElement | undefined = $state();
-  $effect(() => {
-    if (current && row) showCurrent(row);
-  });
+  // Names and the font can arrive after the row, so it is kept at its end, not put there once.
+  $effect(() => (row ? followCurrent(row) : undefined));
 </script>
 
 <nav class="k-crumbs" aria-label={f.crumbs()} bind:this={row}>

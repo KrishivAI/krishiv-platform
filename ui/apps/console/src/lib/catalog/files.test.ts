@@ -135,6 +135,39 @@ describe("a page's own protocol", () => {
     expect(fetchPart).toHaveBeenCalledTimes(1);
     expect(post.mock.calls[1]?.[1]).toMatchObject({ body: { handle: "fwh_1", parts: [{ number: 1, etag: '"e1"' }] } });
   });
+  it("gives up what the store holds when it is stopped, and does not ask whether the part arrived", async () => {
+    const answer = (data: unknown) => ({ data, response: new Response() }) as never;
+    const post = vi
+      .spyOn(api, "POST")
+      .mockResolvedValue(
+        answer({ handle: "fwh_1", parts: [{ number: 1, url: "https://store.example/a", headers: [] }] }),
+      );
+    const stop = new AbortController();
+    const fetchPart = vi.fn<typeof fetch>().mockImplementation(() => {
+      stop.abort();
+      return Promise.reject(new DOMException("Stopped", "AbortError"));
+    });
+    const sent = uploadFile("acme", "vol_1", "a", new Blob(["abc"]), { fetchPart, signal: stop.signal });
+    await expect(sent).rejects.toEqual(new UploadFailed("stopped"));
+    expect(post.mock.calls.map((call: unknown[]) => String(call[0]).split(":").pop())).toEqual(["upload", "abort"]);
+  });
+  it("a stop after the last part leaves no file: the upload is given up, not completed", async () => {
+    const answer = (data: unknown) => ({ data, response: new Response() }) as never;
+    const post = vi
+      .spyOn(api, "POST")
+      .mockResolvedValue(
+        answer({ handle: "fwh_1", parts: [{ number: 1, url: "https://store.example/a", headers: [] }] }),
+      );
+    const stop = new AbortController();
+    const fetchPart = vi.fn<typeof fetch>().mockImplementation(() => {
+      // The store holds the part when the person stops.
+      stop.abort();
+      return Promise.resolve(new Response(null, { status: 200, headers: { etag: '"e1"' } }));
+    });
+    const sent = uploadFile("acme", "vol_1", "a", new Blob(["abc"]), { fetchPart, signal: stop.signal });
+    await expect(sent).rejects.toEqual(new UploadFailed("stopped"));
+    expect(post.mock.calls.map((call: unknown[]) => String(call[0]).split(":").pop())).toEqual(["upload", "abort"]);
+  });
   it("says an upload needs a secure connection, and sends nothing", async () => {
     const post = vi.spyOn(api, "POST");
     vi.stubGlobal("crypto", {});

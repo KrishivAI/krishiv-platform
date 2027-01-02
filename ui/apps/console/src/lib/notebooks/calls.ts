@@ -67,11 +67,15 @@ export async function requestTicket(
 export type RelayNotebook = {
   file_id: string;
   volume: string;
+  /** What the catalog's file routes take. */
+  volume_id: string;
   path: string;
   /** Sent back as `If-Match` by the next save; absent for an earlier version, which nothing may save over. */
   version_token?: string;
   /** An earlier version, or a notebook of a newer format than the relay writes. */
   read_only?: boolean;
+  /** Read-only because the relay cannot save any notebook yet. */
+  saving_unavailable?: boolean;
   /** The file's size in bytes (the 16 MiB cap is on it). */
   size: number;
   stored_outputs?: boolean;
@@ -130,15 +134,6 @@ export async function switchCompute(ws: string, session: string, compute: string
       body: { compute },
     }),
   );
-}
-
-/** Gives up the person's editing row when the page goes; a failure is the row's 2 min lapse, never shown. */
-export async function releasePresence(ws: string, file: string): Promise<void> {
-  try {
-    await api.DELETE("/api/v1/w/{ws}/notebook-presence/{file}", { params: { path: { ws, file } }, keepalive: true });
-  } catch {
-    // The row lapses by itself.
-  }
 }
 
 /** The person's notebook session as it stands now: its kernels and their states (`kernel.state` is not on the stream yet). */

@@ -9,14 +9,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use jiff::Timestamp;
-use krishiv_platform_api::CallerToken;
 use krishiv_platform_api::audited::Recorder;
+use krishiv_platform_api::{CallerSession, CallerToken};
 use krishiv_platform_computes::claims::ComputeKey;
 use krishiv_platform_computes::start::Outside;
 use krishiv_platform_computes::statement_api::{
     ActAs, CancelAnswer, Column, EngineFailure, LoadEnd, NoAnswer, Page, PageLimits, PageRead,
-    Progress, RefusalRecord, RestsOn, ResultTypes, RunDecision, StatementAccess, StatementApi,
-    StatementEngine, Submission, Submitted, TableLoad, Target, load_page, run_load,
+    Progress, RefusalRecord, RefusedAgain, RestsOn, ResultTypes, RunDecision, StatementAccess,
+    StatementApi, StatementEngine, Submission, Submitted, TableLoad, Target, load_page, run_load,
 };
 use krishiv_platform_computes::statements::{
     MEMBER_LOST, NOT_RUN, OUTCOME_UNKNOWN, Owner, RUN_REFUSED, Sqlstate, WRITE_REFUSED,
@@ -144,6 +144,8 @@ impl StatementEngine for Engine {
 struct Access {
     decision: Mutex<RunDecision>,
     rests: Rests,
+    /// The refusals recorded beside the decision's own.
+    recorded: Mutex<Vec<&'static str>>,
 }
 
 fn held<T>(of: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -158,9 +160,13 @@ struct Rests {
 }
 
 impl Rests {
-    fn still(&self, rests: &RestsOn, record: RefusalRecord) -> Option<ApiError> {
+    fn still(&self, rests: &RestsOn, record: RefusalRecord) -> Option<RefusedAgain> {
         held(&self.asked).push((rests.clone(), record));
-        held(&self.ended).map(|code| ApiError::new(code, "ended"))
+        held(&self.ended).map(|code| RefusedAgain {
+            answer: ApiError::new(code, "ended"),
+            reason: "ended",
+            chain: None,
+        })
     }
 }
 
@@ -211,9 +217,20 @@ impl StatementAccess for Access {
         _compute_id: Uuid,
         rests: &'a RestsOn,
         record: RefusalRecord,
-    ) -> BoxFuture<'a, Result<Option<ApiError>, ApiError>> {
+    ) -> BoxFuture<'a, Result<Option<RefusedAgain>, ApiError>> {
         let ended = self.rests.still(rests, record);
         Box::pin(async move { Ok(ended) })
+    }
+
+    fn record_refusal<'a>(
+        &'a self,
+        _owner: &'a Owner,
+        _compute_id: Uuid,
+        reason: &'static str,
+        _chain: Option<&'a serde_json::Value>,
+    ) -> BoxFuture<'a, Result<(), ApiError>> {
+        held(&self.recorded).push(reason);
+        Box::pin(async { Ok(()) })
     }
 
     fn outside(&self, _org_id: Uuid) -> BoxFuture<'_, Result<Outside, ApiError>> {
@@ -252,6 +269,7 @@ impl World {
         let access = Arc::new(Access {
             decision: Mutex::new(RunDecision::Allowed { may_write: true }),
             rests: Rests::default(),
+            recorded: Mutex::default(),
         });
         let mut api = StatementApi::new(db.store.clone(), access.clone(), engine.clone(), clock);
         api.start_poll = Duration::from_millis(20);
@@ -658,6 +676,16 @@ async fn a_load_that_may_not_go_on_when_the_compute_serves_did_not_run() -> Test
         let (state, error, member) = w.row().await?;
         let loads = usize::from(refused.is_none());
         assert_eq!(w.engine.script().loads.len(), loads, "{label}");
+        // The decision records a refused run itself. That the run may not write is no refused run: the load's own
+        // record says it, from the code.
+        assert!(held(&w.access.recorded).is_empty(), "{label}");
+        if refused == Some(WRITE_REFUSED) {
+            let code = match &end {
+                LoadEnd::NotRun(error) => Some(error.code()),
+                _ => None,
+            };
+            assert_eq!(code, Some(ErrorCode::PermissionDenied), "{label}");
+        }
         if let Some(refused) = refused {
             assert!(matches!(end, LoadEnd::NotRun(_)), "{label}: {end:?}");
             assert_eq!(
@@ -712,7 +740,8 @@ async fn a_load_whose_token_or_volume_ended_while_it_waited_did_not_run() -> Tes
         let rests = RestsOn {
             token: Some(CallerToken(TokenId::from_uuid(Uuid::from_u128(5)))),
             volume: Some(Uuid::from_u128(6)),
-            agent: None,
+            session: Some(CallerSession(Uuid::from_u128(7))),
+            ..RestsOn::default()
         };
         let load = TableLoad {
             rests: rests.clone(),

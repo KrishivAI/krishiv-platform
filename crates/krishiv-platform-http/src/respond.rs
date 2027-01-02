@@ -443,7 +443,8 @@ pub type ProtocolErrors = fn(&ApiError, SupportId) -> Response;
 /// request deadline.
 #[derive(Debug, Clone, Copy)]
 pub struct ProtocolRoot {
-    /// The path prefix the protocol owns (`/iceberg`).
+    /// The path prefix the protocol owns (`/iceberg`), or the template of one route (`/api/v1/w/{ws}/home`), which
+    /// holds the paths of that route and none below them.
     pub root: &'static str,
     /// How the frame writes its own errors for a request under the root. `None`: the API's envelope, and the request
     /// is treated as any other of the API (its cookie stays).
@@ -455,8 +456,26 @@ pub struct ProtocolRoot {
 impl ProtocolRoot {
     /// The root itself or a path below it (`/iceberg`, `/iceberg/v1/config`; not `/icebergs`).
     fn holds(&self, path: &str) -> bool {
+        if self.root.contains('{') {
+            let mut asked = path.split('/');
+            return self.root.split('/').all(|part| {
+                asked
+                    .next()
+                    .is_some_and(|value| segment_matches(part, value))
+            }) && asked.next().is_none();
+        }
         path.strip_prefix(self.root)
             .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    }
+}
+
+/// Whether the path segment `value` is one of the template segment `part`: `{name}`, `{name}:verb` or a literal.
+fn segment_matches(part: &str, value: &str) -> bool {
+    match part.split_once('}') {
+        Some((name, suffix)) if name.starts_with('{') => value
+            .strip_suffix(suffix)
+            .is_some_and(|name| !name.is_empty()),
+        _ => part == value,
     }
 }
 
@@ -785,6 +804,37 @@ fn origin_refusal(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_root_holds_what_is_below_it_and_a_template_its_own_paths() {
+        let holds = |root, path: &str| {
+            let (errors, deadline) = (None, None);
+            ProtocolRoot {
+                root,
+                errors,
+                deadline,
+            }
+            .holds(path)
+        };
+        for path in ["/iceberg", "/iceberg/v1/config"] {
+            assert!(holds("/iceberg", path), "{path}");
+        }
+        assert!(!holds("/iceberg", "/icebergs"));
+        let tables = "/w/{ws}/catalogs/{cat}/schemas/{schema}/tables";
+        assert!(holds(tables, "/w/a/catalogs/b/schemas/c%2Fd/tables"));
+        for path in [
+            "/w/a/catalogs/b/schemas/c/tables/t",
+            "/w/a/catalogs/b/schemas/c",
+            "/w/a/catalogs/b/schemas//tables",
+            "/w/a/catalogs/b/schemas/c/views",
+        ] {
+            assert!(!holds(tables, path), "{path}");
+        }
+        assert!(holds("/w/{ws}/c/{cat}:refresh", "/w/a/c/b:refresh"));
+        for path in ["/w/a/c/b", "/w/a/c/:refresh", "/w/a/c/b:undrop"] {
+            assert!(!holds("/w/{ws}/c/{cat}:refresh", path), "{path}");
+        }
+    }
 
     fn headers(pairs: &[(HeaderName, &'static str)]) -> HeaderMap {
         pairs

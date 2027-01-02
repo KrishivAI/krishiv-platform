@@ -322,12 +322,13 @@ impl Work<'_> {
                     return Ok(session_id);
                 }
                 not_run(api, &self.owner, self.id, NotRun::MayNotWrite).await;
+                // No refused run to record: the load's own record of its end is `denied`, from this error's code.
                 ApiError::permission_denied(
                     "You cannot load into tables in this workspace any more.",
                     serde_json::json!([]),
                 )
             }
-            Err(NotRenewed::Refused(error)) => error,
+            Err(NotRenewed::Refused(refused)) => refused.answer,
             Err(NotRenewed::Unanswered(error)) => {
                 not_run(api, &self.owner, self.id, NotRun::NoMember).await;
                 error

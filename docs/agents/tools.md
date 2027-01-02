@@ -41,7 +41,8 @@ something was cut. Any other argument is refused.
 The statement must only read: the session it runs in refuses anything else, with
 `KRISHIV_MCP_STATEMENT_NOT_ALLOWED`. If the compute cannot confirm a read-only session, the call is
 refused with `KRISHIV_MCP_READ_ONLY_UNAVAILABLE` and nothing ran. The statement runs as the signed-in principal, on the compute the address names, and
-needs `RUN` on that compute; every grant, row filter and column mask applies. Each statement is one audit
+needs `RUN` on that compute, and every grant applies. No compute applies row filters or column masks yet: a statement
+on a table that has one is refused ([Access](../reference/identity/access.md)). Each statement is one audit
 record, `mcp_statement.run`, which never holds the statement's text. A person or an agent can run it; a service
 principal cannot.
 
@@ -154,9 +155,13 @@ A workspace setting, `mcp_data_tools`, decides what callers over the platform MC
 A tool that the setting leaves out is not listed, and a direct call of it answers `KRISHIV_MCP_TOOL_DISABLED`
 without running anything. A change applies from the next request, and to a call that still waits for its compute.
 
-When the value is not `on`, the SQL of a verified query is answered with every quoted string and number as `?` and
-without its comments. Where the end of a literal is in doubt (a backslash, a `$`, an unclosed quote or comment), the
-whole statement is `?`. The question of a verified query is answered as written, so keep row values out of it.
+When the value is not `on`, the SQL of a verified query is answered with every quoted string, number, `TRUE` and
+`FALSE` as `?` and without its comments. Where the end of a literal is in doubt (a backslash, a `$`, an unclosed quote
+or comment, a hint or a `*/` that closes no comment), or a statement takes a value without quotes (`SET key=value`),
+the whole SQL is `?`. So it is when an address such as `s3://bucket/path` stands outside quotes. A name in
+backquotes that can be a path, such as one with a dot or a slash, is a `?` in backquotes. A name after a file
+format (`parquet.name`) is a `?` too.
+The question of a verified query is answered as written, so keep row values out of it.
 
 ## Planned tools *(design)*
 

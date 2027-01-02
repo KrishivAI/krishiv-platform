@@ -7,7 +7,8 @@
   workspace, make that kind of object. Before, the grant was stored but only a role counted. Operators can also install the sample data.
 - Fixed: after a grant on data, a role or a membership is taken away, the next statement of that person that needs it is
   refused. Before, a compute could still read a table for up to about 30 seconds. A statement, a table load or an
-  agent's query that waits for its compute to start is checked again when the compute is ready. A job run that had
-  already been asked for can still read for that time.
+  agent's query that waits for its compute to start is checked again when the compute is ready, also for the
+  session or token it was sent with: it does not run after you sign out. A job run that had already been asked for can
+  still read for that time.
 - Upgrade: operators of a workspace can now make saved queries, dashboards and branches, and grants of `CREATE` on a
   workspace that had no effect now work. Check who has the role and these grants if that is not what you want.

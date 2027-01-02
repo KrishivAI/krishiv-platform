@@ -133,6 +133,9 @@ enum Class {
     /// A live securable of the catalog by id or by name: the other organization's is absent, also inside the caller's
     /// own workspace ([`catalog::the_other_organizations_securables_are_absent`]).
     Securable,
+    /// The tables of a database by the names it gives them, under its catalog's id: the other organization's catalog is
+    /// absent ([`catalog::the_other_organizations_databases_are_absent`]).
+    ForeignDatabase,
     /// An OIDC provider by id: the other organization's is absent, to a read and to a change
     /// ([`organization::the_other_organizations_oidc_providers_are_absent`]).
     Provider,
@@ -504,6 +507,16 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
             "INSERT INTO branches (org_id, workspace_id, id, name, name_key, scope, table_id, created_by, expires_at) \
              VALUES ($1, $2, $4, 'dev', 'dev', 'table', $5, $3, now() + interval '1 day')",
             vec![branch, table],
+        ),
+        // So `GET .../secrets` has a row of its own to show.
+        (
+            "WITH made AS (INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, \
+                                                owner_id, created_by) \
+                           VALUES ($1, $2, gen_random_uuid(), $4, 'secret', 'secret', 'pg', 'pg', $3, $3) \
+                           RETURNING id) \
+             INSERT INTO secrets (org_id, workspace_id, object_id, secret_kind, current_version, created_by) \
+             SELECT $1, $2, id, 'generic', 1, $3 FROM made",
+            vec![schema],
         ),
         // So `GET .../access-requests` has a row of its own to show.
         (
@@ -1035,6 +1048,8 @@ const NAMES_NO_OBJECT: &[&str] = &[
     "/api/v1/w/{ws}/tables/{id}/maintenance",
     // The grades and figures of the table the path names.
     "/api/v1/w/{ws}/tables/{id}/health",
+    // No worker holds a session of the world's connection: the list is empty.
+    "/api/v1/w/{ws}/connections/{con}/sessions",
     // The world makes no tag: the list is empty.
     "/api/v1/w/{ws}/tags",
     // The world sets no default compute: the settings name no object.
@@ -1170,7 +1185,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
             }
         }
     }
-    assert_eq!(tested, 25, "the workspace GETs served");
+    assert_eq!(tested, 26, "the workspace GETs served");
     assert_eq!(figures, 5, "the workspace GETs of figures served");
     // The other side's workspace as the object of the caller's own workspace's grants is an absent object.
     let absent_object = format!("?object=workspace/{absent}");

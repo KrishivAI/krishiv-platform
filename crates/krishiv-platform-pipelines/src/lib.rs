@@ -32,6 +32,7 @@ mod routes;
 pub mod run_state;
 mod runs;
 pub mod seams;
+mod settings;
 mod settle;
 pub mod storage;
 mod supervisor;

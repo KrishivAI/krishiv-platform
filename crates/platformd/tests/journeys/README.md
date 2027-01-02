@@ -258,15 +258,16 @@ The pages are on main and nothing links to them while the server has no requests
 
 ## J26 Changed outside a project (UAT-2, merge 03-19)
 
-The page is on main and nothing leads to it while the server does not answer the comparison.
+The server answers the comparison and a target's page leads to it. The steps wait for the first kind of object that a
+deployment can change; `krishiv-platform-projects/tests/route/drift.rs` tests the comparison with a test kind.
 
 | # | Step | PR that makes it pass |
 |---|---|---|
-| 1 | Right after a deployment the comparison lists nothing | VC3-S |
-| 2 | A job edited in the workspace is listed with the deployed and the present value | VC3-S |
-| 3 | An object deleted outside the project is listed as deleted | VC3-S |
-| 4 | A secret field is marked hidden and carries no value | VC3-S |
-| 5 | A target's page leads to the changes, and from a row on to the job | VC3-S |
+| 1 | Right after a deployment the comparison lists nothing | a deployable kind |
+| 2 | A job edited in the workspace is listed with the deployed and the present value | a deployable kind |
+| 3 | An object deleted outside the project is listed as deleted | a deployable kind |
+| 4 | A secret field is marked hidden and carries no value | a deployable kind |
+| 5 | A target's page leads to the changes, and from a row on to the job | a deployable kind |
 
 ## J27 Backups (UAT-2, merge 03-19)
 

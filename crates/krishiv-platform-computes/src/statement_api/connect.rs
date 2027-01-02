@@ -27,7 +27,8 @@
 //!   reattachable), then `ExecutePlan` reattachable under the row's operation id. The first response (or error)
 //!   answers: an error with the engine's class is [`Submitted::Refused`], except
 //!   `INVALID_HANDLE.OPERATION_ALREADY_EXISTS` ([`Submitted::Known`]: another text under the id; the engine attaches
-//!   the same text to its operation, which is accepted again) and `.OPERATION_ABANDONED`
+//!   the same text to its operation, which is accepted again; and `INVALID_CURSOR.DISCONNECTED`, when another attach
+//!   took the stream over before its first response) and `.OPERATION_ABANDONED`
 //!   ([`Submitted::Abandoned`]). **Until its first response the engine cancels an operation whose call is
 //!   dropped**, so the call runs in its own task and a caller that stops waiting drops nothing; after it, a
 //!   reattachable operation outlives its stream.

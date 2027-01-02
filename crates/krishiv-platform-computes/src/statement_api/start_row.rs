@@ -5,12 +5,15 @@
 //! themselves: the MCP statement's and the table load's; a refused start ends the row, which nothing was submitted for.
 //! And its owner's rights once the member serves ([`renew`]), by every runner that waited.
 
+use krishiv_platform_store::records::denials::HIDDEN_REASON;
 use krishiv_platform_store::{StoreError, rights_session};
 use krishiv_platform_types::{ApiError, ErrorCode};
 use uuid::Uuid;
 
 use super::run::{gate_error, refusal_message};
-use super::{RefusalRecord, RestsOn, RunDecision, StatementApi, internal, store_internal};
+use super::{
+    RefusalRecord, RefusedAgain, RestsOn, RunDecision, StatementApi, internal, store_internal,
+};
 use crate::claims::ComputeKey;
 use crate::start::{AskError, AskedStart, Outside, STOPPED};
 use crate::statements::{self, End, ErrorDetail, NOT_RUN, NotRun, Owner, Unsubmitted};
@@ -84,24 +87,24 @@ pub(super) struct Renewed {
 pub(super) enum NotRenewed {
     /// Its owner may not run on the compute any more, or what the request rested on ended. The row has ended, unless it
     /// names a member.
-    Refused(ApiError),
+    Refused(RefusedAgain),
     /// The rights could not be read. The row is as it was.
     Unanswered(ApiError),
 }
 
 /// What a row's owner may do now.
-pub(super) enum AllowedNow {
+enum AllowedNow {
     /// It runs.
     Runs {
         /// Its statements may write.
         may_write: bool,
     },
-    /// It does not: the answer.
-    Refused(ApiError),
+    /// It does not.
+    Refused(RefusedAgain),
 }
 
 /// Asks for the `RUN` of `owner` on the compute again, and whether what the request `rests` on still holds.
-pub(super) async fn allowed_now(
+async fn allowed_now(
     api: &StatementApi,
     owner: &Owner,
     compute_id: Uuid,
@@ -110,12 +113,22 @@ pub(super) async fn allowed_now(
 ) -> Result<AllowedNow, ApiError> {
     let may_write = match api.access.run_again(owner, compute_id, record).await? {
         RunDecision::Allowed { may_write } => may_write,
-        RunDecision::Hidden => return Ok(AllowedNow::Refused(ApiError::not_found())),
+        RunDecision::Hidden => {
+            return Ok(AllowedNow::Refused(RefusedAgain {
+                answer: ApiError::not_found(),
+                reason: HIDDEN_REASON,
+                chain: None,
+            }));
+        }
         RunDecision::Denied { chain } => {
-            return Ok(AllowedNow::Refused(ApiError::permission_denied(
-                "You cannot run queries on this compute. Ask your admin for access to it.",
-                chain,
-            )));
+            return Ok(AllowedNow::Refused(RefusedAgain {
+                answer: ApiError::permission_denied(
+                    "You cannot run queries on this compute. Ask your admin for access to it.",
+                    chain.clone(),
+                ),
+                reason: ErrorCode::PermissionDenied.as_str(),
+                chain: Some(chain),
+            }));
         }
     };
     if !rests.is_nothing()

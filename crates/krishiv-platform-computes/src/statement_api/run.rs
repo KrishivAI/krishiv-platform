@@ -22,8 +22,11 @@ use uuid::Uuid;
 use super::engine::{ActAs, CANCEL_CALL, SUBMIT_CALL, Submission, Submitted, Target};
 use super::load::LoadPlace;
 use super::params;
-use super::read::{PROGRESS_SLACK, Sent, console_row, follow, reattach, refusal_text, release};
+use super::read::{
+    Followed, PROGRESS_SLACK, Sent, console_row, follow, reattach, refusal_text, release,
+};
 use super::start_row::{NotRenewed, renew};
+use super::turns::Turn;
 use super::{
     Caught, DEFAULT_RUN_WAIT_SECONDS, KEPT_RESULTS, RefusalRecord, RestsOn, RunDecision,
     RunRequest, StatementApi, StatementBody, body, caller, internal, invalid, store_internal, wait,
@@ -181,6 +184,7 @@ pub(super) async fn allowed(
         may_write,
         rests: RestsOn {
             token: recorder.token(),
+            session: recorder.signed_in(),
             ..RestsOn::default()
         },
     })
@@ -238,9 +242,11 @@ pub(super) async fn begin(
         may_write: allowed.may_write && !run.only_reads,
         created_at: now,
     };
-    let row = match statements::insert(&api.store, owner, &new).await {
-        Ok(Inserted::New) => console_row(api, owner, new.id).await?,
-        Ok(Inserted::Repeat(row)) => *row,
+    // Before the row can be seen: a repeat waits for this request's task.
+    let turn = api.turns.first(new.id);
+    let (row, turn) = match statements::insert(&api.store, owner, &new).await {
+        Ok(Inserted::New) => (console_row(api, owner, new.id).await?, turn),
+        Ok(Inserted::Repeat(row)) => (*row, None),
         Err(StatementError::KeyMismatch) => {
             return Err(HttpError(ApiError::new(
                 ErrorCode::IdempotencyMismatch,
@@ -262,6 +268,7 @@ pub(super) async fn begin(
         may_write: new.may_write,
         only_running: run.only_running,
         rests: allowed.rests.clone(),
+        turn,
     };
     go_on(api, owner, allowed.outside, &row, text, now).await?;
     Ok(row)
@@ -283,6 +290,8 @@ pub(super) struct RunText {
     pub(super) rests: RestsOn,
     /// Whether it is refused where it would start its compute.
     pub(super) only_running: bool,
+    /// The row's turn, when the request wrote the row; else its task waits for it.
+    pub(super) turn: Option<Turn>,
 }
 
 /// A committed row's way on: the start gate, then its submit in a task of its own. A refusal ends the row and is the
@@ -326,6 +335,7 @@ pub(super) async fn go_on(
                     trace: trace::current(),
                     may_write: run.may_write,
                     rests: run.rests,
+                    turn: run.turn,
                 };
                 // Detached: the console's `wait_timeout: 0` answers before the submit, and a client gone does
                 // not stop it.
@@ -524,6 +534,8 @@ struct Task {
     may_write: bool,
     /// What the request rests on besides the owner's `RUN`.
     rests: RestsOn,
+    /// Held until the submit was answered and the row says so; `None` until the task has it.
+    turn: Option<Turn>,
     text: String,
     catalog: Option<String>,
     schema: Option<String>,
@@ -538,12 +550,99 @@ impl Task {
         let _ = statements::not_run(&self.api.store, &self.owner, self.row.id, why, at).await;
     }
 
+    /// Ends the row as refused, which [`renew`] tried once: again after a store error, until `edge`. The turn is held
+    /// meanwhile: a repeat that found the row `pending` would take the refused statement on under its own rights. Past
+    /// `edge` nobody submits it.
+    async fn refused(&self, edge: Timestamp) {
+        let (api, id) = (&self.api, self.row.id);
+        loop {
+            let now = api.clock.now();
+            let ended =
+                statements::not_run(&api.store, &self.owner, id, NotRun::NotAllowed, now).await;
+            if ended.is_ok() || now >= edge {
+                return;
+            }
+            tokio::time::sleep(api.start_poll).await;
+        }
+    }
+
+    /// The turn, once the tasks before have given it up. A submit has no time limit, so meanwhile a row that names its
+    /// member is followed there: an answer that got lost does not leave it `pending`. That sends and decides nothing.
+    /// `None`: the row is not `pending` any more.
+    async fn wait_for_turn(&self) -> Option<Turn> {
+        let api = &self.api;
+        let mut turn = std::pin::pin!(api.turns.wait(self.row.id));
+        loop {
+            if let Ok(turn) = tokio::time::timeout(api.start_poll, &mut turn).await {
+                return Some(turn);
+            }
+            match statements::get(&api.store, &self.owner, self.row.id).await {
+                Ok(Some(row)) if row.state == StatementState::Pending => {
+                    if let Some(member) = row.member_id {
+                        reattach(api, &self.owner, &row, member, Sent::Maybe).await;
+                    }
+                }
+                Ok(_) => return None,
+                Err(_) => {}
+            }
+        }
+    }
+
+    /// The row as the task before this one left it, asked until the store answers or `edge` passes. `None`: nothing is
+    /// left to submit.
+    async fn left(&self, edge: Timestamp) -> Option<Statement> {
+        let api = &self.api;
+        loop {
+            match statements::get(&api.store, &self.owner, self.row.id).await {
+                Ok(row) => return row.filter(|r| r.state == StatementState::Pending),
+                Err(_) if api.clock.now() >= edge => return None,
+                Err(_) => tokio::time::sleep(api.start_poll).await,
+            }
+        }
+    }
+
+    /// Follows a row that the task before this one submitted without an answer: what the engine has of it was allowed
+    /// then. `true` when nothing was submitted, or when it may go again, which then rests on this request: a read that
+    /// the engine says it does not know. Without that answer the engine is asked again, until `edge` leaves the row to
+    /// the housekeeping.
+    async fn follow_first(&mut self, edge: Timestamp) -> bool {
+        while let Some(member) = self.row.member_id {
+            let found = reattach(&self.api, &self.owner, &self.row, member, Sent::Maybe).await;
+            let Some(row) = self.left(edge).await else {
+                return false;
+            };
+            self.row = row;
+            if found == Followed::NotThere {
+                // One that may have written is never sent again.
+                return self.row.mode != SessionMode::Write;
+            }
+            if self.api.clock.now() >= edge {
+                return false;
+            }
+            tokio::time::sleep(self.api.start_poll).await;
+        }
+        true
+    }
+
     /// Waits for a serving member and submits to it; past the edge, or when the start is off, the row ends
     /// with the [`NotRun`] class of why (only while it names no member: a member recorded elsewhere is that caller's).
-    async fn drive(self) {
+    async fn drive(mut self) {
         let Some(edge) = submit_edge(self.row.created_at) else {
             return;
         };
+        if self.turn.is_none() {
+            let Some(turn) = self.wait_for_turn().await else {
+                return;
+            };
+            self.turn = Some(turn);
+            let Some(row) = self.left(edge).await else {
+                return;
+            };
+            self.row = row;
+            if !self.follow_first(edge).await {
+                return;
+            }
+        }
         loop {
             let now = self.api.clock.now();
             let waiting =
@@ -597,7 +696,10 @@ impl Task {
                                 return;
                             }
                         }
-                        Err(NotRenewed::Refused(_)) => return,
+                        Err(NotRenewed::Refused(_)) => {
+                            self.refused(edge).await;
+                            return;
+                        }
                         Err(NotRenewed::Unanswered(_)) => {}
                     }
                     // Nothing was recorded or sent: ask again, the member may be replaced meanwhile.
@@ -679,7 +781,8 @@ impl Task {
         })
     }
 
-    /// Records the member with the session's mode, then submits under the row's ids.
+    /// Records the member with the session's mode, then submits under the row's ids. The turn is held until the row says
+    /// what came of it.
     async fn submit(self, mut target: Target) {
         let api = &self.api;
         let owner = &self.owner;
@@ -750,22 +853,22 @@ impl Task {
                 // `running` on this member. A succeeded row keeps its operation: a repeat attaches to it, so this
                 // answer can come after a read settled the row, and a release would drop the results its pages
                 // read.
-                let ended = matches!(recorded, Ok(false))
-                    && matches!(
-                        statements::get(&api.store, owner, id).await,
-                        Ok(Some(row)) if row.state.is_final() && row.state != StatementState::Succeeded
-                    );
-                if ended {
+                if matches!(recorded, Ok(false)) && ended_without_result(api, owner, id).await {
                     let target = Target {
                         engine_handle,
                         ..submission.target
                     };
-                    let _ = tokio::time::timeout(CANCEL_CALL, api.engine.cancel(&target)).await;
-                    release(api, &target).await;
+                    stop_ended(api, &target).await;
                 }
             }
+            // Another call took this submit's stream over, or the operation was there before. The engine has it, so a
+            // cancel from here on reaches it; one from before may have found nothing to cancel.
             Ok(Submitted::Known) => {
-                reattach(api, owner, &row, member_id, Sent::Known).await;
+                if ended_without_result(api, owner, id).await {
+                    stop_ended(api, &submission.target).await;
+                } else {
+                    reattach(api, owner, &row, member_id, Sent::Known).await;
+                }
             }
             Ok(Submitted::Abandoned) => {
                 let end = End::Failed {
@@ -796,4 +899,18 @@ impl Task {
             Err(_) => {}
         }
     }
+}
+
+/// Whether the row ended meanwhile with nothing left to read of its operation.
+async fn ended_without_result(api: &StatementApi, owner: &Owner, id: Uuid) -> bool {
+    matches!(
+        statements::get(&api.store, owner, id).await,
+        Ok(Some(row)) if row.state.is_final() && row.state != StatementState::Succeeded
+    )
+}
+
+/// Cancels the operation of a row that ended while it was submitted, and releases its session.
+async fn stop_ended(api: &StatementApi, target: &Target) {
+    let _ = tokio::time::timeout(CANCEL_CALL, api.engine.cancel(target)).await;
+    release(api, target).await;
 }
