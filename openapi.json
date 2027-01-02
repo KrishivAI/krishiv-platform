@@ -16194,7 +16194,7 @@
             "description": "The value as last deployed. Null when it was not set; a field that is null on one side and absent on the other\nis not listed."
           },
           "hidden": {
-            "description": "Whether the values are left out: both are null then. True for every field of a secret, and wherever either\nvalue, or the field's name, is one a plan would refuse as a secret.",
+            "description": "Whether the values are left out: both are null then. True for every field of a secret, and wherever either\nvalue, the field's name or a name inside a value is one a plan would refuse as a secret.",
             "type": "boolean"
           },
           "name": {

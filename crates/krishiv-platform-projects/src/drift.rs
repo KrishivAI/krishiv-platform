@@ -50,7 +50,7 @@ pub struct ProjectDriftField {
     /// Its name.
     pub name: String,
     /// Whether the values are left out: both are null then. True for every field of a secret, and wherever either
-    /// value, or the field's name, is one a plan would refuse as a secret.
+    /// value, the field's name or a name inside a value is one a plan would refuse as a secret.
     pub hidden: bool,
     /// The value as last deployed. Null when it was not set; a field that is null on one side and absent on the other
     /// is not listed.
@@ -134,10 +134,21 @@ fn field(kind: &str, name: &str, deployed: &Value, now: &Value) -> ProjectDriftF
     }
 }
 
-/// Whether the field `name` with `value` is one to keep back: by its name, or by anything inside the value.
+/// Whether the field `name` with `value` is one to keep back: by its name, or by any name or text inside the value.
 fn looks_secret(name: &str, value: &Value) -> bool {
     let argument: Map<String, Value> = [(name.to_owned(), value.clone())].into_iter().collect();
-    is_secret_name(name) || find_secret_argument(&argument).is_some()
+    is_secret_name(name) || names_a_secret(value) || find_secret_argument(&argument).is_some()
+}
+
+/// Whether `value` holds, at any depth, a name that says its value is a credential.
+fn names_a_secret(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => map
+            .iter()
+            .any(|(name, inner)| is_secret_name(name) || names_a_secret(inner)),
+        Value::Array(items) => items.iter().any(names_a_secret),
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -223,12 +234,12 @@ mod tests {
         let secret = held("secret/s", json!({"note": "a"}), Some(json!({"note": "b"})));
         let named = held(
             "job/j",
-            json!({"password": "a", "args": {"api_key": "x"}}),
-            Some(json!({"password": "b", "args": {}})),
+            json!({"password": "a", "args": {"api_key": "x"}, "steps": []}),
+            Some(json!({"password": "b", "args": {}, "steps": [{"env": {"db_password": "y"}}]})),
         );
         let found = items(&[secret, named]);
         let all: Vec<&ProjectDriftField> = found.iter().flat_map(|i| &i.fields).collect();
-        assert_eq!(all.len(), 3);
+        assert_eq!(all.len(), 4);
         for field in all {
             assert!(field.hidden, "{}", field.name);
             assert_eq!(

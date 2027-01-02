@@ -37698,7 +37698,7 @@
             "type": "string"
           },
           "hidden": {
-            "description": "Whether the values are left out: both are null then. True for every field of a secret, and wherever either value, or the field's name, is one a plan would refuse as a secret.",
+            "description": "Whether the values are left out: both are null then. True for every field of a secret, and wherever either value, the field's name or a name inside a value is one a plan would refuse as a secret.",
             "type": "boolean"
           },
           "deployed": {

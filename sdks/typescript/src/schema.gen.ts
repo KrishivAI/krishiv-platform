@@ -12384,7 +12384,7 @@ export interface components {
             deployed: unknown;
             /**
              * @description Whether the values are left out: both are null then. True for every field of a secret, and wherever either
-             *     value, or the field's name, is one a plan would refuse as a secret.
+             *     value, the field's name or a name inside a value is one a plan would refuse as a secret.
              */
             hidden: boolean;
             /** @description Its name. */
