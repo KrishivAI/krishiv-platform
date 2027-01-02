@@ -322,6 +322,7 @@ impl ForeignReads {
             policies,
             party: (id.to_owned(), kind),
             kind: SecurableKind::Table.word(),
+            on: None,
         })
     }
 
