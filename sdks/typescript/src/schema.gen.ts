@@ -2808,6 +2808,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/connections/{con}:rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Replaces the password of the connection's secret, when a test of the connection passes with the new one. Until then, and when the test does not pass, the old password stays in use. It needs `MANAGE` on the connection and on its secret, and to be a member of the workspace or hold a role there; a grant of `USE` on the workspace is not enough. Every connection with the same secret gets the new password and is not tested with it; the answer names those that the caller manages. The password for replication is not rotated here. A repeat while the rotation has not ended is `409`. The operation's `progress` is the one of a test, and a rotation counts as one of the 10 tests that a workspace may begin a minute. */
+        post: operations["rotate_connection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/connections/{con}:test": {
         parameters: {
             query?: never;
@@ -13068,6 +13085,23 @@ export interface components {
         Roles: {
             /** @description Every role the principal holds here after the call. */
             roles: ("viewer" | "operator" | "admin" | "org_admin")[];
+        };
+        /** @description The new password. */
+        RotateConnection: {
+            /**
+             * @description The new password, at most 64 KiB. It must be the user's password in the database already, or the rotation
+             *     fails.
+             */
+            value: components["schemas"]["Secret"];
+        };
+        /** @description A rotation that began. */
+        RotationStarted: components["schemas"]["Operation"] & {
+            /**
+             * @description The other connections with the same secret that the caller manages, by name, at most 20 of them. They get the
+             *     new password too, and it is not tested for them. Connections that the caller does not manage may have the secret
+             *     as well; the answer does not say so.
+             */
+            shared_with: string[];
         };
         /** @description How many failures the rules explained, by week. */
         RuleCoverage: {
@@ -24895,6 +24929,119 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CdcScript"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    rotate_connection: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the change is refused (`400`). */
+                "If-Match": string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                con: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RotateConnection"];
+            };
+        };
+        responses: {
+            /** @description The rotation's operation. */
+            202: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RotationStarted"];
+                };
+            };
+            /** @description This kind of connection has no test yet, the value is empty, or `If-Match` is missing or `*`. */
+            400: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The connection has no secret to sign in with, its secret is gone or not a generic one, the connection has the same secret for replication too, or a rotation of the secret has not ended. */
+            409: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The connection was changed since the version in `If-Match`. */
+            412: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `KRISHIV_SECRET_TOO_LARGE`: the value is past 64 KiB. */
+            413: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many tests; `Retry-After` says when the next one may begin. */
+            429: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `KRISHIV_CONNECTION_SECRET_UNAVAILABLE`: no value can be stored now. */
+            503: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */

@@ -360,6 +360,7 @@ grants.
 | Test it as it is saved | `USE` on the connection, and to be a member of the workspace or hold a role there |
 | Test it with changes that are not saved | The rights that saving these changes needs |
 | See and change every option, rename it, delete it | `MANAGE` on the connection |
+| Rotate its password | `MANAGE` on the connection and on the secret with the password, and to be a member of the workspace or hold a role there |
 | Change `host`, `port`, `tls` or `read.replica_host` | `MANAGE`, and `READ` on every secret that the request does not replace, because the passwords are then sent to the new place |
 | Name another secret | `MANAGE`, and `READ` on the new secret |
 
@@ -401,6 +402,39 @@ classes:
 The password goes to the data plane once for each test, and the audit log has a record of it
 (`connection.secret_released`, with the name the asking process gave itself) beside
 the one of the test (`connection.test`).
+
+### Rotate the password
+
+First change the user's password in the database. Then send the new one, with the connection's version in `If-Match`. Without it
+the answer is `400`: the password goes to the host of the connection as you read it, and to no other.
+
+```http
+POST /api/v1/w/{ws}/connections/{con}:rotate
+If-Match: "3"
+
+{"value": "the new password"}
+```
+
+The platform tests the connection with the new password, as described under [Test one](#test-one), and saves it only when
+the test passes. Until then, and when the test fails or does not run, the old password stays in use. The answer is an
+operation; ask for it until it has ended.
+
+- The password is a value of the connection's secret, so every connection with the same secret gets the new one. Only
+  the connection that you name is tested. The answer lists the others that you manage in `shared_with`, at most 20. Other people's
+  connections may have the secret too; the answer does not tell you.
+- A secret has one rotation at a time. Another one meanwhile is answered with `409`. So is a repeat of the same request:
+  the call takes no `Idempotency-Key`, so that nothing of the password is kept.
+- If the connection is changed, or the secret gets another value, before the rotation ends, the new password is not
+  saved and the operation ends with `KRISHIV_CONNECTION_CHANGED`. Start again.
+- If the platform cannot store a value now, the answer is `503` with `KRISHIV_CONNECTION_SECRET_UNAVAILABLE`.
+- A rotation counts as one of the workspace's 10 tests a minute.
+- The password for replication is not rotated here. If the connection uses one secret for both, the answer is `409`;
+  give each its own secret first.
+
+The database refuses the old password from the moment you change it there. To avoid a gap, give the connection a second
+database user with its own secret instead, and drop the first user later.
+
+The audit log has `connection.rotate` for the beginning and the end. No record, log or answer has the password.
 
 ### Change or drop one
 
