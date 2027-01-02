@@ -1268,6 +1268,11 @@ impl Pipelines {
         if now.over().is_some() || now.engine_run != run.engine_run {
             return Ok(now.progress());
         }
+        // Another worker may have heard the end since. What the engine said then counts, and not what it says now.
+        if now.said.is_some() {
+            tx.rollback().await.map_err(store_error)?;
+            return self.ended(&run, subject).await;
+        }
         // The engine was asked without the lock, and the pipeline may have another owner since.
         let no_rights = if matches!(read, Ok(Some(_))) {
             is_lost(&now, &pipeline, subject)
@@ -1284,6 +1289,10 @@ impl Pipelines {
             if now.over().is_some() || now.engine_run != run.engine_run {
                 return Ok(now.progress());
             }
+            if now.said.is_some() {
+                tx.rollback().await.map_err(store_error)?;
+                return self.ended(&run, subject).await;
+            }
         }
         let engine = match read {
             Ok(engine) => engine,
@@ -1294,14 +1303,16 @@ impl Pipelines {
                 let ending = now.stopped_unsettled().unwrap_or_else(|| {
                     Ending::failed(e.class().unwrap_or(RUN_FAILED), e.message(), false)
                 });
+                self.tell_lineage(&mut tx, &now, &pipeline).await?;
                 return over(tx, &now, &ending).await;
             }
         };
         let Some(engine) = engine else {
             if lost {
                 asks::close_run(&mut tx, now.id, id, Closed::Stopped).await?;
-                self.tell_lineage(&mut tx, &now, &pipeline).await?;
             }
+            // What it committed before is known, and nobody comes back to this run to tell it.
+            self.tell_lineage(&mut tx, &now, &pipeline).await?;
             let ending = if lost && stop {
                 now.stopped()
             } else if lost {

@@ -96,6 +96,8 @@ struct Shop {
     unread: Option<&'static str>,
     /// The compute of every run is confirmed as stopped.
     stopped: bool,
+    /// Holds the next question whether it is. The answer says what is so when it is let go.
+    held_stopped: Option<Arc<Held>>,
     stops: Vec<String>,
     queued: Vec<Uuid>,
     cancelled: Vec<Uuid>,
@@ -295,7 +297,14 @@ impl Runs for Work {
         _subject: &'a Subject,
         _generation: Generation,
     ) -> SeamFuture<'a, bool> {
-        Box::pin(async move { Ok(self.shop().stopped) })
+        Box::pin(async move {
+            let held = self.shop().held_stopped.take();
+            if let Some(held) = held {
+                held.asked.notify_one();
+                held.let_go.notified().await;
+            }
+            Ok(self.shop().stopped)
+        })
     }
 }
 

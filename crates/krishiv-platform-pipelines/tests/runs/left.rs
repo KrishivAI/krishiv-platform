@@ -363,23 +363,82 @@ async fn an_end_that_was_found_out_stays_when_lineage_fails_and_the_engine_is_go
     Ok(())
 }
 
+/// Why the engine says nothing more about a run.
+#[derive(Debug, Clone, Copy)]
+enum Gone {
+    /// Its compute is stopped.
+    Stopped,
+    /// The engine does not know the run.
+    Unknown,
+    /// The engine refuses to read it.
+    Refused,
+}
+
+impl Gone {
+    const ALL: [Self; 3] = [Self::Stopped, Self::Unknown, Self::Refused];
+
+    fn happens(self, it: &Running) {
+        let mut shop = it.work.shop();
+        shop.no_lineage = None;
+        match self {
+            Self::Stopped => {
+                shop.stopped = true;
+                shop.unreachable = true;
+            }
+            Self::Unknown => shop.runs.clear(),
+            Self::Refused => shop.unread = Some("SOME_CLASS"),
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_commit_of_a_run_under_way_stays_known_when_lineage_fails_and_the_engine_is_gone()
 -> Fallible {
-    let it = Running::new().await?;
-    let job_run = it.started().await?;
-    it.work.says(0, "RUNNING", vec![committed()])?;
-    it.work.shop().no_lineage = Some(ErrorCode::Unavailable);
-    assert!(it.try_step(job_run).await.is_err(), "no lineage");
-    {
-        let mut shop = it.work.shop();
-        shop.no_lineage = None;
-        shop.stopped = true;
-        shop.unreachable = true;
+    for gone in Gone::ALL {
+        let it = Running::new().await?;
+        let job_run = it.started().await?;
+        it.work.says(0, "RUNNING", vec![committed()])?;
+        it.work.shop().no_lineage = Some(ErrorCode::Unavailable);
+        assert!(it.try_step(job_run).await.is_err(), "no lineage: {gone:?}");
+        gone.happens(&it);
+        let class = match gone {
+            Gone::Stopped => COMPUTE_LOST,
+            Gone::Unknown => RUN_LOST,
+            Gone::Refused => "SOME_CLASS",
+        };
+        assert_eq!(it.step(job_run).await?, failed(class), "{gone:?}");
+        assert_eq!(it.datasets().await?, ["orders completed"], "{gone:?}");
+        assert_eq!(it.work.shop().recorded.len(), 1, "{gone:?}");
     }
-    assert_eq!(it.step(job_run).await?, failed(COMPUTE_LOST));
-    assert_eq!(it.datasets().await?, ["orders completed"]);
-    assert_eq!(it.work.shop().recorded.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_end_that_one_worker_heard_counts_for_another_that_asked_before() -> Fallible {
+    for gone in Gone::ALL {
+        let it = Running::new().await?;
+        let job_run = it.started().await?;
+        it.work.says(0, "SUCCEEDED", vec![committed()])?;
+        let held = Arc::new(Held::default());
+        {
+            let mut shop = it.work.shop();
+            shop.held_stopped = Some(Arc::clone(&held));
+            shop.no_lineage = Some(ErrorCode::Unavailable);
+        }
+        let (slow, quick) = tokio::join!(it.step(job_run), async {
+            held.asked.notified().await;
+            // It stores the end, and fails before the run is over.
+            let quick = it.try_step(job_run).await;
+            gone.happens(&it);
+            held.let_go.notify_one();
+            quick
+        });
+        assert!(quick.is_err(), "no lineage: {gone:?}");
+        assert_eq!(slow?, COMPLETED, "{gone:?}");
+        assert_eq!(it.datasets().await?, ["orders completed"], "{gone:?}");
+        assert_eq!(it.last("settled").await?, "true", "{gone:?}");
+        assert_eq!(it.work.shop().recorded.len(), 1, "{gone:?}");
+    }
     Ok(())
 }
 
