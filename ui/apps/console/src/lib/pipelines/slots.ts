@@ -4,12 +4,19 @@
 // a deletion puts at stake. The server refuses each of them until the slot is confirmed.
 import { ApiError } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
+import * as m from "#lib/i18n/gen/pipelines-slots.ts";
 
 export type PlannedSlot = components["schemas"]["PlannedSlot"];
 type Confirmation = components["schemas"]["SlotConfirmation"];
 
 /** One change of a plan with all that is shown of it: what was ticked is this and nothing that differs in any part. */
 export const slotKey = (s: PlannedSlot): string => JSON.stringify(s);
+
+/** What a change does with the publication; nothing where a slot is dropped and its publication is not Krishiv's. */
+export function publicationText({ action, publication, publication_mode: mode }: PlannedSlot): string | undefined {
+  if (action === "drop") return mode === "managed" ? m.managedDrop({ publication }) : undefined;
+  return mode === "managed" ? m.managed({ publication }) : m.provided({ publication });
+}
 
 /** The confirmations of the changes in `slots` that were ticked. */
 export const confirmations = (

@@ -13,7 +13,7 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import FormDialog from "#lib/ui/FormDialog.svelte";
   import ReasonField from "./ReasonField.svelte";
-  import { slotKey } from "./slots.ts";
+  import { publicationText, slotKey } from "./slots.ts";
   import { askResync, confirmResync, reasonProblem, roughTime, type Resync, type Stream } from "./streams.ts";
 
   let {
@@ -104,6 +104,7 @@
     <p>
       <strong>{(s.action === "drop" ? slotText.drop : slotText.create)({ slot: s.slot_name })}</strong><br />
       {slotText.inDatabase({ database: s.database, server: s.server })}
+      {publicationText(s) ?? ""}
     </p>
   {/each}
   <p>{cost}</p>
