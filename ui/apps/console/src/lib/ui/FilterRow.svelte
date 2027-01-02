@@ -21,6 +21,7 @@
     searchLabel,
     placeholder,
     set = 0,
+    phone = "button",
     children,
   }: {
     /** Names the group: "Filter queries". */
@@ -31,13 +32,15 @@
     placeholder?: string;
     /** How many filters differ from what the list shows by itself. */
     set?: number;
+    /** "set": a phone has the filters only while one is set, as by a link. */
+    phone?: "button" | "set";
     children?: Snippet;
   } = $props();
 
   let open = $state(false);
 </script>
 
-<div class="k-filters" role="group" aria-label={label}>
+<div class={["k-filters", phone === "set" && set === 0 && "k-filters--set"]} role="group" aria-label={label}>
   {#if searchLabel}
     <div class="k-input-icon">
       <Icon name="search" />

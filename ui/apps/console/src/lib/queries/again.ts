@@ -9,7 +9,6 @@ import { addToDraft, draftAsked } from "#lib/sql/drafts.ts";
 import { writeFile } from "#lib/sql/files.ts";
 import { createFree, FilesNotServed, untitledName } from "#lib/sql/saved.ts";
 import { DRAFT } from "#lib/sql/tabs.ts";
-import type { QueryAt } from "#lib/query.ts";
 import type { QuerySummary } from "./model.ts";
 import { readRecord } from "./record.ts";
 
@@ -20,17 +19,25 @@ export { encodePath } from "#lib/sql/saved.ts";
  * keep, with its values masked, so the person reads it (a first line says so) and runs it there. It becomes a new
  * file of My files ("Untitled n.sql"), so an unsaved new query in the editor is left as it is. Answers the path.
  * A server without files gets it under the new query's own text instead.
+ * `mine` stops it once the session is another one.
  */
-export async function openAgain(ws: string, q: Pick<QuerySummary, "id">, at?: QueryAt): Promise<string> {
-  const mine = sameSession();
-  const record = await readRecord(ws, q.id, at);
-  return openText(ws, record.statement_text, mine);
+export async function openAgain(
+  ws: string,
+  q: Pick<QuerySummary, "id" | "compute_id" | "session">,
+  mine = sameSession(),
+): Promise<string> {
+  const record = await readRecord(ws, q.id, { compute: q.compute_id, session: q.session });
+  return openMasked(ws, record.statement_text, mine);
 }
 
-/** The same with a record's text that was read already. `mine` stops it once the session is another one. */
-export async function openText(ws: string, masked: string | null | undefined, mine = sameSession()): Promise<string> {
+/** The same with a record's text that was read already. */
+export async function openMasked(ws: string, masked: string | null | undefined, mine = sameSession()): Promise<string> {
   if (!masked) throw new Error(m.runAgainNoText());
-  const text = `-- ${m.againMasked()}\n${masked}\n`;
+  return openText(ws, `-- ${m.againMasked()}\n${masked}\n`, mine);
+}
+
+/** Puts a text into a new file of My files for the SQL editor, or under the new query on a server without files. */
+export async function openText(ws: string, text: string, mine = sameSession()): Promise<string> {
   try {
     const written = await createFree(
       { write: (path, t, token) => writeFile(ws, path, t, token) },

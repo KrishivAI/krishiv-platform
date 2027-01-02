@@ -182,5 +182,14 @@
   "backfillStarted": {
     "one": "[Báçkfîll štártéd: {count} rüñ. ··········]",
     "other": "[Báçkfîll štártéd: {count} rüñš. ···········]"
-  }
+  },
+  "atToday": "[tödáý át {time} ····]",
+  "atTomorrow": "[tömörröw át {time} ······]",
+  "atYesterday": "[ýéštérdáý át {time} ······]",
+  "atDay": "[{day} át {time} ····]",
+  "nameToday": "[Tödáý, {time} ····]",
+  "nameYesterday": "[Yéštérdáý, {time} ·····]",
+  "nameDay": "[{day}, {time} ····]",
+  "shortDay": "[{day} {time} ···]",
+  "dayToday": "[tödáý ·]"
 }

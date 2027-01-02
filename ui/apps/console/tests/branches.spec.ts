@@ -116,7 +116,7 @@ test("a workspace branch: the explorer's link, scope and the default life", asyn
     [`GET ${B}`]: { json: { items: [] } },
     [`POST ${B}`]: { status: 201, json: DEV },
   });
-  await page.getByRole("button", { name: "More actions: Catalog" }).click();
+  await page.getByRole("button", { name: "More actions: Data" }).click();
   await page.getByRole("menuitem", { name: "Branches" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Branches");
   await expect(page.getByText("No branches yet")).toBeVisible();
@@ -133,7 +133,7 @@ test("a workspace branch: the explorer's link, scope and the default life", asyn
 
 test("a server without the branch routes has no Branches link in the explorer", async ({ page }) => {
   await open(page, "/w/acme/catalog", { [`GET ${B}`]: refusal(404, "KRISHIV_NOT_FOUND") });
-  await page.getByRole("button", { name: "More actions: Catalog" }).click();
+  await page.getByRole("button", { name: "More actions: Data" }).click();
   await expect(page.getByRole("menuitem", { name: "Recently deleted" })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: "Branches" })).toHaveCount(0);
   await expect(page.getByRole("alert")).toHaveCount(0);

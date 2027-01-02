@@ -97,7 +97,7 @@ test("a result without a number column says what a chart needs", async ({ page }
   );
 });
 
-test("the Query page opens from the record the plan read, as one cached shape", async ({ page }) => {
+test("the page of a query reads the id anew, not from the record the plan read", async ({ page }) => {
   const text = "SELECT region, count(*) FROM samples.fleet.devices GROUP BY region";
   const record = {
     id: "cmp-2/s-1/q-77",
@@ -122,11 +122,11 @@ test("the Query page opens from the record the plan read, as one cached shape", 
     state: () =>
       statement("succeeded", { row_count: 3, elapsed_ms: 1400, started_at: NOW, finished_at: NOW, query_id: "q-77" }),
   });
-  // The plan's read answers; every later read of the record waits, so the Query page has only the cache.
+  // The plan's read answers with one query; by the next read another session's query has the id.
   let reads = 0;
   await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q-77", async (route) => {
-    if (++reads === 1) return route.fulfill({ json: record });
-    await new Promise(() => {});
+    const newer = { ...record, id: "cmp-2/s-2/q-77", session_id: "s-2", bytes_scanned: 4096, rows_read: 5 };
+    return route.fulfill({ json: ++reads === 1 ? record : newer });
   });
   await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries?*", (route) =>
     route.fulfill({ json: { items: [record] } }),
@@ -137,14 +137,17 @@ test("the Query page opens from the record the plan read, as one cached shape", 
   await page.getByRole("menuitem", { name: "Plan" }).click();
   await expect(page.getByRole("region", { name: "Plan" })).toContainText("Query plans are not shown here yet.");
 
-  await page.getByRole("navigation").getByRole("link", { name: "Activity", exact: true }).click();
-  const grid = page.getByRole("region", { name: "List of finished queries", exact: true });
-  await grid.getByRole("link", { name: text }).click();
+  // A link without the query's compute and session, such as one from before they were in it, followed inside the app.
+  await page.evaluate(() => {
+    const link = document.createElement("a");
+    link.href = "/w/acme/queries/q-77";
+    document.body.append(link);
+    link.click();
+    link.remove();
+  });
   await expect(page).toHaveURL(/\/w\/acme\/queries\/q-77$/);
   const fact = (label: string) =>
     page.locator(".k-facts > div", { has: page.locator("dt", { hasText: label }) }).locator("dd");
-  await expect(fact("Data read")).toHaveText("2 KiB");
-  await expect(fact("Rows read")).toHaveText("3");
-  // Shown from the plan's read alone: any later read of the record is held unanswered.
-  expect(reads).toBeGreaterThanOrEqual(1);
+  await expect(fact("Data read")).toHaveText("4 KiB");
+  await expect(fact("Rows read")).toHaveText("5");
 });

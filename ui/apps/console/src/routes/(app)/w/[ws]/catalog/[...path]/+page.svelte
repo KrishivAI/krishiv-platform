@@ -20,7 +20,6 @@
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/catalog.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
-  import * as l from "#lib/i18n/gen/lineage.ts";
   import * as b from "#lib/i18n/gen/share-button.ts";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -250,9 +249,9 @@
                 <a role="menuitem" href={view.href} onclick={close}>{view.label}</a>
               {/each}
               {#if plain && LINEAGE_SERVED && HAS_LINEAGE.includes(found.kind)}
-                <button role="menuitem" onclick={() => (close(), (ask = { what: "rename" }))}>{l.rename()}</button>
+                <button role="menuitem" onclick={() => (close(), (ask = { what: "rename" }))}>{m.rename()}</button>
                 <button role="menuitem" class="danger" onclick={() => (close(), (ask = { what: "drop" }))}>
-                  {l.drop()}
+                  {m.drop()}
                 </button>
               {/if}
               {#if isFolder}
