@@ -308,33 +308,78 @@ async fn a_start_without_an_answer_keeps_the_end_it_had_before_the_loss() -> Fal
     Ok(())
 }
 
+/// How the platform finds out that the engine is done with a run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Learned {
+    /// From the answer to its start.
+    Started,
+    /// By looking for it, after a start without an answer.
+    Found,
+    /// By reading it.
+    Read,
+}
+
 #[tokio::test]
-async fn a_run_that_was_found_over_is_not_started_again_when_its_lineage_fails() -> Fallible {
-    for stopped in [false, true] {
-        let it = Running::new().await?;
-        let job_run = it.queued().await?;
-        assert_eq!(it.step(job_run).await?, Progress::Running, "resolved");
-        it.work.shop().lost = true;
-        assert_eq!(it.step(job_run).await?, UNCONFIRMED, "no answer");
-        it.work.says(0, "SUCCEEDED", vec![committed()])?;
-        it.work.shop().no_lineage = Some(ErrorCode::Unavailable);
-        assert!(it.try_step(job_run).await.is_err(), "no lineage");
-        {
-            let mut shop = it.work.shop();
-            shop.no_lineage = None;
-            shop.lost = false;
-            // The engine is gone with its compute, so nobody can say any more what became of the run.
-            shop.stopped = stopped;
-            shop.unreachable = stopped;
+async fn an_end_that_was_found_out_stays_when_lineage_fails_and_the_engine_is_gone() -> Fallible {
+    for learned in [Learned::Started, Learned::Found, Learned::Read] {
+        for (status, ended) in [("SUCCEEDED", COMPLETED), ("FAILED", failed(RUN_FAILED))] {
+            for stopped in [false, true] {
+                let case = format!("{learned:?} {status} {stopped}");
+                let it = Running::new().await?;
+                let job_run = if learned == Learned::Read {
+                    it.started().await?
+                } else {
+                    let job_run = it.queued().await?;
+                    assert_eq!(it.step(job_run).await?, Progress::Running, "resolved");
+                    job_run
+                };
+                if learned == Learned::Found {
+                    it.work.shop().lost = true;
+                    assert_eq!(it.step(job_run).await?, UNCONFIRMED, "no answer");
+                }
+                if learned == Learned::Started {
+                    it.work.shop().quick = Some(status);
+                } else {
+                    it.work.says(0, status, vec![committed()])?;
+                }
+                it.work.shop().no_lineage = Some(ErrorCode::Unavailable);
+                assert!(it.try_step(job_run).await.is_err(), "no lineage: {case}");
+                assert_eq!(it.last("state").await?, "running", "{case}");
+                {
+                    let mut shop = it.work.shop();
+                    shop.no_lineage = None;
+                    shop.lost = false;
+                    shop.stopped = stopped;
+                    shop.unreachable = stopped;
+                }
+                assert_eq!(it.step(job_run).await?, ended, "{case}");
+                assert_eq!(it.datasets().await?, ["orders completed"], "{case}");
+                assert_eq!(it.last("settled").await?, "true", "{case}");
+                assert_eq!(it.work.shop().recorded.len(), 1, "{case}");
+                assert_eq!(it.work.shop().asks.len(), 1, "not sent again: {case}");
+            }
         }
-        let ended = it.step(job_run).await?;
-        if stopped {
-            assert!(matches!(ended, Progress::Over { .. }), "{ended:?}");
-        } else {
-            assert_eq!(ended, COMPLETED);
-        }
-        assert_eq!(it.work.shop().asks.len(), 1, "it is not sent again");
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_commit_of_a_run_under_way_stays_known_when_lineage_fails_and_the_engine_is_gone()
+-> Fallible {
+    let it = Running::new().await?;
+    let job_run = it.started().await?;
+    it.work.says(0, "RUNNING", vec![committed()])?;
+    it.work.shop().no_lineage = Some(ErrorCode::Unavailable);
+    assert!(it.try_step(job_run).await.is_err(), "no lineage");
+    {
+        let mut shop = it.work.shop();
+        shop.no_lineage = None;
+        shop.stopped = true;
+        shop.unreachable = true;
+    }
+    assert_eq!(it.step(job_run).await?, failed(COMPUTE_LOST));
+    assert_eq!(it.datasets().await?, ["orders completed"]);
+    assert_eq!(it.work.shop().recorded.len(), 1);
     Ok(())
 }
 
@@ -343,7 +388,7 @@ async fn a_run_that_is_over_when_its_start_is_answered_ends_at_once() -> Fallibl
     let it = Running::new().await?;
     let job_run = it.queued().await?;
     assert_eq!(it.step(job_run).await?, Progress::Running, "resolved");
-    it.work.shop().quick = true;
+    it.work.shop().quick = Some("SUCCEEDED");
     assert_eq!(it.step(job_run).await?, COMPLETED);
     assert_eq!(it.last("settled").await?, "true");
     Ok(())

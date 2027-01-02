@@ -9,6 +9,10 @@ ALTER TABLE updates ADD COLUMN owner_principal uuid;
 -- When the run was found without the rights it needs while it was under way. It writes nothing from then on, also when its
 -- owner gets them back. NULL: never, or a server that did not write it.
 ALTER TABLE updates ADD COLUMN rights_lost_at timestamptz;
+-- What the engine last said of a run that it is done with, as JSON, until the run is over here too: by then the engine may
+-- be gone. Text, because an error in it can hold a character that jsonb refuses. NULL: it is not done, or a server that
+-- did not write it found out.
+ALTER TABLE updates ADD COLUMN engine_end text;
 -- The owner for whom the engine was asked to start it, compared with the one that the engine has. NULL: an ask of a
 -- server that compared nothing, so only the engine can say whom that run works for.
 ALTER TABLE update_asks ADD COLUMN owner_principal uuid;

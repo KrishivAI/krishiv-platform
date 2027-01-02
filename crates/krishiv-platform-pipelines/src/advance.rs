@@ -112,6 +112,8 @@ struct Run {
     request: Uuid,
     engine_version: Option<i64>,
     engine_run: Option<String>,
+    /// How the engine ended that run, when this was found out and the run is not over here yet.
+    said: Option<(RunEnd, EngineRun)>,
     /// The principal that the engine runs it as, in the engine's words.
     ran_as: Option<String>,
     generation: Option<Generation>,
@@ -139,7 +141,7 @@ const RUN_COLUMNS: &str = concat!(
      u.wait_reason, u.requested_datasets, u.include_downstream, u.full_refresh, u.selected_datasets, u.request_id, \
      (SELECT v.engine_version FROM pipeline_versions v WHERE v.org_id = u.org_id \
      AND v.workspace_id = u.workspace_id AND v.id = u.pipeline_version_id)::bigint AS engine_version, \
-     u.engine_run_id, u.run_as, u.compute_id, u.compute_generation, u.sources, \
+     u.engine_run_id, u.engine_end, u.run_as, u.compute_id, u.compute_generation, u.sources, \
      u.cancel_requested_at IS NOT NULL AS cancel, u.rights_lost_at IS NOT NULL AS lost, \
      u.stale_since IS NOT NULL AS stale, u.error_class, u.error_message, \
      (extract(epoch FROM u.asked_at) * 1000000)::bigint AS asked_us, \
@@ -153,6 +155,15 @@ impl Run {
     fn of(row: &PgRow) -> Result<Self, ApiError> {
         let compute: Option<Uuid> = row.try_get("compute_id").map_err(sql_error)?;
         let number: Option<i64> = row.try_get("compute_generation").map_err(sql_error)?;
+        let engine_run: Option<String> = row.try_get("engine_run_id").map_err(sql_error)?;
+        let said: Option<String> = row.try_get("engine_end").map_err(sql_error)?;
+        let said = said
+            .map(|text| serde_json::from_str::<EngineRun>(&text))
+            .transpose()
+            .map_err(|_| internal("the stored end of a run is not one"))?
+            // A server that does not know the column may have begun the run again since.
+            .filter(|said| engine_run.as_ref() == Some(&said.run_id))
+            .and_then(|said| Some((RunEnd::of_engine(&said.status)?, said)));
         Ok(Self {
             org: row.try_get("org_id").map_err(sql_error)?,
             ws: row.try_get("workspace_id").map_err(sql_error)?,
@@ -171,7 +182,8 @@ impl Run {
             selected: row.try_get("selected_datasets").map_err(sql_error)?,
             request: row.try_get("request_id").map_err(sql_error)?,
             engine_version: row.try_get("engine_version").map_err(sql_error)?,
-            engine_run: row.try_get("engine_run_id").map_err(sql_error)?,
+            engine_run,
+            said,
             ran_as: row.try_get("run_as").map_err(sql_error)?,
             generation: compute
                 .zip(number)
@@ -1071,7 +1083,7 @@ impl Pipelines {
     }
 
     /// Writes down that the ask `token` of `run` started `engine`, and ends the run when that one is over already: the
-    /// next read may get no answer, and the run would end as one without its rights.
+    /// next read may get no answer, or the compute is gone by then.
     async fn started(
         &self,
         mut tx: TenantTx,
@@ -1082,17 +1094,17 @@ impl Pipelines {
     ) -> Result<Progress, ApiError> {
         asks::started(&mut tx, run.pipeline, token, engine).await?;
         under_way(&mut tx, run, engine).await?;
+        let is_over = RunEnd::of_engine(&engine.status).is_some();
+        if is_over {
+            keep_end(&mut tx, run.id, engine).await?;
+        }
         // Whatever fails after this, the id of the engine's run must stay: without it, the run could be started again.
         tx.commit().await.map_err(store_error)?;
-        let Some(end) = RunEnd::of_engine(&engine.status) else {
-            return Ok(Progress::Running);
-        };
-        let (tx, pipeline, now) = self.relock(run).await?;
-        if now.over().is_some() || now.engine_run.as_ref() != Some(&engine.run_id) {
-            return Ok(now.progress());
+        if is_over {
+            self.ended(run, subject).await
+        } else {
+            Ok(Progress::Running)
         }
-        let stop = is_to_end(&now, &pipeline, subject);
-        self.ended(tx, &now, &pipeline, engine, end, stop).await
     }
 
     /// Stores the ask that an older process made at `last_us` without writing it down, so it is looked for like any other.
@@ -1193,6 +1205,9 @@ impl Pipelines {
             .engine_run
             .as_deref()
             .ok_or_else(|| internal("a run under way has no run of the engine"))?;
+        if run.said.is_some() {
+            return self.ended(&run, subject).await;
+        }
         // A compute that stopped answers nothing, and what its record last said is not what happened.
         let lost = match run.generation {
             Some(generation) => {
@@ -1303,9 +1318,8 @@ impl Pipelines {
             };
             return over(tx, &now, &ending).await;
         };
-        let Some(end) = RunEnd::of_engine(&engine.status) else {
+        if RunEnd::of_engine(&engine.status).is_none() {
             datasets(&mut tx, &now, &engine.datasets).await?;
-            self.tell_lineage(&mut tx, &now, &pipeline).await?;
             if now.wait_reason.is_some() {
                 sqlx::query("UPDATE updates SET wait_reason = NULL WHERE id = $1")
                     .bind(now.id)
@@ -1318,28 +1332,35 @@ impl Pipelines {
                 // Only this read told it. As above, the next step asks again.
                 let _ = working.runs.stop(subject, id).await;
             }
+            // In a transaction of its own: when it fails, what the engine committed is known all the same.
+            let (mut tx, pipeline, now) = self.relock(&run).await?;
+            if now.over().is_none() && now.engine_run == run.engine_run {
+                self.tell_lineage(&mut tx, &now, &pipeline).await?;
+                tx.commit().await.map_err(store_error)?;
+            }
             return Ok(Progress::Running);
-        };
-        self.ended(tx, &now, &pipeline, &engine, end, stop).await
+        }
+        keep_end(&mut tx, now.id, &engine).await?;
+        tx.commit().await.map_err(store_error)?;
+        self.ended(&run, subject).await
     }
 
-    /// Ends `now`, whose run `engine` is over as `end` in the engine. `stop`: it was to stop, or has lost its rights.
-    async fn ended(
-        &self,
-        mut tx: TenantTx,
-        now: &Run,
-        pipeline: &Row,
-        engine: &EngineRun,
-        end: RunEnd,
-        stop: bool,
-    ) -> Result<Progress, ApiError> {
+    /// Ends `run`, which the engine is done with, from what [`keep_end`] stored of it. It asks the engine nothing, so a
+    /// step that fails here is done again with the same result, also when the engine is gone.
+    async fn ended(&self, run: &Run, subject: &Subject) -> Result<Progress, ApiError> {
+        let (mut tx, pipeline, now) = self.relock(run).await?;
+        let Some((end, engine)) = now.said.as_ref().filter(|_| now.over().is_none()) else {
+            return Ok(now.progress());
+        };
+        let (now, end) = (&now, *end);
+        let stop = is_to_end(now, &pipeline, subject);
         datasets(&mut tx, now, &engine.datasets).await?;
-        self.tell_lineage(&mut tx, now, pipeline).await?;
+        self.tell_lineage(&mut tx, now, &pipeline).await?;
         asks::close_run(&mut tx, now.id, &engine.run_id, Closed::Ended).await?;
-        if end == RunEnd::Failed && now.stale && !stop && !now.cancel {
+        if end == RunEnd::Failed && now.stale && !stop {
             return again(tx, now).await;
         }
-        let ending = if stop || now.cancel || now.job_run.is_some() || end == RunEnd::Failed {
+        let ending = if stop || now.job_run.is_some() || end == RunEnd::Failed {
             None
         } else {
             // A continuous run ends only when it is asked to, so its supervisor starts another.
@@ -1582,6 +1603,19 @@ async fn under_way(tx: &mut TenantTx, run: &Run, engine: &EngineRun) -> Result<(
     event(tx, run.key(), "started", None, &json!({})).await
 }
 
+/// Stores what the engine said of its run `engine`, which is over, for [`Pipelines::ended`].
+async fn keep_end(tx: &mut TenantTx, id: Uuid, engine: &EngineRun) -> Result<(), ApiError> {
+    let text = serde_json::to_string(engine)
+        .map_err(|_| internal("a value of a run has no stored form"))?;
+    sqlx::query("UPDATE updates SET engine_end = $2 WHERE id = $1")
+        .bind(id)
+        .bind(text)
+        .execute(&mut **tx)
+        .await
+        .map(drop)
+        .map_err(sql_error)
+}
+
 /// Writes down that the run `id` is to stop, and the failure it is stopped for. The first who asks decides that.
 async fn to_stop(
     tx: &mut TenantTx,
@@ -1737,7 +1771,7 @@ async fn close(tx: &mut TenantTx, run: &Run, ending: &Ending<'_>) -> Result<bool
     }
     sqlx::query(
         "UPDATE updates SET state = $2, wait_reason = NULL, error_class = $3, error_message = $4, \
-         ended_at = now(), settled_at = CASE WHEN $5 THEN now() END WHERE id = $1",
+         engine_end = NULL, ended_at = now(), settled_at = CASE WHEN $5 THEN now() END WHERE id = $1",
     )
     .bind(run.id)
     .bind(ending.end.as_str())
@@ -1758,7 +1792,8 @@ async fn close(tx: &mut TenantTx, run: &Run, ending: &Ending<'_>) -> Result<bool
 /// Has `run`, whose engine run is over, begin again from what is deployed and defined now. It stays the run under way.
 async fn again(mut tx: TenantTx, run: &Run) -> Result<Progress, ApiError> {
     sqlx::query(
-        "UPDATE updates SET state = 'initializing', request_id = $2, engine_run_id = NULL, compute_id = NULL, \
+        "UPDATE updates SET state = 'initializing', request_id = $2, engine_run_id = NULL, \
+         engine_end = NULL, compute_id = NULL, \
          compute_generation = NULL, stale_since = NULL, started_at = NULL, asked_last_at = NULL, \
          wait_reason = NULL WHERE id = $1",
     )

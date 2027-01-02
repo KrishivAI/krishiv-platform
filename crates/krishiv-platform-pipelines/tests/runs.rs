@@ -90,8 +90,8 @@ struct Shop {
     hangs: Option<&'static str>,
     /// How long the question whether the owner may use the compute takes.
     thinks: std::time::Duration,
-    /// The engine is done with a run before it answers the start.
-    quick: bool,
+    /// The engine is done with a run before it answers the start, with this status.
+    quick: Option<&'static str>,
     /// The class the engine refuses to read a run with.
     unread: Option<&'static str>,
     /// The compute of every run is confirmed as stopped.
@@ -160,8 +160,9 @@ impl Work {
         if shop.silent {
             run.run_as = None;
         }
-        if shop.quick {
-            run.status = "SUCCEEDED".to_owned();
+        if let Some(status) = shop.quick {
+            run.status = status.to_owned();
+            run.datasets = vec![committed()];
         }
         if shop.lost {
             return Err(no_answer());

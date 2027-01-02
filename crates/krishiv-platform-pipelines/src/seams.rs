@@ -424,7 +424,7 @@ pub struct RunAsk {
 }
 
 /// One start of a compute. A later start of the same compute has a higher generation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Generation {
     /// The compute.
     pub compute_id: Uuid,
@@ -433,7 +433,7 @@ pub struct Generation {
 }
 
 /// One dataset in a run of the engine.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DatasetRun {
     /// Its name.
     pub name: String,
@@ -498,7 +498,7 @@ pub enum Found {
 }
 
 /// A run as the engine has it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EngineRun {
     /// The engine's id of it.
     pub run_id: String,
