@@ -4,7 +4,9 @@
 //! store.
 
 use std::error::Error;
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
@@ -17,8 +19,13 @@ use krishiv_platform_catalog::volumes::copy_worker::CopyError;
 use krishiv_platform_catalog::volumes::handles::{self, Cut, Handle, MAX_LIFETIME};
 use krishiv_platform_catalog::volumes::{commit_read, files};
 use krishiv_platform_ext::storage::folder::FolderBackend;
+use krishiv_platform_ext::storage::{
+    Copied, CopyRequest, KeyGrant, KeyMode, KeyRequest, ObjectEntry, ObjectStat, PartSpec, PartUrl,
+    Prefix, StorageBackend, StorageError, StoredPart, UploadedPart,
+};
 use krishiv_platform_store::clock::{Clock, SystemClock};
 use krishiv_platform_testkit::ManualClock;
+use tokio::sync::Notify;
 use uuid::Uuid;
 
 mod common;
@@ -351,5 +358,235 @@ async fn a_commit_and_a_delete_wake_the_loop() -> TestResult {
     assert!(!f.root.join("w/v/1/a").exists());
     drop(stop);
     tokio::time::timeout(Duration::from_secs(30), running).await??;
+    Ok(())
+}
+
+/// A folder store whose first copy runs apart from its caller, as a folder store's file work does, and waits for
+/// [`HeldCopy::go`]: it goes on when the future that asked for it is dropped.
+struct HeldCopy {
+    inner: Arc<FolderBackend>,
+    root: PathBuf,
+    first: AtomicBool,
+    held: Arc<Notify>,
+    go: Arc<Notify>,
+    /// What the held copy answered.
+    answered: Arc<Notify>,
+    expired: Arc<AtomicBool>,
+}
+
+impl HeldCopy {
+    fn new(folder: &Folder) -> Arc<Self> {
+        Arc::new(Self {
+            inner: Arc::new(FolderBackend::new(&folder.root)),
+            root: folder.root.clone(),
+            first: AtomicBool::new(true),
+            held: Arc::default(),
+            go: Arc::default(),
+            answered: Arc::default(),
+            expired: Arc::default(),
+        })
+    }
+
+    /// Lets the held copy go on, and says whether it was refused for its time.
+    async fn release(&self) -> bool {
+        self.go.notify_one();
+        self.answered.notified().await;
+        self.expired.load(Ordering::SeqCst)
+    }
+}
+
+impl StorageBackend for HeldCopy {
+    fn key_mode(&self) -> KeyMode {
+        self.inner.key_mode()
+    }
+    async fn cut_key(&self, request: &KeyRequest) -> Result<KeyGrant, StorageError> {
+        self.inner.cut_key(request).await
+    }
+    async fn list(&self, prefix: &Prefix) -> Result<Vec<ObjectEntry>, StorageError> {
+        self.inner.list(prefix).await
+    }
+    async fn read(&self, key: &Prefix, max: u64) -> Result<Vec<u8>, StorageError> {
+        self.inner.read(key, max).await
+    }
+    async fn stat(&self, key: &Prefix) -> Result<Option<ObjectStat>, StorageError> {
+        self.inner.stat(key).await
+    }
+    async fn sha256(&self, key: &Prefix, max: u64) -> Result<[u8; 32], StorageError> {
+        self.inner.sha256(key, max).await
+    }
+
+    async fn read_range(
+        &self,
+        key: &Prefix,
+        etag: &str,
+        offset: u64,
+        len: u64,
+    ) -> Result<Vec<u8>, StorageError> {
+        self.inner.read_range(key, etag, offset, len).await
+    }
+    async fn put_new(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        body: Vec<u8>,
+    ) -> Result<(), StorageError> {
+        self.inner.put_new(request, key, body).await
+    }
+    async fn delete(&self, key: &Prefix) -> Result<(), StorageError> {
+        self.inner.delete(key).await
+    }
+    async fn copy_with(&self, request: &CopyRequest) -> Result<Copied, StorageError> {
+        if !self.first.swap(false, Ordering::SeqCst) {
+            return self.inner.copy_with(request).await;
+        }
+        // The copy in flight has the source's bytes already: its object may be removed meanwhile.
+        let source = self.inner.read(&request.source, 1 << 20).await?;
+        let path = self.root.join(request.source.as_str());
+        let (inner, request) = (self.inner.clone(), request.clone());
+        let (held, go) = (self.held.clone(), self.go.clone());
+        let (answered, expired) = (self.answered.clone(), self.expired.clone());
+        let work = tokio::spawn(async move {
+            held.notify_one();
+            go.notified().await;
+            let back = std::fs::write(&path, source);
+            assert!(back.is_ok(), "{back:?}");
+            let got = inner.copy_with(&request).await;
+            expired.store(
+                matches!(got, Err(StorageError::Expired { .. })),
+                Ordering::SeqCst,
+            );
+            answered.notify_one();
+            got
+        });
+        work.await.unwrap_or_else(|_| {
+            Err(StorageError::Unsupported {
+                what: "a copy that panicked",
+                key: String::new(),
+            })
+        })
+    }
+    async fn start_upload(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+    ) -> Result<String, StorageError> {
+        self.inner.start_upload(request, key).await
+    }
+    async fn part_url(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        upload_id: &str,
+        part: &PartSpec,
+        expires_secs: u32,
+    ) -> Result<PartUrl, StorageError> {
+        self.inner
+            .part_url(request, key, upload_id, part, expires_secs)
+            .await
+    }
+    async fn put_part(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        upload_id: &str,
+        part: u16,
+        body: Vec<u8>,
+    ) -> Result<UploadedPart, StorageError> {
+        self.inner
+            .put_part(request, key, upload_id, part, body)
+            .await
+    }
+    async fn list_parts(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        upload_id: &str,
+    ) -> Result<Vec<StoredPart>, StorageError> {
+        self.inner.list_parts(request, key, upload_id).await
+    }
+    async fn complete_upload(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        upload_id: &str,
+        parts: &[UploadedPart],
+    ) -> Result<(), StorageError> {
+        self.inner
+            .complete_upload(request, key, upload_id, parts)
+            .await
+    }
+    async fn abort_upload(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        upload_id: &str,
+    ) -> Result<(), StorageError> {
+        self.inner.abort_upload(request, key, upload_id).await
+    }
+    fn etag_is_content_sha256(&self) -> bool {
+        self.inner.etag_is_content_sha256()
+    }
+}
+
+/// A loop over [`HeldCopy`] with the lease `lease`.
+async fn held_loop(
+    v: &Vol,
+    held: &Arc<HeldCopy>,
+    lease: SignedDuration,
+) -> Result<CopyLoop<HeldCopy>, Box<dyn Error>> {
+    let made = CopyLoop::new(
+        v.db.store.clone(),
+        Arc::new(SystemClock),
+        held.clone(),
+        keys()?,
+        Uuid::new_v4(),
+    )
+    .with_timing(lease, TICK);
+    made.start().await?;
+    Ok(made)
+}
+
+/// A run that is dropped leaves its copy running. The same bytes are saved again meanwhile (X, Y, X): the path has
+/// the `ETag` the late copy of Y names, and only the ended lease keeps Y off it.
+#[tokio::test]
+async fn the_copy_of_a_dropped_run_does_not_land() -> TestResult {
+    let (v, f) = (volume().await?, Folder::new());
+    let mut next = copy_loop(&v, &f, Arc::new(SystemClock)).await?;
+    v.save_at(&f, "a", b"X").await?;
+    next.pass().await?;
+    v.save_at(&f, "a", b"Y").await?;
+    let held = HeldCopy::new(&f);
+    let lease = SignedDuration::from_secs(1);
+    let mut first = held_loop(&v, &held, lease).await?;
+    tokio::select! {
+        pass = first.pass() => return Err(format!("the pass ended: {pass:?}").into()),
+        () = held.held.notified() => {}
+    }
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    assert_eq!(next.pass().await?.finished, 1);
+    v.save_at(&f, "a", b"X").await?;
+    assert_eq!(next.pass().await?.finished, 1);
+    assert!(held.release().await, "the late copy was not refused");
+    assert_eq!(at(&f, "a")?, b"X");
+    Ok(())
+}
+
+/// A pass that renews its lease moves the end of the copies it runs: one held past the first end still lands.
+#[tokio::test]
+async fn a_renewed_lease_lets_a_slow_copy_land() -> TestResult {
+    let (v, f) = (volume().await?, Folder::new());
+    v.save_at(&f, "a", b"X").await?;
+    let held = HeldCopy::new(&f);
+    let lease = SignedDuration::from_secs(1);
+    let mut first = held_loop(&v, &held, lease).await?;
+    let release = async {
+        held.held.notified().await;
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+        held.release().await
+    };
+    let (pass, expired) = tokio::join!(first.pass(), release);
+    assert!(!expired);
+    assert_eq!(pass?.finished, 1);
+    assert_eq!(at(&f, "a")?, b"X");
     Ok(())
 }

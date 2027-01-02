@@ -30,7 +30,7 @@
 
 use krishiv_platform_ext::storage::checksum::full_sha256_digest;
 use krishiv_platform_ext::storage::{
-    CopyRequest, ObjectStat, Prefix, StorageBackend, StorageError, TargetCondition,
+    CopyDeadline, CopyRequest, ObjectStat, Prefix, StorageBackend, StorageError, TargetCondition,
 };
 use krishiv_platform_store::outbox::{self, NewEvent};
 use krishiv_platform_store::{Store, StoreError, TenantTx};
@@ -268,6 +268,8 @@ struct Worker<'a, B> {
     backend: &'a B,
     keys: &'a CopyKeys,
     file_id: Uuid,
+    /// The end of the caller's lease: no write of a key is sent after it.
+    deadline: Option<&'a CopyDeadline>,
 }
 
 /// Moves the lowest `pending` version of `file_id` one step through the copy step (skip, or copy and record,
@@ -285,6 +287,23 @@ pub async fn copy_next<B: StorageBackend>(
     keys: &CopyKeys,
     file_id: Uuid,
 ) -> Result<Step, CopyError> {
+    copy_next_by(store, org_id, workspace_id, backend, keys, file_id, None).await
+}
+
+/// [`copy_next`] for a caller that holds a lease: no write of the store of objects starts once `deadline` has
+/// passed ([`StorageError::Expired`]).
+///
+/// # Errors
+/// As [`copy_next`].
+pub async fn copy_next_by<B: StorageBackend>(
+    store: &Store,
+    org_id: Uuid,
+    workspace_id: Uuid,
+    backend: &B,
+    keys: &CopyKeys,
+    file_id: Uuid,
+    deadline: Option<&CopyDeadline>,
+) -> Result<Step, CopyError> {
     let worker = Worker {
         store,
         org_id,
@@ -292,6 +311,7 @@ pub async fn copy_next<B: StorageBackend>(
         backend,
         keys,
         file_id,
+        deadline,
     };
     let mut tx = store.workspace(org_id, workspace_id).await?;
     let Some(version) = next_pending(&mut tx, file_id).await? else {
@@ -388,7 +408,10 @@ impl<B: StorageBackend> Worker<'_, B> {
         {
             return Ok(Step::Moved(version.seq));
         }
-        let removed = self.backend.delete_match(&path, etag).await?;
+        let removed = self
+            .backend
+            .delete_match_by(&path, etag, self.deadline)
+            .await?;
         self.deleted(version, false, removed).await
     }
 
@@ -423,6 +446,7 @@ impl<B: StorageBackend> Worker<'_, B> {
         let versions_key = self.versions_key(version, seq);
         let mut request = CopyRequest::new(path.clone(), Prefix::key(&versions_key)?);
         request.source_etag = Some(found.etag.clone());
+        request.deadline = self.deadline.cloned();
         match self.backend.copy_with(&request).await {
             Ok(_) | Err(StorageError::AlreadyExists { .. }) => {}
             Err(StorageError::SourceGone { .. } | StorageError::SourceChanged { .. }) => {
@@ -503,6 +527,7 @@ impl<B: StorageBackend> Worker<'_, B> {
                 .clone()
                 .map_or(TargetCondition::Absent, TargetCondition::Etag),
             metadata: vec![(COPY_MARK.to_owned(), self.keys.mark(&mark))],
+            deadline: self.deadline.cloned(),
         };
         for _ in 0..ABSENT_RACES {
             match self.backend.copy_with(&request).await {
@@ -769,6 +794,7 @@ impl<B: StorageBackend> Worker<'_, B> {
         let versions_key = self.versions_key(version, version.seq);
         let mut request = CopyRequest::new(staging.key.clone(), Prefix::key(&versions_key)?);
         request.source_etag = Some(staging.etag.to_owned());
+        request.deadline = self.deadline.cloned();
         match self.backend.copy_with(&request).await {
             Ok(_) | Err(StorageError::AlreadyExists { .. }) => {}
             Err(StorageError::SourceGone { .. }) => return self.source_gone(version).await,

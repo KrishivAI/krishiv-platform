@@ -73,6 +73,7 @@ impl<B: StorageBackend> Worker<'_, B> {
                 target: target.clone(),
                 target_condition: TargetCondition::Absent,
                 metadata: vec![(COPY_MARK.to_owned(), self.keys.mark(&mark))],
+                deadline: self.deadline.cloned(),
             };
             let copied = match self.backend.copy_with(&request).await {
                 Ok(copied) => Some(copied),
@@ -309,6 +310,7 @@ impl<B: StorageBackend> Worker<'_, B> {
         let mut request = CopyRequest::new(source_key.clone(), Prefix::key(&kept.key)?);
         request.source_version.clone_from(&moving.version_id);
         request.source_etag = Some(moving.etag.clone());
+        request.deadline = self.deadline.cloned();
         match self.backend.copy_with(&request).await {
             Ok(_) | Err(StorageError::AlreadyExists { .. }) => Ok(Some(kept)),
             Err(StorageError::SourceGone { .. } | StorageError::SourceChanged { .. }) => Ok(None),
@@ -391,7 +393,9 @@ impl<B: StorageBackend> Worker<'_, B> {
     ) -> Result<Step, CopyError> {
         let there = self.backend.stat(source_key).await?;
         if there.is_some_and(|found| found.etag == etag) {
-            self.backend.delete_match(source_key, etag).await?;
+            self.backend
+                .delete_match_by(source_key, etag, self.deadline)
+                .await?;
         }
         let mut tx = self.store.workspace(self.org_id, self.workspace_id).await?;
         // Its bytes went to `.versions/` when the new key was another writer's.

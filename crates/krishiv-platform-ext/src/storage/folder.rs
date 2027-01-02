@@ -41,6 +41,7 @@ use rustix::fs::{AtFlags, FileType, Mode, OFlags, RenameFlags};
 use rustix::io::Errno;
 use sha2::{Digest as _, Sha256};
 
+use super::CopyDeadline;
 use super::{
     Copied, CopyRequest, KeyGrant, KeyMode, KeyRequest, ObjectEntry, ObjectStat, PartSpec, PartUrl,
     Prefix, StorageBackend, StorageError, StoredPart, TargetCondition, UploadedPart, check_caller,
@@ -446,7 +447,12 @@ fn etag_of(dir: &impl std::os::fd::AsFd, name: &str) -> std::io::Result<Option<S
 /// step, so no write lands between the check and the removal), the object there is hashed, and it is unlinked when
 /// it is the named one, else renamed back without replacing anything. When a newer object took the name in
 /// between, the other one stays under the temporary name (the sweep takes it after a day), never removed.
-fn delete_match_blocking(root: &PathBuf, key: &Prefix, etag: &str) -> Result<bool, StorageError> {
+fn delete_match_blocking(
+    root: &PathBuf,
+    key: &Prefix,
+    etag: &str,
+    deadline: Option<&CopyDeadline>,
+) -> Result<bool, StorageError> {
     let (parts, name) = split(key);
     if name.starts_with(TEMP_PREFIX) {
         return Ok(false);
@@ -463,6 +469,9 @@ fn delete_match_blocking(root: &PathBuf, key: &Prefix, etag: &str) -> Result<boo
         Ok(Some(found)) if found == etag => {}
         Ok(_) => return Ok(false),
         Err(e) => return Err(io(key.as_str())(e)),
+    }
+    if let Some(deadline) = deadline {
+        deadline.check(key.as_str())?;
     }
     let tomb = temp_name();
     match rustix::fs::renameat_with(&dir, name, &dir, tomb.as_str(), RenameFlags::NOREPLACE) {
@@ -604,6 +613,7 @@ fn write_new(
     root: &PathBuf,
     target: &Prefix,
     condition: &TargetCondition,
+    deadline: Option<&CopyDeadline>,
     fill: impl FnOnce(&mut File) -> Result<(), StorageError>,
 ) -> Result<(), StorageError> {
     let (dst_parts, dst_name) = split(target);
@@ -629,7 +639,7 @@ fn write_new(
     let written = fill(&mut to)
         .and_then(|()| to.sync_all().map_err(io(key)))
         .map_err(Placed::Refused)
-        .and_then(|()| place(&dst_dir, &temp, dst_name, key, condition));
+        .and_then(|()| place(&dst_dir, &temp, dst_name, key, condition, deadline));
     let removed = match &written {
         // An object that is not ours to remove is under the temporary name: it is kept there (an outside write is not lost; the sweep takes it after a day).
         Err(Placed::Stranded(_)) => return written.map_err(Placed::into_error),
@@ -673,8 +683,16 @@ fn place(
     name: &str,
     key: &str,
     condition: &TargetCondition,
+    deadline: Option<&CopyDeadline>,
 ) -> Result<(), Placed> {
+    // Directly before the step that writes the name: a run that was dropped leaves this thread running.
+    let in_time = || {
+        deadline
+            .map_or(Ok(()), |d| d.check(key))
+            .map_err(Placed::Refused)
+    };
     let TargetCondition::Etag(expected) = condition else {
+        in_time()?;
         return rustix::fs::linkat(dir, temp, dir, name, AtFlags::empty()).map_err(|e| {
             Placed::Refused(match e {
                 Errno::EXIST => StorageError::AlreadyExists {
@@ -695,6 +713,9 @@ fn place(
     stop::at(stop::Point::Checked);
     // This call's own copy, to know it again on the way back: taken while only the temporary name has it.
     let ours = Seen::of(dir, temp).map_err(refused)?;
+    // Under the folder's lock, so no other copy comes between this and the exchange. Without `flock` on a folder a
+    // copy of another process can.
+    in_time()?;
     match rustix::fs::renameat_with(dir, temp, dir, name, RenameFlags::EXCHANGE) {
         Ok(()) => {}
         Err(Errno::NOENT) => return Err(Placed::Refused(changed())),
@@ -856,6 +877,7 @@ fn copy_blocking(
     source_etag: Option<&str>,
     target: &Prefix,
     condition: &TargetCondition,
+    deadline: Option<&CopyDeadline>,
 ) -> Result<String, StorageError> {
     let mut from = open_file(root, source)?.ok_or_else(|| StorageError::SourceGone {
         key: source.to_string(),
@@ -864,7 +886,7 @@ fn copy_blocking(
         return Err(not_regular(source));
     }
     let mut etag = String::new();
-    write_new(root, target, condition, |to| {
+    write_new(root, target, condition, deadline, |to| {
         let hashed = hash_into(&mut from, to).map_err(io(target.as_str()))?;
         etag = hashed.etag();
         match source_etag {
@@ -1109,7 +1131,7 @@ impl FolderBackend {
             let root = self.root.clone();
             let k = key.clone();
             blocking(key.as_str(), move || {
-                Ok(write_new(&root, &k, &TargetCondition::Absent, |to| {
+                Ok(write_new(&root, &k, &TargetCondition::Absent, None, |to| {
                     to.write_all(&body).map_err(io(k.as_str()))
                 }))
             })
@@ -1264,7 +1286,7 @@ impl StorageBackend for FolderBackend {
             let k = key.clone();
             // The outer error is the thread's own end, which does not say how far the write came.
             blocking(key.as_str(), move || {
-                Ok(write_new(&root, &k, &TargetCondition::Absent, |to| {
+                Ok(write_new(&root, &k, &TargetCondition::Absent, None, |to| {
                     to.write_all(&body).map_err(io(k.as_str()))
                 }))
             })
@@ -1296,12 +1318,22 @@ impl StorageBackend for FolderBackend {
 
     /// Removes the file only while it still holds `etag`: see `delete_match_blocking`; a replacement stays.
     async fn delete_match(&self, key: &Prefix, etag: &str) -> Result<bool, StorageError> {
+        self.delete_match_by(key, etag, None).await
+    }
+
+    async fn delete_match_by(
+        &self,
+        key: &Prefix,
+        etag: &str,
+        deadline: Option<&CopyDeadline>,
+    ) -> Result<bool, StorageError> {
         exact(key)?;
         let root = self.root.clone();
         let k = key.clone();
         let etag = etag.to_owned();
+        let deadline = deadline.cloned();
         blocking(key.as_str(), move || {
-            delete_match_blocking(&root, &k, &etag)
+            delete_match_blocking(&root, &k, &etag, deadline.as_ref())
         })
         .await
     }
@@ -1326,8 +1358,16 @@ impl StorageBackend for FolderBackend {
             request.source_etag.clone(),
             request.target_condition.clone(),
         );
+        let deadline = request.deadline.clone();
         let etag = blocking(target.as_str(), move || {
-            copy_blocking(&root, &s, judged.as_deref(), &t, &condition)
+            copy_blocking(
+                &root,
+                &s,
+                judged.as_deref(),
+                &t,
+                &condition,
+                deadline.as_ref(),
+            )
         })
         .await?;
         Ok(Copied {
@@ -1523,7 +1563,7 @@ mod tests {
             let expected =
                 hash_into(&mut expected.as_bytes(), std::io::sink()).map_err(io(name))?;
             let condition = TargetCondition::Etag(expected.etag());
-            copy_blocking(&self.root, &source, None, &self.target, &condition)
+            copy_blocking(&self.root, &source, None, &self.target, &condition, None)
         }
 
         fn x(&self) -> String {
@@ -1692,6 +1732,49 @@ mod tests {
     fn flocks(folder: &std::path::Path) -> bool {
         std::fs::File::open(folder)
             .is_ok_and(|f| rustix::fs::flock(&f, FlockOperation::NonBlockingLockExclusive).is_ok())
+    }
+
+    /// Once the caller's time has passed, nothing is written or removed: over an object, on a new key, and a
+    /// removal.
+    #[test]
+    fn nothing_is_written_past_the_deadline() -> Result<(), StorageError> {
+        use crate::storage::Moment;
+
+        let v = Volume::new()?;
+        let over = TargetCondition::Etag(
+            hash_into(&mut &b"last 14"[..], std::io::sink())
+                .map_err(io("hash"))?
+                .etag(),
+        );
+        let source = Prefix::key("o/a/w/b/v/v1/.staging/first")?;
+        let new = Prefix::key("o/a/w/b/v/v1/y")?;
+        let ended = CopyDeadline::new(Moment::now(), std::time::Duration::from_secs(60));
+        ended.end();
+        ended.renew(Moment::now(), std::time::Duration::from_secs(60));
+        let passed = CopyDeadline::new(Moment::now(), std::time::Duration::ZERO);
+        let expired = |e| matches!(e, Some(StorageError::Expired { .. }));
+        for deadline in [&ended, &passed] {
+            let got = copy_blocking(&v.root, &source, None, &v.target, &over, Some(deadline));
+            assert!(expired(got.err()));
+            let got = copy_blocking(
+                &v.root,
+                &source,
+                None,
+                &new,
+                &TargetCondition::Absent,
+                Some(deadline),
+            );
+            assert!(expired(got.err()));
+            let etag = hash_into(&mut &b"last 14"[..], std::io::sink())
+                .map_err(io("hash"))?
+                .etag();
+            let got = delete_match_blocking(&v.root, &v.target, &etag, Some(deadline));
+            assert!(expired(got.err()));
+        }
+        assert_eq!(v.x(), "last 14");
+        assert!(!v.folder().join("y").exists());
+        assert!(v.kept().is_empty());
+        Ok(())
     }
 
     /// With nothing newer, the outside write that came out of the exchange goes back and no file is left.

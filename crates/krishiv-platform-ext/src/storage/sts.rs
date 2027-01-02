@@ -14,6 +14,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 use std::time::Instant;
 
 use uuid::Uuid;
@@ -564,6 +565,10 @@ impl<T: S3Transport, R: KeyRecorder> StorageBackend for StsBackend<T, R> {
 
     async fn copy_with(&self, request: &CopyRequest) -> Result<Copied, StorageError> {
         self.store.copy(request).await
+    }
+
+    fn late_write_window(&self) -> Duration {
+        super::s3::COPY_WRITE_TIMEOUT
     }
 
     async fn start_upload(

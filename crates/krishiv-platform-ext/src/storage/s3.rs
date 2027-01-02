@@ -8,6 +8,7 @@
 //! under a root folder in the bucket. [`StaticBackend`] hands every compute the one configured key.
 
 use std::future::Future;
+use std::time::Duration;
 
 use super::read_url::{ReadUrl, read_url};
 use super::sigv4::{self, Credentials, HttpRequest, Method, Scope};
@@ -827,6 +828,29 @@ impl<T: S3Transport> S3Store<T> {
         })
     }
 
+    /// Sends the request that writes a copy's target: not after the request's deadline, and for at most
+    /// [`COPY_WRITE_TIMEOUT`]. An answer that did not come is [`StorageError::WriteUnknown`] or
+    /// [`StorageError::WriteTimeout`]: the store may hold the request and apply it later.
+    async fn send_write(
+        &self,
+        request: &CopyRequest,
+        http: HttpRequest,
+    ) -> Result<HttpResponse, StorageError> {
+        let key = request.target.as_str();
+        if let Some(deadline) = &request.deadline {
+            deadline.check(key)?;
+        }
+        tokio::time::timeout(COPY_WRITE_TIMEOUT, self.send(http, key))
+            .await
+            .map_err(|_| StorageError::WriteTimeout {
+                key: key.to_owned(),
+            })?
+            .map_err(|e| StorageError::WriteUnknown {
+                key: key.to_owned(),
+                source: Box::new(e),
+            })
+    }
+
     /// The target's destination condition as a header.
     fn condition(request: &CopyRequest) -> (String, String) {
         match &request.target_condition {
@@ -875,7 +899,7 @@ impl<T: S3Transport> S3Store<T> {
             EMPTY_SHA256_BASE64.to_owned(),
         ));
         http.headers.push(Self::condition(request));
-        let response = self.send(http, target.as_str()).await?;
+        let response = self.send_write(request, http).await?;
         let code = error_code(&response.body);
         match response.status {
             status if Self::is_condition_failed(request, status, &code) => {
@@ -1062,7 +1086,7 @@ impl<T: S3Transport> S3Store<T> {
             xml::escape(&part.etag)
         )
         .into_bytes();
-        let response = self.send(http, target.as_str()).await?;
+        let response = self.send_write(request, http).await?;
         let code = error_code(&response.body);
         match response.status {
             status if Self::is_condition_failed(request, status, &code) => {
@@ -1171,6 +1195,10 @@ fn copy_metadata(metadata: &[(String, String)]) -> Result<Vec<(String, String)>,
         })
         .collect()
 }
+
+/// The longest a store is waited for on the request that writes a copy's target. The request copies no bytes: the
+/// parts were copied before it.
+pub const COPY_WRITE_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The largest object one `UploadPartCopy` copies (5 GiB).
 pub const MAX_COPY_BYTES: u64 = 5 * 1024 * 1024 * 1024;
@@ -1364,6 +1392,10 @@ impl<T: S3Transport> StorageBackend for StaticBackend<T> {
 
     async fn copy_with(&self, request: &CopyRequest) -> Result<Copied, StorageError> {
         self.store.copy(request).await
+    }
+
+    fn late_write_window(&self) -> Duration {
+        COPY_WRITE_TIMEOUT
     }
 
     async fn start_upload(
