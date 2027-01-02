@@ -20,7 +20,7 @@
 //! **A reset of only the second step** (`:reset-second-step`) keeps the password, so its `reset` code asks for that
 //! password and does not change it ([`crate::person::reset_second_step`]); the full reset deletes the password, so
 //! its codes set a new one. Where nobody signs in with a password it cannot be asked for, so such a code answers the
-//! `404` there; a change of `sign_in.methods` uses it up ([`crate::invitation::void_second_step`]).
+//! `404` there; a change of `sign_in.methods` uses it up (`crate::invitation::void_second_step`).
 //!
 //! **Twice at once.** The password is hashed outside any transaction; then one transaction locks the
 //! person's row and the code's, in the order a new code does, and uses the code up. So of two requests with one code
