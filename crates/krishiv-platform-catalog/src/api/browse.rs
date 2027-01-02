@@ -447,6 +447,8 @@ pub(super) enum Stop {
         party: (String, PrincipalKind),
         /// The refused object's kind word ([`Refusal::kind`]).
         kind: &'static str,
+        /// The refused object, when it is not the one the request names.
+        on: Option<Uuid>,
     },
 }
 
@@ -466,6 +468,7 @@ impl Stop {
             policies: Vec::new(),
             party: (id.to_owned(), principal),
             kind: kind.word(),
+            on: None,
         }
     }
 
@@ -485,6 +488,7 @@ impl Stop {
             policies,
             party: (id.to_owned(), principal),
             kind: kind.word(),
+            on: None,
         }
     }
 }
@@ -978,6 +982,7 @@ impl BrowseRoutes {
                 policies,
                 party,
                 kind,
+                on,
             }) => {
                 Refusal {
                     org: caller.org_id,
@@ -987,7 +992,7 @@ impl BrowseRoutes {
                     policies: &policies,
                     party: &party,
                     kind,
-                    id: &id.to_string(),
+                    id: &on.unwrap_or(id).to_string(),
                     recorder,
                 }
                 .record(&self.store, self.clock.now())
@@ -1848,7 +1853,6 @@ where
                   ApiJson(body): ApiJson<CatalogCreate>| async move {
                 let caller = signed_in(caller).map_err(HttpError)?;
                 let workspace = workspace_of(&ws).map_err(HttpError)?;
-                let connection = body.connection.as_deref().and_then(|c| c.parse().ok());
                 apart(async move {
                     let write = writes::Write {
                         caller: &caller,
@@ -1859,17 +1863,8 @@ where
                         reservation: reservation.as_ref(),
                     };
                     let done = catalog.create_catalog(&write, body).await;
-                    // A refusal names the workspace it was refused in, or the connection it was refused on.
-                    let on = match (&done, connection) {
-                        (Err(Stop::Denied { kind, .. }), Some(id))
-                            if *kind == foreign::CONNECTION =>
-                        {
-                            ConnectionId::as_uuid(&id)
-                        }
-                        _ => workspace,
-                    };
                     catalog
-                        .answered(done, &caller, workspace, on, &recorder)
+                        .answered(done, &caller, workspace, workspace, &recorder)
                         .await
                 })
                 .await

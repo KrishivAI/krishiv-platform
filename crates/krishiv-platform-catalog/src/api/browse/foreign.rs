@@ -36,7 +36,7 @@ use crate::connections::store::{self as connections, ConnectionRow};
 use crate::context::store::Tenant;
 
 /// The kind word of a refusal on a connection.
-pub(super) const CONNECTION: &str = "connection";
+const CONNECTION: &str = "connection";
 
 /// The refusal of a caller who sees the catalog without `USE` on it: its database is not asked for them.
 pub(super) const NO_USE: &str = "You need `USE` on this catalog to read its database.";
@@ -109,7 +109,7 @@ pub(super) async fn register(
         Right::Hidden => return Err(no_connection().into()),
         Right::Denied => {
             let message = "You may not create a foreign catalog over this connection.";
-            return Err(not_over(write, rights.as_ref(), message));
+            return Err(not_over(write, rights.as_ref(), row.id, message));
         }
         Right::Allowed => {}
     }
@@ -121,7 +121,12 @@ pub(super) async fn register(
 }
 
 /// The refusal of a caller who may not put this foreign catalog over its connection.
-fn not_over(write: &Write<'_>, rights: &dyn TrashRights, message: &'static str) -> Stop {
+fn not_over(
+    write: &Write<'_>,
+    rights: &dyn TrashRights,
+    connection: Uuid,
+    message: &'static str,
+) -> Stop {
     let (id, principal) = rights.party();
     Stop::Denied {
         message,
@@ -130,6 +135,7 @@ fn not_over(write: &Write<'_>, rights: &dyn TrashRights, message: &'static str) 
         policies: Vec::new(),
         party: (id.to_owned(), principal),
         kind: CONNECTION,
+        on: Some(connection),
     }
 }
 
@@ -256,7 +262,7 @@ impl BrowseRoutes {
                 && rights.may_register(connection.id, connection.owner_id) != Right::Allowed
             {
                 let message = "You may not show more schemas of this connection.";
-                return Err(not_over(write, rights.as_ref(), message));
+                return Err(not_over(write, rights.as_ref(), connection.id, message));
             }
             check(self.gate.as_ref(), &connection, &next)?;
             if next.schemas != now.options.schemas {

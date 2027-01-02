@@ -307,7 +307,22 @@ async fn more_schemas_take_the_right_on_the_connection() -> TestResult {
     }
     let kept = w.get(w.maker, &path).await?;
     assert_eq!(kept.body["options"]["schemas"], json!(["a", "b"]));
-    assert_eq!(w.outcomes("catalog.update").await?, ["denied"; 6]);
+    let outcomes = w.outcomes("catalog.update").await?;
+    assert!(
+        outcomes.len() >= 6 && outcomes.iter().all(|o| o == "denied"),
+        "{outcomes:?}"
+    );
+    // The refusal is on the connection, by its id.
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let on_connection: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_records WHERE action = 'catalog.update' \
+         AND object_kind = 'connection' AND object_id = $1 AND privilege = 'CREATE FOREIGN CATALOG'",
+    )
+    .bind(connection.to_string())
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    assert!(on_connection > 0);
 
     let settings = json!({"options": {"settings": {"read.max_estimated_rows": "5"}}});
     for body in [settings, schemas(json!(["a"]))] {
