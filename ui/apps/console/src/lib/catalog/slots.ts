@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// Replication slots: what the last check of one means, and the tables of a setup script. The server sends the figures and
-// no alert, so the lines here are those of its own `slots/assess.rs`; a change there belongs here too.
+// Replication slots: what the last check of one means, and the tables of a setup script. The lines
+// of the figures are those of the server's `slots/assess.rs`; a change there belongs here too. Alerts that need more than
+// the figures come from the server.
 import { api, body } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 import { dataBytes } from "#lib/format.ts";
@@ -34,14 +35,16 @@ export const slotsQuery = (ws: string, con: string) => ({
   select: (all: Slot[]) => all.filter((s) => s.connection_id === con),
 });
 
-/** What is wrong with the log that a slot holds back, from its figures alone. */
+/** What is wrong with the log that a slot holds back. */
 export type Alert =
   | { kind: "lost"; tone: "err" }
   | { kind: "room"; tone: "err" | "warn"; bytes: number; seconds: number | undefined }
   | { kind: "no_limit"; tone: "err" | "warn"; bytes: number };
 
 export function alertOf(s: Slot): Alert | undefined {
-  if (s.wal_status === "lost") return { kind: "lost", tone: "err" };
+  // The server also finds that the slot itself is gone or cut off, which no figure says: in its state or as an alert.
+  if (s.state === "lost" || s.wal_status === "lost" || s.alerts?.some((a) => a.kind === "lost"))
+    return { kind: "lost", tone: "err" };
   const kept = s.retained_wal_bytes;
   const bound = s.wal_bound;
   if (bound == null) {
@@ -77,6 +80,38 @@ function alertText(a: Alert, locale: string): string {
   return m.roomLeftTime({ bytes, time: timeText(a.seconds) });
 }
 
+/** Why Krishiv lost control of a slot it made, and whether it goes on by itself. */
+function orphanText(s: Slot): string {
+  switch (s.orphan_cause) {
+    case "unreachable":
+      return m.orphanUnreachable();
+    case "in_use":
+      return m.orphanInUse();
+    case "check_refused":
+      return m.orphanDiffers();
+    case "not_ours":
+      return m.orphanNotOurs();
+    default:
+      return m.orphanOther({ cause: s.orphan_cause ?? s.state });
+  }
+}
+
+/** The server's alerts that the slot's own figures, read here, do not say already. */
+const FROM_FIGURES: readonly string[] = ["lost", "room_left", "unbounded", "unseen"];
+const reported = (s: Slot, when: (at: string) => string): string[] =>
+  (s.alerts ?? [])
+    .filter((a) => !FROM_FIGURES.includes(a.kind))
+    .map((a) =>
+      a.kind === "inactive" && a.since
+        ? m.inactive({ when: when(a.since) })
+        : a.kind === "not_created"
+          ? m.notCreated()
+          : m.alertOther({ kind: a.kind }),
+    );
+
+/** A slot that Krishiv made and could not drop: a person ends it. */
+export const orphaned = (s: Slot): boolean => s.origin !== "watched" && s.state === "orphaned";
+
 /**
  * A slot's row: its tone, and what is said of it, the worst first. A slot that was not just seen is never shown as well:
  * the row says when it was.
@@ -87,19 +122,26 @@ export function slotRow(
   locale: string,
   when: (at: string) => string,
 ): { tone: "err" | "warn" | undefined; says: string[] } {
-  const ours = s.origin === "watched" ? [] : [m.ours(), s.state];
-  const failed = s.last_check_error ? [m.checkFailed({ reason: s.last_check_error })] : [];
-  if (s.checked_at == null) return { tone: failed.length ? "warn" : undefined, says: [m.never(), ...failed, ...ours] };
   const alert = alertOf(s);
+  const lost = alert?.kind === "lost";
+  const left = orphaned(s);
+  // The state is that of Krishiv's own record, which can still say `active` of a slot that is gone.
+  const ours = s.origin === "watched" || left ? [] : [m.ours(), ...(lost ? [] : [s.state])];
+  const failed = s.last_check_error ? [m.checkFailed({ reason: s.last_check_error })] : [];
+  const told = [...(left ? [orphanText(s)] : []), ...reported(s, when)];
+  const warns = told.length || failed.length ? "warn" : undefined;
+  if (s.checked_at == null && !lost) return { tone: warns, says: [...told, m.never(), ...failed, ...ours] };
   const old = unseen(s, now);
-  const reader = s.active == null || alert?.kind === "lost" ? [] : [s.active ? m.reader() : m.noReader()];
+  const silent = lost || s.alerts?.some((a) => a.kind === "inactive");
+  const reader = s.active == null || silent ? [] : [s.active ? m.reader() : m.noReader()];
   const kept =
     alert || s.retained_wal_bytes == null ? [] : [m.kept({ bytes: dataBytes(s.retained_wal_bytes, locale) })];
   return {
-    tone: alert?.tone ?? (old ? "warn" : undefined),
+    tone: alert?.tone ?? (old ? "warn" : warns),
     says: [
       ...(alert ? [alertText(alert, locale)] : []),
-      ...(old ? [m.asOf({ when: when(s.checked_at) })] : []),
+      ...told,
+      ...(old && s.checked_at != null ? [m.asOf({ when: when(s.checked_at) })] : []),
       ...failed,
       ...reader,
       ...kept,

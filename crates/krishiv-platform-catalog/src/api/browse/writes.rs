@@ -602,7 +602,7 @@ fn absent_as(stop: Stop, field: &str, problem: &str) -> Stop {
 }
 
 /// A comment's rules: 4,000 characters at most and no U+0000.
-fn checked(text: &str) -> Result<(), ApiError> {
+pub(super) fn checked(text: &str) -> Result<(), ApiError> {
     if text.contains('\0') || text.chars().count() > MAX_COMMENT {
         return Err(refused(
             "comment",
@@ -612,7 +612,7 @@ fn checked(text: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
-fn version_of(row: &Row) -> Result<u64, ApiError> {
+pub(super) fn version_of(row: &Row) -> Result<u64, ApiError> {
     u64::try_from(row.version).map_err(|_| internal(Cause::new("a row's version is negative")))
 }
 

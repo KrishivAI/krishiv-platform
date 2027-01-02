@@ -24,6 +24,11 @@ pub trait NotebookFiles: Send + Sync {
         limit: usize,
     ) -> FilesFuture<'a, OpenedFile>;
 
+    /// Whether [`NotebookFiles::save`] can save anything. Where it cannot, every notebook is read-only.
+    fn saves(&self) -> bool {
+        true
+    }
+
     /// Saves the notebook if its current version still has the token `base` and the ticket's generation is still the
     /// person's hold, both decided where the version is written. Answers the new version's token.
     fn save<'a>(

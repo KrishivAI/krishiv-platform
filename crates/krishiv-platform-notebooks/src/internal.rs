@@ -11,7 +11,7 @@ use krishiv_platform_api::{
     ApiJson, ApiRouter, Audit, Caller, HttpError, Listener, Method, MountError, RouteEntry,
     store_error,
 };
-use krishiv_platform_types::{ApiError, ErrorCode, PlatformId, WorkspaceId};
+use krishiv_platform_types::{ApiError, ErrorCode, PlatformId, VolumeId, WorkspaceId};
 
 use crate::Notebooks;
 use crate::common::file_field;
@@ -88,8 +88,6 @@ impl Notebooks {
         request: &AuthorizeNotebookFile,
         recorder: Recorder,
     ) -> Result<NotebookFileRead, ApiError> {
-        // Reading is the only verb; another one stops compiling here until it has its own check.
-        let NotebookFileVerb::Read = request.verb;
         let file = file_field(&request.file_id)?;
         let presented = self.mint.verify(&request.ticket, self.clock.now())?;
         if presented.file != file {
@@ -117,17 +115,32 @@ impl Notebooks {
         let mut tx = self.tx(&caller, workspace).await?;
         let facts = self.file(&mut tx, &caller, workspace, file).await?;
         tx.commit().await.map_err(store_error)?;
-        let url = self
-            .contents
-            .read_url(
-                &caller,
-                workspace,
-                &facts,
-                URL_SECONDS,
-                &recorder.by(caller),
-            )
-            .await?;
-        Ok(NotebookFileRead { url })
+        // Another verb stops compiling here until it has its own rights check above.
+        let read = match request.verb {
+            NotebookFileVerb::Read => {
+                self.contents
+                    .read_url(
+                        &caller,
+                        workspace,
+                        &facts,
+                        URL_SECONDS,
+                        &recorder.by(caller),
+                    )
+                    .await?
+            }
+            NotebookFileVerb::Check => self.contents.current(&caller, workspace, &facts).await?,
+        };
+        Ok(NotebookFileRead {
+            url: read.url,
+            etag: read.etag,
+            volume: facts.volume_name,
+            volume_id: VolumeId::from_uuid(facts.volume).to_string(),
+            path: read.path,
+            size: read.size,
+            version: read.version,
+            modified_at: read.modified_at,
+            modified_by: read.modified_by,
+        })
     }
 }
 
