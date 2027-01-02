@@ -27,19 +27,15 @@
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/notebook.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
-  import { meQuery } from "#lib/session.ts";
   import { NotebookSaver, type NotebookSaveState } from "#lib/notebooks/autosave.ts";
   import {
     holderOf,
     openSession,
     readRelayNotebook,
     readSession,
-    readPresence,
-    releasePresence,
     requestTicket,
     saveRelayNotebook,
     switchCompute,
-    BEING_EDITED,
     CELL_RUNNING,
     clearOutputs,
     downloadWithMyOutputs,
@@ -103,7 +99,6 @@
   import PageHead from "#lib/ui/PageHead.svelte";
 
   const props: { ws: string; file: string } = $props();
-  const me = createQuery(() => meQuery());
   // Fixed for this page's life: a save or a release that ends after the person left is still this notebook's.
   const { ws, file } = untrack(() => ({ ws: props.ws, file: props.file }));
 
@@ -128,8 +123,6 @@
   let saver: NotebookSaver | undefined;
   let renewTimer: ReturnType<typeof setInterval> | undefined;
   let gone = false;
-  // Editing was given to an `open()` that has not taken it on, and it is this tab's to give back.
-  let pending = false;
 
   const editable = $derived(right === "edit" && nb !== undefined && nb.readOnly === undefined && !stoppedSaving());
   function stoppedSaving(): boolean {
@@ -420,54 +413,6 @@
     return a.ticket.ticket;
   }
 
-  /**
-   * The person holds editing already, so from another tab: a ticket only renews that hold, and this page must not
-   * give it back. Not known counts as held; a hold nobody renews lapses by itself.
-   */
-  async function heldByMe(): Promise<boolean> {
-    try {
-      const { holder } = await readPresence(ws, file);
-      return holder !== undefined && (me.data === undefined || holder.id === me.data.id);
-    } catch {
-      return true;
-    }
-  }
-
-  // The person's tabs and devices share one editing hold, so a release may take it from under another of them. That
-  // one asks for it again: this browser's tabs are told at once, and a save refused for it asks too.
-  const holdChannel = `krishiv.notebook.hold.${file}`;
-  const holds = new BroadcastChannel(holdChannel);
-  holds.onmessage = () => {
-    if (right === "edit" && !gone) renew("edit");
-  };
-  onDestroy(() => holds.close());
-
-  function release(): void {
-    void releasePresence(ws, file).then(() => {
-      // A channel of its own: the page's is closed by now when the person left.
-      const c = new BroadcastChannel(holdChannel);
-      c.postMessage(null);
-      c.close();
-    });
-  }
-
-  function giveBack(): void {
-    if (!pending) return;
-    pending = false;
-    release();
-  }
-
-  async function write(text: string, token: string): Promise<string> {
-    const put = (): Promise<string> => saveRelayNotebook(file, ticket, text, token);
-    return put().catch(async (e: unknown) => {
-      if (!isNamed(e, BEING_EDITED)) throw e;
-      // Once: refused again, or the ticket refused because someone else edits, and the page turns read-only.
-      // What they saved meanwhile is kept either way: the write names the version it read.
-      ticket = await ticketOf("edit");
-      return put();
-    });
-  }
-
   async function open(): Promise<void> {
     loading = true;
     openError = undefined;
@@ -475,21 +420,17 @@
     // A renewal of the read before would take editing again, also when this one fails.
     clearInterval(renewTimer);
     try {
-      // Read first, edit asked for after: a notebook that does not open is then never held against other people,
-      // and nothing has to be given back that another tab of the person holds.
+      // Read first, edit asked for after: a notebook that does not open is then never held against other people.
       ticket = await ticketOf("read");
       let doc = await readRelayNotebook(file, ticket);
-      // Left meanwhile: editing is not asked for, nothing would give it back.
+      // Left meanwhile: editing is not asked for.
       if (gone) return;
       // Nothing can be saved, so the page does not hold editing against other people.
       let r: TicketRight = "read";
       if (!doc.saving_unavailable) {
-        const elsewhere = right !== "edit" && (await heldByMe());
-        if (gone) return;
         try {
           ticket = await ticketOf("edit");
           r = "edit";
-          pending = !elsewhere;
         } catch (e) {
           holder = holderOf(e);
           // Someone else edits, or the person may only read: the page stays read-only.
@@ -498,8 +439,7 @@
         // Another editor may have saved and left since the first read: what is edited is read while editing is held.
         if (r === "edit" && !gone) doc = await readRelayNotebook(file, ticket);
       }
-      if (gone) return giveBack();
-      pending = false;
+      if (gone) return;
       right = r;
       meta = doc;
       py?.dispose();
@@ -530,7 +470,7 @@
         r === "edit" && nb.readOnly === undefined && doc.version_token !== undefined
           ? new NotebookSaver({
               write: async (text, token) => {
-                const t = await write(text, token);
+                const t = await saveRelayNotebook(file, ticket, text, token);
                 storedSaved = true;
                 return t;
               },
@@ -541,8 +481,6 @@
           : undefined;
       startRenewal(r);
     } catch (e) {
-      if (pending) right = "read"; // given back here, so leaving does not do it again
-      giveBack();
       openError = e;
     } finally {
       loading = false;
@@ -578,27 +516,25 @@
 
   function startRenewal(r: TicketRight): void {
     clearInterval(renewTimer);
-    renewTimer = setInterval(() => renew(r), TICKET_RENEW_MS);
-  }
-
-  function renew(r: TicketRight): void {
-    void ticketOf(r).then(
-      (t) => (ticket = t),
-      (e) => {
-        // Editing was taken over: the page turns read-only and says who (the saver stops at its next save too).
-        const h = holderOf(e);
-        if (h !== undefined && saveState.kind !== "taken-over") {
-          saver?.dispose();
-          saveState = { kind: "taken-over", holder: h };
-          right = "read";
-          void ticketOf("read").then(
-            (t) => (ticket = t),
-            () => {},
-          );
-          startRenewal("read");
-        }
-      },
-    );
+    renewTimer = setInterval(() => {
+      void ticketOf(r).then(
+        (t) => (ticket = t),
+        (e) => {
+          // Editing was taken over: the page turns read-only and says who (the saver stops at its next save too).
+          const h = holderOf(e);
+          if (h !== undefined && saveState.kind !== "taken-over") {
+            saver?.dispose();
+            saveState = { kind: "taken-over", holder: h };
+            right = "read";
+            void ticketOf("read").then(
+              (t) => (ticket = t),
+              () => {},
+            );
+            startRenewal("read");
+          }
+        },
+      );
+    }, TICKET_RENEW_MS);
   }
 
   untrack(() => void open());
@@ -823,16 +759,9 @@
     clearInterval(renewTimer);
     py?.dispose();
     const s = saver;
-    const editing = right === "edit";
-    // The page as "Back" may show it again holds nothing.
-    right = "read";
-    // A read still on its way must not keep others waiting: what it acquired goes back now.
-    if (editing) pending = false;
-    else giveBack();
-    void (s ? s.flush() : Promise.resolve()).finally(() => {
-      s?.dispose();
-      if (editing) release();
-    });
+    // Editing is not given back: the person's tabs and devices share the one hold, and a release from here would end
+    // the save of another of them. Nothing renews it from now on, so it lapses.
+    void (s ? s.flush() : Promise.resolve()).finally(() => s?.dispose());
   }
   onDestroy(() => leave());
 
