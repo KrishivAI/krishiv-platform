@@ -18,8 +18,9 @@ use krishiv_platform_computes::start::Outside;
 use krishiv_platform_computes::statement_api::{
     AgentCall, AgentQuery, CancelAnswer, Column, ENGINE_NOT_READ_ONLY, EngineFailure,
     EngineReattach, McpRefused, McpRows, McpStatement, NoAnswer, Page, PageLimits, PageRead,
-    Progress, Queried, READ_ONLY, ReadFor, RefusalRecord, RestsOn, ResultTypes, RunDecision,
-    StatementAccess, StatementApi, StatementEngine, Submission, Submitted, Target, run_read_only,
+    Progress, Queried, READ_ONLY, ReadFor, RefusalRecord, RefusedAgain, RestsOn, ResultTypes,
+    RunDecision, StatementAccess, StatementApi, StatementEngine, Submission, Submitted, Target,
+    run_read_only,
 };
 use krishiv_platform_computes::statements::{
     self, HeldOperation, NewStatement, OUTCOME_UNKNOWN, Origin, Owner, RUN_REFUSED, Reattach,
@@ -195,6 +196,8 @@ struct Access {
     slow: Mutex<Duration>,
     /// Who was to record a refusal, for each time it was asked.
     asked: Mutex<Vec<RefusalRecord>>,
+    /// The refusals recorded for a caller that did not come: reason and chain.
+    recorded: Mutex<Vec<(&'static str, Option<Value>)>>,
     rests: Rests,
 }
 
@@ -206,9 +209,13 @@ struct Rests {
 }
 
 impl Rests {
-    fn still(&self, rests: &RestsOn, record: RefusalRecord) -> Option<ApiError> {
+    fn still(&self, rests: &RestsOn, record: RefusalRecord) -> Option<RefusedAgain> {
         held(&self.asked).push((rests.clone(), record));
-        held(&self.ended).map(|code| ApiError::new(code, "ended"))
+        held(&self.ended).map(|code| RefusedAgain {
+            answer: ApiError::new(code, "ended"),
+            reason: "ended",
+            chain: None,
+        })
     }
 }
 
@@ -267,9 +274,20 @@ impl StatementAccess for Access {
         _compute_id: Uuid,
         rests: &'a RestsOn,
         record: RefusalRecord,
-    ) -> BoxFuture<'a, Result<Option<ApiError>, ApiError>> {
+    ) -> BoxFuture<'a, Result<Option<RefusedAgain>, ApiError>> {
         let ended = self.rests.still(rests, record);
         Box::pin(async move { Ok(ended) })
+    }
+
+    fn record_refusal<'a>(
+        &'a self,
+        _owner: &'a Owner,
+        _compute_id: Uuid,
+        reason: &'static str,
+        chain: Option<&'a Value>,
+    ) -> BoxFuture<'a, Result<(), ApiError>> {
+        held(&self.recorded).push((reason, chain.cloned()));
+        Box::pin(async { Ok(()) })
     }
 
     fn outside(&self, _org_id: Uuid) -> BoxFuture<'_, Result<Outside, ApiError>> {
@@ -316,6 +334,7 @@ impl World {
             decision: Mutex::new(RunDecision::Allowed { may_write: false }),
             slow: Mutex::default(),
             asked: Mutex::default(),
+            recorded: Mutex::default(),
             rests: Rests::default(),
         });
         let mut api = StatementApi::new(db.store.clone(), access.clone(), engine.clone(), clock);
@@ -1125,6 +1144,7 @@ async fn a_statement_that_may_not_run_any_more_when_the_compute_serves_did_not_r
         assert!(script.submitted.is_empty() && script.queried.is_empty());
         // The tool call's own record says so, so the decision writes none.
         assert_eq!(*held(&w.access.asked), [RefusalRecord::Caller], "{label}");
+        assert!(held(&w.access.recorded).is_empty(), "{label}");
     }
     Ok(())
 }
@@ -1168,35 +1188,59 @@ async fn an_agents_call_that_ended_while_the_compute_started_did_not_run() -> Te
     Ok(())
 }
 
-/// A client that hung up before its refusal: the call's record says cancelled, so the decision records the refusal.
+/// A client that hung up before it had its refusal: the call's record says cancelled, so the refusal is recorded as it
+/// was decided, though the right is back by then. The client goes while the rights are read, or with the refusal sent
+/// and not read.
 #[tokio::test]
-async fn a_refusal_that_no_client_waits_for_is_recorded_by_the_decision() -> TestResult {
-    let w = World::serving("mcp26", Vec::new()).await?;
-    w.access.now(RunDecision::Denied { chain: json!([]) });
-    *held(&w.access.slow) = Duration::from_millis(500);
-    let asked = async |times: usize| {
-        while held(&w.access.asked).len() < times {
-            tokio::time::sleep(Duration::from_millis(5)).await;
+async fn a_refusal_that_no_client_received_is_recorded_as_it_was_decided() -> TestResult {
+    let chain = json!([{"missing": "RUN"}]);
+    for (label, sent) in [("mcp26", false), ("mcp29", true)] {
+        let w = World::serving(label, Vec::new()).await?;
+        w.access.now(RunDecision::Denied {
+            chain: chain.clone(),
+        });
+        *held(&w.access.slow) = Duration::from_millis(500);
+        let asked = async {
+            while held(&w.access.asked).is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let mut call = Box::pin(w.run(w.statement(10, 1_000, AMPLE)));
+        tokio::select! {
+            answered = &mut call => {
+                return Err(format!("{label}: answered: {answered:?}").into());
+            }
+            () = asked => {}
         }
-    };
-    tokio::select! {
-        answered = w.run(w.statement(10, 1_000, AMPLE)) => {
-            return Err(format!("answered: {answered:?}").into());
+        w.access.now(RunDecision::Allowed { may_write: false });
+        if sent {
+            // The call is there and not polled: the answer waits in its channel.
+            w.closed().await?;
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            assert!(held(&w.access.recorded).is_empty(), "{label}");
         }
-        () = asked(1) => {}
+        drop(call);
+        let recorded = async {
+            while held(&w.access.recorded).is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        tokio::time::timeout(AMPLE, recorded).await?;
+        let (state, class, member) = w.closed().await?;
+        assert_eq!(
+            (state.as_str(), class.as_deref(), member),
+            ("failed", Some(RUN_REFUSED), None),
+            "{label}"
+        );
+        assert_eq!(
+            *held(&w.access.recorded),
+            [("permission_denied", Some(chain.clone()))],
+            "{label}"
+        );
+        assert_eq!(*held(&w.access.asked), [RefusalRecord::Caller], "{label}");
+        let script = w.engine.script();
+        assert!(script.submitted.is_empty() && script.queried.is_empty());
     }
-    tokio::time::timeout(AMPLE, asked(2)).await?;
-    assert_eq!(
-        *held(&w.access.asked),
-        [RefusalRecord::Caller, RefusalRecord::Decision]
-    );
-    let (state, class, member) = w.closed().await?;
-    assert_eq!(
-        (state.as_str(), class.as_deref(), member),
-        ("failed", Some(RUN_REFUSED), None)
-    );
-    let script = w.engine.script();
-    assert!(script.submitted.is_empty() && script.queried.is_empty());
     Ok(())
 }
 

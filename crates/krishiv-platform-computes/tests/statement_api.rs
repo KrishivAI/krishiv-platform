@@ -39,8 +39,8 @@ use krishiv_platform_computes::start::{Outside, ask_stop};
 use krishiv_platform_computes::statement_api::{
     self, CancelAnswer, Column, ConnectEngine, ConnectSessions, EngineFailure, KEEP_EVERY,
     NO_COLUMNS, NOT_FINISHED, NoAnswer, PAGE_GONE, Page, PageLimits, PageRead, Progress,
-    RefusalRecord, RestsOn, ResultTypes, RunDecision, START_GONE, StatementAccess, StatementApi,
-    StatementEngine, Submission, Submitted, TOO_LARGE, TYPE_NOT_SHOWN, Target,
+    RefusalRecord, RefusedAgain, RestsOn, ResultTypes, RunDecision, START_GONE, StatementAccess,
+    StatementApi, StatementEngine, Submission, Submitted, TOO_LARGE, TYPE_NOT_SHOWN, Target,
 };
 use krishiv_platform_computes::statements::{
     self, MEMBER_LOST, NOT_RUN, OUTCOME_UNKNOWN, Owner, RESUBMIT_WINDOW, RESULT_LIFE,
@@ -280,13 +280,24 @@ fn held<T>(of: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 #[derive(Default)]
 struct Rests {
     ended: Mutex<Option<ErrorCode>>,
+    /// The one token that ended; `None`: whatever a request rested on.
+    only: Mutex<Option<Uuid>>,
     asked: Mutex<Vec<(RestsOn, RefusalRecord)>>,
 }
 
 impl Rests {
-    fn still(&self, rests: &RestsOn, record: RefusalRecord) -> Option<ApiError> {
+    fn still(&self, rests: &RestsOn, record: RefusalRecord) -> Option<RefusedAgain> {
         held(&self.asked).push((rests.clone(), record));
-        held(&self.ended).map(|code| ApiError::new(code, "ended"))
+        if let Some(only) = *held(&self.only)
+            && rests.token != Some(CallerToken(TokenId::from_uuid(only)))
+        {
+            return None;
+        }
+        held(&self.ended).map(|code| RefusedAgain {
+            answer: ApiError::new(code, "ended"),
+            reason: "ended",
+            chain: None,
+        })
     }
 }
 
@@ -333,9 +344,19 @@ impl StatementAccess for Access {
         _compute_id: Uuid,
         rests: &'a RestsOn,
         record: RefusalRecord,
-    ) -> BoxFuture<'a, Result<Option<ApiError>, ApiError>> {
+    ) -> BoxFuture<'a, Result<Option<RefusedAgain>, ApiError>> {
         let ended = self.rests.still(rests, record);
         Box::pin(async move { Ok(ended) })
+    }
+
+    fn record_refusal<'a>(
+        &'a self,
+        _owner: &'a Owner,
+        _compute_id: Uuid,
+        _reason: &'static str,
+        _chain: Option<&'a Value>,
+    ) -> BoxFuture<'a, Result<(), ApiError>> {
+        Box::pin(async { Ok(()) })
     }
 
     fn record_hidden<'a>(
@@ -1719,6 +1740,54 @@ async fn a_statement_whose_token_ended_while_the_compute_started_did_not_run() -
         });
         let asked = held(&w.access.rests.asked).clone();
         assert_eq!(asked, Vec::from_iter(named), "{label}");
+    }
+    Ok(())
+}
+
+/// A repeat of the key that came with another token waits for the first request's task, so the statement rests on the
+/// first token alone, whichever of the two ended.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_repeats_token_does_not_decide_the_first_requests_statement() -> TestResult {
+    let (first, repeat) = (Uuid::from_u128(5), Uuid::from_u128(6));
+    for (label, ended, state) in [
+        ("stmtrepend", repeat, "running"),
+        ("stmtfirstend", first, "failed"),
+    ] {
+        let w = World::new(label).await?;
+        w.engine.script().progress = Some(Progress::Running);
+        let mut ids = Vec::new();
+        for token in [first, repeat] {
+            let request = Request::post(format!("/api/v1/w/{}/statements", w.ws()))
+                .header("x-test-org", w.key.org_id.to_string())
+                .header("x-test-principal", w.principal.to_string())
+                .header("x-test-token", token.to_string())
+                .header("idempotency-key", "k")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(select("SELECT 1").to_string()))?;
+            let response = w.app.clone().oneshot(request).await?;
+            assert_eq!(response.status(), StatusCode::OK, "{label}");
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX).await?;
+            ids.push(id_of(&serde_json::from_slice(&body)?)?);
+        }
+        assert_eq!(ids[0], ids[1], "{label}: one row");
+        *held(&w.access.rests.only) = Some(ended);
+        *held(&w.access.rests.ended) = Some(ErrorCode::Unauthenticated);
+        serving(&w).await?;
+        let body = w.state_until(&ids[0], |b| b["state"] == state).await?;
+        let asked: Vec<_> = {
+            let asked = held(&w.access.rests.asked);
+            asked.iter().map(|(rests, _)| rests.token).collect()
+        };
+        let named = Some(CallerToken(TokenId::from_uuid(first)));
+        assert_eq!(asked.first(), Some(&named), "{label}");
+        if state == "failed" {
+            assert_eq!(class_of(&body), Some(RUN_REFUSED), "{body}");
+            w.tasks_ended().await?;
+            assert!(w.engine.script().submitted.is_empty(), "{label}");
+            assert_eq!(held(&w.access.rests.asked).len(), 1, "{label}");
+        } else {
+            assert_eq!(w.engine.script().submitted.len(), 1, "{label}");
+        }
     }
     Ok(())
 }

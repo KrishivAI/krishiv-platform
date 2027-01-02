@@ -327,7 +327,7 @@ impl Work<'_> {
                     serde_json::json!([]),
                 )
             }
-            Err(NotRenewed::Refused(error)) => error,
+            Err(NotRenewed::Refused(refused)) => refused.answer,
             Err(NotRenewed::Unanswered(error)) => {
                 not_run(api, &self.owner, self.id, NotRun::NoMember).await;
                 error

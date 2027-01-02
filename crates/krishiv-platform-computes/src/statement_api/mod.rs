@@ -57,6 +57,7 @@ mod start_row;
 mod starts;
 mod task_output;
 mod task_sessions;
+mod turns;
 mod wire;
 
 use std::sync::Arc;
@@ -176,6 +177,17 @@ pub enum RefusalRecord {
     Caller,
 }
 
+/// A refusal of a statement or a load that waited for its compute.
+#[derive(Debug)]
+pub struct RefusedAgain {
+    /// The answer.
+    pub answer: ApiError,
+    /// Why, as its audit record says it.
+    pub reason: &'static str,
+    /// The access checker's chain, when it has one.
+    pub chain: Option<Value>,
+}
+
 /// What a statement or a load was allowed by besides its owner's `RUN`, as its request had it. All of it can end while
 /// the compute starts ([`StatementAccess::still_rests`]). The default names nothing, as for a signed-in person's query.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -256,7 +268,18 @@ pub trait StatementAccess: Send + Sync {
         compute_id: Uuid,
         rests: &'a RestsOn,
         record: RefusalRecord,
-    ) -> BoxFuture<'a, Result<Option<ApiError>, ApiError>>;
+    ) -> BoxFuture<'a, Result<Option<RefusedAgain>, ApiError>>;
+
+    /// Records a refusal of an agent's call that [`Self::run_again`] or [`Self::still_rests`] answered with
+    /// [`RefusalRecord::Caller`], when the caller did not come to record it: as it was decided then, with its `reason`
+    /// and `chain`, whatever holds by now. The record names the compute, so it is not for a load's volume.
+    fn record_refusal<'a>(
+        &'a self,
+        owner: &'a Owner,
+        compute_id: Uuid,
+        reason: &'static str,
+        chain: Option<&'a Value>,
+    ) -> BoxFuture<'a, Result<(), ApiError>>;
 
     /// The start gate's outside causes for the organization: the admin run state, the
     /// certificate, the operations workspace.
@@ -280,6 +303,8 @@ pub struct StatementApi {
     pub row_poll: Duration,
     /// The messages of the statements the engine refused; shared by the clones.
     refusals: Arc<refusals::Refusals>,
+    /// Which task takes a pending row to its submit; shared by the clones.
+    turns: Arc<turns::Turns>,
     /// The install's bounds and waits of the queue of starts; the defaults unless the mount sets them.
     pub admission: Admission,
     /// Counts the starts the full queue refused; its own registry unless the mount sets `serve`'s.
@@ -314,6 +339,7 @@ impl StatementApi {
             start_poll: START_POLL,
             row_poll: ROW_POLL,
             refusals: Arc::default(),
+            turns: Arc::default(),
             admission: Admission::default(),
             metrics: Arc::default(),
         }

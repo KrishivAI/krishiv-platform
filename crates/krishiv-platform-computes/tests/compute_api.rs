@@ -38,7 +38,7 @@ use krishiv_platform_computes::settings::{IdleRange, Limits, WorkspaceDefaults};
 use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_computes::start::{Outside, ask_stop};
 use krishiv_platform_computes::statement_api::{
-    ConnectEngine, ConnectSessions, KEEP_EVERY, RefusalRecord, RestsOn, RunDecision,
+    ConnectEngine, ConnectSessions, KEEP_EVERY, RefusalRecord, RefusedAgain, RestsOn, RunDecision,
     StatementAccess,
 };
 use krishiv_platform_engine_client::{AdminClient, fake, proto};
@@ -4556,8 +4556,18 @@ impl StatementAccess for NoRun {
         _compute_id: Uuid,
         _rests: &'a RestsOn,
         _record: RefusalRecord,
-    ) -> BoxFuture<'a, Result<Option<ApiError>, ApiError>> {
+    ) -> BoxFuture<'a, Result<Option<RefusedAgain>, ApiError>> {
         Box::pin(async { Ok(None) })
+    }
+
+    fn record_refusal<'a>(
+        &'a self,
+        _owner: &'a krishiv_platform_computes::statements::Owner,
+        _compute_id: Uuid,
+        _reason: &'static str,
+        _chain: Option<&'a Value>,
+    ) -> BoxFuture<'a, Result<(), ApiError>> {
+        Box::pin(async { Ok(()) })
     }
 
     fn record_hidden<'a>(
