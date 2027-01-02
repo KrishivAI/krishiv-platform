@@ -277,6 +277,25 @@ test.describe("Catalog explorer and object pages", () => {
     await expect(panel.getByRole("alert")).toHaveText("The query could not be cancelled and still runs. Try again.");
     await expect(panel.getByRole("button", { name: "Cancel" })).toBeEnabled();
     expect(runs(stubs)).toEqual([ASKED]);
+    // The run ends after all. While the next one is sent, the old failure is not said of it.
+    await page.route(
+      (url) => url.pathname === `${API}/statements/st-9`,
+      (route) => route.fulfill({ json: SAMPLE[`GET ${API}/statements/st-9`].json }),
+    );
+    await expect(panel.getByRole("table", { name: "Data" })).toBeVisible({ timeout: 10_000 });
+    const g = gate();
+    await page.route(
+      (url) => url.pathname === `${API}/statements`,
+      async (route) => {
+        await g.held;
+        return route.fallback();
+      },
+    );
+    await panel.getByRole("button", { name: "Read again" }).click();
+    await expect(panel.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    await expect(panel.getByRole("alert")).toHaveCount(0);
+    g.open();
+    await expect(panel.getByRole("table", { name: "Data" })).toBeVisible();
   });
 
   for (const admin of [true, false]) {

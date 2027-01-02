@@ -48,6 +48,7 @@ test("the note on the file is announced: its live region is there before the tex
   await page.goto("/w/acme/jobs/new?file=a.sql");
   const note = page.getByRole("status").filter({ hasText: "The statement is a copy of a.sql." });
   await expect(note).toBeVisible();
+  await expect(page.getByLabel("Statement 1")).toHaveValue("SELECT 1");
   const silent = await page.evaluate(() => (window as unknown as { silent: string[] }).silent);
   expect(silent.filter((t) => t.includes("a.sql"))).toEqual([]);
 });

@@ -168,7 +168,7 @@
         {t.sampleCancel()}
       </button>
     </div>
-    {#if notCancelled !== undefined && notCancelled === runId}
+    {#if !starting && notCancelled !== undefined && notCancelled === runId}
       <p class="s-note" role="alert">{t.sampleNotCancelled()}</p>
     {/if}
   {:else if stopped && ((confirm && lost) || (runId === undefined && !runError))}
