@@ -41,9 +41,10 @@ test("a two-task job with a daily schedule, its next run in its time zone", asyn
   await expect(page).toHaveURL(/\/w\/acme\/jobs\/new$/);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("New job");
   await fields(page, "Settings").getByLabel("Name", { exact: true }).fill("nightly_stats");
-  // It runs every day at 02:00 from the start, here in another time zone.
+  // It runs every day at 02:00 from the start. The next run follows the chosen time zone.
+  await expect(page.getByText("Next run:")).toHaveText("Next run: Sun, Nov 29, 02:00");
   await page.getByLabel("Time zone").selectOption("Asia/Kolkata");
-  await expect(page.getByText("Next run:")).toHaveText("Next run: Fri, Nov 27, 02:00 (Thu, Nov 26, 20:30 UTC)");
+  await expect(page.getByText("Next run:")).toHaveText("Next run: Sun, Nov 29, 02:00 (Sat, Nov 28, 20:30 UTC)");
 
   // The new step's name takes focus, and it runs after the last one.
   await page.getByRole("button", { name: "Add a step" }).click();
