@@ -27,6 +27,10 @@
   let open = $state(true);
   let loses = $state<"yes" | "maybe">();
   let copied = $state<boolean>();
+  let why: HTMLElement | undefined = $state();
+
+  // Copying is what there is to do; the window has no field to start in, and would start at its close button.
+  $effect(() => why?.closest("form")?.querySelector<HTMLElement>("footer .k-btn--primary")?.focus());
 
   onMount(() => {
     let gone = false;
@@ -59,7 +63,7 @@
     {#snippet other()}
       <button type="button" class="k-btn" onclick={() => onsignin(true)}>{m.signIn()}</button>
     {/snippet}
-    <p>{loses === "yes" ? m.lost() : m.maybeLost()}</p>
+    <p bind:this={why}>{loses === "yes" ? m.lost() : m.maybeLost()}</p>
     <p role="status">{copied === undefined ? "" : copied ? m.copied() : m.copyFailed()}</p>
   </FormDialog>
 {/if}

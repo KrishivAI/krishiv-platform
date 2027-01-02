@@ -56,7 +56,8 @@ test("with a provider only, the window says the text is lost, copies it, and sta
   await endSession(page, { password: false, passkey: false, oidc: OKTA });
   const out = windowOf(page);
   await expect(out).toContainText("It is lost when you sign in, so copy it first.");
-  await out.getByRole("button", { name: "Copy the query" }).click();
+  await expect(out.getByRole("button", { name: "Copy the query" })).toBeFocused();
+  await page.keyboard.press("Enter");
   await expect(out.getByRole("status")).toHaveText("Copied.");
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(TEXT);
   await out.getByRole("button", { name: "Sign in" }).click();
