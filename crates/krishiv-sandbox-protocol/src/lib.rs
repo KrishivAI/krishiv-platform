@@ -31,7 +31,7 @@ pub const MAX_VALUES: usize = 64 * 1024;
 
 pub use config::{
     AgentConfig, ConfigError, Endpoint, Landlock, SandboxCommand, SandboxLimits, SandboxUser,
-    check_argv, check_env,
+    check_argv, check_env, start_note,
 };
 pub use end_record::EndRecord;
 pub use endpoints::{Endpoints, EndpointsError, ServiceEndpoint, ServiceKind};
