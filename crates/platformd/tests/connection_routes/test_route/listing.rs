@@ -332,9 +332,9 @@ async fn a_connection_and_a_workspace_have_so_many_listings() -> TestResult {
     Ok(())
 }
 
-/// A listing that ends between a request's look in memory and its look for an open one answers that request.
-#[tokio::test]
-async fn a_listing_that_ends_meanwhile_is_not_read_again() -> TestResult {
+/// The answer of a request whose look for an open listing comes after the one it saw has ended with `report`. The
+/// workspace may begin no other then, and has none but the first.
+async fn meanwhile(report: Value) -> Result<Answer, Box<dyn Error>> {
     let b = bench().await?;
     let path = b.foreign(json!({})).await?;
     let (id, schemas) = (catalog_id(&path)?, format!("{path}/schemas"));
@@ -365,20 +365,33 @@ async fn a_listing_that_ends_meanwhile_is_not_read_again() -> TestResult {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         assert!(waiting, "the late request does not wait for the lock");
-        let told = b.report(task, json!({"instance": ONE, "schemas": database()}));
-        assert_eq!(told.await?, StatusCode::NO_CONTENT);
-        // The workspace may begin no other now.
+        assert_eq!(b.report(task, report).await?, StatusCode::NO_CONTENT);
         b.more_listings(id, "done", 19).await?;
         sqlx::query("COMMIT").execute(&mut held).await?;
         Ok::<_, Box<dyn Error>>(())
     };
     let (first, late, worked) = tokio::join!(b.w.get(b.w.maker, &schemas), late, work);
     worked?;
-    assert_eq!(first?.status, 200);
     let late = late?;
+    assert_eq!(first?.status, late.status, "{}", late.body);
+    assert_eq!(b.listings().await?, 20);
+    Ok(late)
+}
+
+/// A listing that ends between a request's look in memory and its look for an open one answers that request.
+#[tokio::test]
+async fn a_listing_that_ends_meanwhile_is_not_read_again() -> TestResult {
+    let late = meanwhile(json!({"instance": ONE, "schemas": database()})).await?;
     assert_eq!(late.status, 200, "{}", late.body);
     assert_eq!(names(&late).len(), 4);
-    assert_eq!(b.listings().await?, 20);
+    Ok(())
+}
+
+/// So does one that fails: the database is not signed in to again at once.
+#[tokio::test]
+async fn a_listing_that_fails_meanwhile_is_not_read_again() -> TestResult {
+    let late = meanwhile(json!({"instance": ONE, "reason": "auth_failed"})).await?;
+    assert_eq!(code(&late), (503, "unavailable"), "{}", late.body);
     Ok(())
 }
 
@@ -604,7 +617,8 @@ async fn a_failure_from_before_the_last_change_is_not_told() -> TestResult {
     let read = read?;
     assert_eq!(read.status, 409, "{}", read.body);
 
-    // The listing of what is there now waits already, and answers whoever asks again.
+    // No listing was begun that nobody waits for. Whoever asks again gets what is there now.
+    assert_eq!(b.listings().await?, 2);
     let after = b.serve(json!([{"name": "after", "tables": []}]));
     let (read, served) = tokio::join!(b.w.get(b.w.maker, &schemas), after);
     served?;

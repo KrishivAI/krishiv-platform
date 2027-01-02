@@ -397,11 +397,13 @@ impl std::fmt::Debug for Listings {
 /// What a listing is read from: the catalog's generation and its connection's version.
 type Source = (i64, i64);
 
-/// What a round of [`Listings::get`] came to. What is waited for has the source as it is now; the task itself may be
-/// one from before the connection changed.
+/// What a round of [`Listings::get`] came to.
 enum Asked {
     Here(Arc<Listing>),
-    Wait(Place, Source),
+    /// The task may be one from before the connection changed.
+    Wait(Place),
+    /// A look that begins nothing found no listing of the source as it is now.
+    Nothing(Source),
 }
 
 impl Listings {
@@ -506,19 +508,21 @@ impl Listings {
         // A second round when the catalog or its connection changed while the first one waited. A failure is told
         // only after another look: it may be that of a read from before the change.
         for _ in 0..2 {
-            let at = match self.ask(tenant, catalog, by).await? {
+            let at = match self.ask(tenant, catalog, Some(by)).await? {
                 Asked::Here(listing) => return Ok(listing),
-                Asked::Wait(at, _) => at,
+                Asked::Wait(at) => at,
+                Asked::Nothing(_) => break,
             };
             why = match timeout_at(until, self.ended(at)).await {
                 Ok(ended) => ended?,
                 Err(_) => return Err(failed("worker_lost")),
             };
         }
-        match self.ask(tenant, catalog, by).await? {
+        match self.ask(tenant, catalog, None).await? {
             Asked::Here(listing) => Ok(listing),
+            Asked::Wait(_) => Err(internal("a look at a listing began one".into())),
             // The failure of a read from before a change says nothing about what is there now.
-            Asked::Wait(_, now) => Err(why.filter(|(_, of)| *of == now).map_or_else(
+            Asked::Nothing(now) => Err(why.filter(|(_, of)| *of == now).map_or_else(
                 || {
                     ApiError::new(
                         ErrorCode::Conflict,
@@ -532,8 +536,13 @@ impl Listings {
         }
     }
 
-    /// Looks in memory, and otherwise finds or makes the task that everyone waits for.
-    async fn ask(&self, tenant: Tenant, catalog: Uuid, by: Uuid) -> Result<Asked, ApiError> {
+    /// Looks in memory, and otherwise finds or makes the task that everyone waits for. Without `by` it only looks.
+    async fn ask(
+        &self,
+        tenant: Tenant,
+        catalog: Uuid,
+        by: Option<Uuid>,
+    ) -> Result<Asked, ApiError> {
         let mut tx = tasks::begin(&self.store, tenant).await?;
         let row: Option<(Uuid, String, i64)> = sqlx::query_as(
             "SELECT connection_id, options::text, generation FROM catalogs WHERE org_id = $1 AND workspace_id = $2 \
@@ -565,6 +574,9 @@ impl Listings {
         if let Some(listing) = here() {
             return Ok(Asked::Here(listing));
         }
+        let Some(by) = by else {
+            return Ok(Asked::Nothing((generation, row.version)));
+        };
         let manifest = Manifest::of(&row.kind)
             .ok_or_else(|| internal("a connection has a kind that is none".into()))?;
         let (slot, secret) = manifest
@@ -603,12 +615,6 @@ impl Listings {
             secret_version,
             by,
         };
-        if let Some(failure) = lately(&mut tx, tenant, &task, catalog, generation)
-            .await
-            .map_err(db_failed)?
-        {
-            return Err(failed(&failure));
-        }
         tasks::count_alone(&mut tx, tenant, Kind::LISTING)
             .await
             .map_err(db_failed)?;
@@ -617,9 +623,15 @@ impl Listings {
             .map_err(db_failed)?;
         if open.is_none() {
             // One that was open may have ended since the first look. What it read is kept before it ends, so it is
-            // here by now.
+            // here by now, and so is its failure.
             if let Some(listing) = here() {
                 return Ok(Asked::Here(listing));
+            }
+            if let Some(failure) = lately(&mut tx, tenant, &task, catalog, generation)
+                .await
+                .map_err(db_failed)?
+            {
+                return Err(failed(&failure));
             }
             may_begin(&mut tx, tenant, connection).await?;
             tasks::insert(&mut tx, tenant, &task)
@@ -632,7 +644,7 @@ impl Listings {
         tasks::commit(tx).await?;
         // Without an open one, the one that was in the way ended just now.
         let id = open.unwrap_or(task.id);
-        Ok(Asked::Wait(Place { tenant, id }, (generation, row.version)))
+        Ok(Asked::Wait(Place { tenant, id }))
     }
 
     /// Waits until the task has ended, outside any transaction, and answers why it failed and what it read

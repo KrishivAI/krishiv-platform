@@ -25,7 +25,8 @@ use super::super::wire::{
 };
 use super::writes::{SYSTEM, Write};
 use super::{
-    BrowseRoutes, Level, Row, Stop, Who, apart, id_of, seen, signed_in, tagged, workspace_of,
+    BrowseRoutes, Denial, Level, Row, Stop, Who, apart, id_of, seen, signed_in, tagged,
+    workspace_of,
 };
 use crate::iceberg::store::table_by_id;
 use crate::maintenance::DEFAULT_KEEP_DAYS;
@@ -356,7 +357,7 @@ impl BrowseRoutes {
         let (mut tx, rights) = self.locked(write).await?;
         if !rights.admin() {
             let (id, principal) = rights.party();
-            return Err(Stop::Denied {
+            return Err(Stop::Denied(Box::new(Denial {
                 message: "Only an admin of the workspace changes its maintenance settings.",
                 action: write.action(),
                 privilege: "MANAGE",
@@ -364,7 +365,7 @@ impl BrowseRoutes {
                 party: (id.to_owned(), principal),
                 kind: "workspace",
                 on: None,
-            });
+            })));
         }
         let asked = Own::asked(body)?;
         // The row may not be there yet, so the lock is not on it.
