@@ -30,5 +30,7 @@ export const TABLE_LOADS_SERVED: boolean = true;
 /**
  * Live changes of a PostgreSQL source beyond its watched slots: `:cdc-check`, the drop and "handled" of an orphaned slot,
  * the streams of `/ingest/streams` with their re-sync, and the wizard that makes the pipeline that reads them.
+ * The server mounts these routes, but no worker signs in to a source yet and no run reads changes: a check answers 503 and
+ * no slot is dropped. Set this to `true` in the change that brings both.
  */
 export const LIVE_CHANGES_SERVED: boolean = false;

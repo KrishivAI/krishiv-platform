@@ -139,13 +139,17 @@ pub fn check(setup: &Setup, facts: &Facts) -> Report {
     };
     server(&mut report, setup, facts);
     room(&mut report, setup, facts);
-    publication(&mut report, setup, facts);
+    // A managed publication is made later and under a name of ours. One of the given name is somebody else's.
+    let published = facts
+        .publication
+        .filter(|_| setup.ownership == Ownership::Provided);
+    publication(&mut report, setup, published, facts.can_create);
     let mut unpublished = Vec::new();
     for (name, found) in setup.tables().iter().zip(&facts.tables) {
         table(
             &mut report,
             setup,
-            facts.publication,
+            published,
             name,
             *found,
             &mut unpublished,
@@ -279,9 +283,14 @@ fn room(report: &mut Report, setup: &Setup, facts: &Facts) {
     }
 }
 
-fn publication(report: &mut Report, setup: &Setup, facts: &Facts) {
+fn publication(
+    report: &mut Report,
+    setup: &Setup,
+    published: Option<PublicationFacts>,
+    can_create: bool,
+) {
     let provided = setup.ownership == Ownership::Provided;
-    let Some(found) = facts.publication else {
+    let Some(found) = published else {
         if provided {
             report.add(
                 Severity::Refuse,
@@ -292,7 +301,7 @@ fn publication(report: &mut Report, setup: &Setup, facts: &Facts) {
                 ),
                 "Run the setup script.",
             );
-        } else if !facts.can_create {
+        } else if !can_create {
             report.add(
                 Severity::Refuse,
                 Code::CannotCreatePublication,
@@ -400,7 +409,7 @@ fn table(
         }
         _ => {}
     }
-    if found.partly {
+    if found.partly && publication.is_some() {
         refuse(
             Code::PartlyPublished,
             "has a row filter or a column list in the publication, so its changes would not match the first copy.",
@@ -705,6 +714,30 @@ mod tests {
             published: false,
             ..TABLE
         })];
+        assert!(check(&managed()?, &facts).passes());
+        Ok(())
+    }
+
+    #[test]
+    fn a_managed_publication_is_not_judged_by_another_of_that_name() -> Result<(), Box<dyn Error>> {
+        let mut facts = good();
+        facts.publication = Some(PublicationFacts {
+            insert: false,
+            via_root: false,
+            ..PUBLICATION
+        });
+        facts.tables = vec![Some(TableFacts {
+            owned: true,
+            partitioned: true,
+            partly: true,
+            ..TABLE
+        })];
+        facts.can_create = false;
+        assert_eq!(
+            found(&check(&managed()?, &facts)),
+            [(Code::CannotCreatePublication, Severity::Refuse)]
+        );
+        facts.can_create = true;
         assert!(check(&managed()?, &facts).passes());
         Ok(())
     }

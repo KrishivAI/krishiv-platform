@@ -481,6 +481,9 @@ The answer is an operation. When it has succeeded, its `progress` says whether t
 `findings`. A finding of severity `refuse` has to be put right first; each says how. `add_tables` is the SQL that adds
 missing tables to the publication, or `null`.
 
+With `"publication": "managed"` Krishiv makes the publication itself, under its own name. `publication_name` is still
+required then, but the check does not look at a publication of that name.
+
 A source whose `max_slot_wal_keep_size` is `-1` sets no limit on the log that it keeps, so a pipeline that stops can fill
 its disk. The check refuses such a source unless you send `"allow_unbounded_wal": true`.
 

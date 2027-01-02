@@ -214,9 +214,10 @@ describe("the routes the console calls", () => {
     expect(FOREIGN_CATALOGS_SERVED).toBe("connection" in fields);
   });
 
-  it("open live changes exactly when the server answers all of it", () => {
+  it("open live changes only when the server answers all of it", () => {
     expect(LIVE_ROUTES.filter((c) => !called.has(c))).toEqual([]);
-    expect(LIVE_CHANGES_SERVED).toBe(LIVE_ROUTES.every((c) => served.has(c)));
+    // Not "exactly when": the routes are mounted before a worker signs in to a source (catalog/served.ts).
+    if (LIVE_CHANGES_SERVED) expect(LIVE_ROUTES.filter((c) => !served.has(c))).toEqual([]);
   });
 
   it("lead to Load data exactly when the server loads one", () => {
