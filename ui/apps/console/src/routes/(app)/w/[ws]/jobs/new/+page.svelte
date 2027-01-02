@@ -16,8 +16,9 @@
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
   import { definitionOf, emptyJobForm, type JobFormValues } from "#lib/jobs/form.ts";
-  import JobForm from "#lib/jobs/JobForm.svelte";
   import { jobKeys } from "#lib/jobs/keys.ts";
+  import Lazy from "#lib/states/Lazy.svelte";
+  import Loading from "#lib/states/Loading.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
 
   const ws = $derived(page.params.ws ?? "");
@@ -58,14 +59,18 @@
       <p role="alert" class="k-callout k-callout--warn">{frame.errorBody()}</p>
     {/await}
   {/if}
-  <JobForm
-    bind:values
-    {ws}
-    editing={false}
-    busy={create.isPending}
-    error={create.error}
-    onsubmit={() => create.mutateAsync($state.snapshot(values))}
-  >
-    {#snippet cancel()}<a class="k-btn" href={resolve("/(app)/w/[ws]/jobs", { ws })}>{em.cancelEdit()}</a>{/snippet}
-  </JobForm>
+  <Lazy load={() => import("#lib/jobs/JobForm.svelte")} loading={Loading}>
+    {#snippet children(JobForm)}
+      <JobForm
+        bind:values
+        {ws}
+        editing={false}
+        busy={create.isPending}
+        error={create.error}
+        onsubmit={() => create.mutateAsync($state.snapshot(values))}
+      >
+        {#snippet cancel()}<a class="k-btn" href={resolve("/(app)/w/[ws]/jobs", { ws })}>{em.cancelEdit()}</a>{/snippet}
+      </JobForm>
+    {/snippet}
+  </Lazy>
 </div>

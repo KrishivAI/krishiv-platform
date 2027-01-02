@@ -556,7 +556,7 @@ test("Versions lists the kept versions, opens one read-only and restores it over
   expect(relay.puts.map((p) => p.ifMatch)).toEqual(['"v1"']);
   expect(relay.restores).toEqual([
     {
-      path: "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/volumes/me.files/files/reports%2Flate%20devices.ipynb:restore",
+      path: "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/volumes/vol_notebooks/files/reports%2Flate%20devices.ipynb:restore",
       body: { version: "s9", if_version: "v2" },
     },
   ]);

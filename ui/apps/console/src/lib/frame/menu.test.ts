@@ -30,17 +30,17 @@ describe("the workspace menu", () => {
   });
   it("opens an entry of several pages on the first one the person may see, and leaves it out without any", () => {
     const activity = (ids: string[]) => shownMenu(ids, false).find((e) => e.id === "activity");
-    expect(activity(["queries", "alerts"])?.path).toBe("/queries");
+    expect(activity(["queries", "alerts"])?.path).toBe("/activity");
+    expect(activity(["queries"])?.path).toBe("/queries");
     expect(activity(["monitoring", "alerts"])?.path).toBe("/alerts");
     expect(activity(["monitoring", "alerts"])?.pages?.map((p) => p.id)).toEqual(["alerts", "monitoring"]);
     expect(activity(["home"])).toBeUndefined();
-    expect(shownMenu(["approvals"], false).map((e) => [e.id, e.path])).toEqual([["activity", "/approvals"]]);
   });
   it("gives everybody the requests under Activity, once they are served", () => {
     const find = (ids: string[], id: string, served = true) => shownMenu(ids, served).find((e) => e.id === id);
     expect(find(["home"], "activity")?.path).toBe("/access?tab=requests");
-    expect(find(["home", "queries"], "activity")?.path).toBe("/queries");
-    expect(find(["home", "approvals"], "activity")?.pages?.map((p) => p.id)).toEqual(["requests", "approvals"]);
+    expect(find(["home", "queries"], "activity")?.path).toBe("/activity");
+    expect(find(["home", "approvals"], "activity")?.pages?.map((p) => p.id)).toEqual(["requests"]);
     expect(find(["home", "access"], "admin")?.pages?.map((p) => p.id)).toEqual(["access"]);
     expect(find(["home"], "activity", false)).toBeUndefined();
     expect(find([], "activity")).toBeUndefined();
@@ -114,8 +114,9 @@ describe("entries without a page in this build", () => {
   const HIDDEN_UNTIL_SERVED = ["jobs", "pipelines"];
 
   it("are exactly the ones whose route is missing, and those the server cannot fill yet", () => {
-    // Requests are a tab of the Access page, and the settings' overview is there with any page it leads to.
-    for (const e of flatPages(WORKSPACE_MENU).filter((e) => e.id !== "requests" && e.id !== "admin")) {
+    // Requests are a tab of the Access page; everything together, the runs and the settings' overview follow other pages.
+    const derived = ["requests", "activity", "runs", "admin"];
+    for (const e of flatPages(WORKSPACE_MENU).filter((e) => !derived.includes(e.id))) {
       const page = e.path === "" || pages.has(e.path.split("/")[1] ?? "");
       expect(WORKSPACE_PAGES.has(e.id), e.id).toBe(page && !HIDDEN_UNTIL_SERVED.includes(e.id));
     }

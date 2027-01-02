@@ -737,6 +737,30 @@ async fn used_by_tells_a_hidden_node_from_a_missing_one_to_nobody() -> TestResul
 }
 
 #[tokio::test]
+async fn used_by_refuses_another_spelling_of_a_key_instead_of_finding_no_use() -> TestResult {
+    let w = world().await?;
+    let a = w.table("a", true).await?;
+    w.reads(w.view("v").await?, "table", a, &key(a)).await?;
+    let body = w.ok(w.boss, &format!("used-by?node={}", key(a))).await?;
+    assert_eq!(users(&body), ["main.sales.v"]);
+    assert_eq!(body["notice"], "There may be uses you cannot see.");
+
+    let missing = told(
+        w.get(w.boss, &format!("used-by?node={}", key(Uuid::new_v4())))
+            .await?,
+    );
+    for spelled in [
+        format!("table:{}", a.simple()),
+        format!("table:{}", a.to_string().to_uppercase()),
+        format!("table:{a}:x"),
+    ] {
+        let answer = told(w.get(w.boss, &format!("used-by?node={spelled}")).await?);
+        assert_eq!(answer, missing, "{spelled}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn used_by_answers_admins_for_a_dropped_node_that_lineage_names() -> TestResult {
     let w = world().await?;
     let gone = w.table("gone", true).await?;

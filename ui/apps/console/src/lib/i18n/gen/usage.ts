@@ -44,7 +44,8 @@ export const costHelp = (): string => msg("usage", "costHelp", "In the smallest 
 export const expected = (values: { amount: string | number }): string => msg("usage", "expected", "Expected cost this month: about {amount}", values);
 export const expectedTopic = (): string => msg("usage", "expectedTopic", "Expected cost");
 export const expectedHow = (values: { count: number }): string => plural("usage", "expectedHow", {"one":"The cost so far, and the cost of the last full day for each day left, at the rates set now.","other":"The cost so far, and the median daily cost of the last {count} days for each day left, at the rates set now. A day without use counts as 0."} as { other: string }, values);
-export const expectedNoRate = (values: { sizes: string | number }): string => msg("usage", "expectedNoRate", "The cost and the expected cost are not known, because these sizes have no rate: {sizes}.", values);
+export const costsMissing = (values: { sizes: string | number }): string => msg("usage", "costsMissing", "The cost and the expected cost are not known, because these sizes have no rate: {sizes}.", values);
+export const expectedNoRate = (values: { sizes: string | number }): string => msg("usage", "expectedNoRate", "The expected cost is not known, because these sizes have no rate: {sizes}.", values);
 export const ownOnly = (): string => msg("usage", "ownOnly", "Only your own use");
 export const usedBy = (): string => msg("usage", "usedBy", "Used by");
 export const byPerson = (): string => msg("usage", "byPerson", "person");

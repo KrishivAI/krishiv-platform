@@ -9,6 +9,7 @@
 //! ops_listen = "127.0.0.1:9461"                   # /livez, /readyz, /metrics
 //! platformd_socket = "/run/krishiv/internal.sock" # where the ticket keys are loaded from
 //! console_origin = "https://console.example.com"  # the only origin whose pages may save
+//! allow_http_storage = false                      # read notebooks over plain http (a test store only)
 //! max_connections = 1024                          # further clients wait
 //! header_timeout_ms = 10000                       # a request's head, and an idle connection
 //! request_deadline_ms = 120000                    # a request, its whole upload included
@@ -95,6 +96,9 @@ pub struct DataplaneConfig {
     pub platformd_socket: PathBuf,
     /// The console's origin, as a browser writes it.
     pub console_origin: String,
+    /// Whether the storage's URLs may be `http` ones (default no). For a store on a test install.
+    #[serde(default)]
+    pub allow_http_storage: bool,
     /// The connections open at once (default 1024). Further ones wait in the listener's queue.
     #[serde(default = "max_connections")]
     pub max_connections: usize,

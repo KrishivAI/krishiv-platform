@@ -92,4 +92,5 @@ export const deleteBody = (): string => msg("secrets", "deleteBody", "The value 
 export const deleteTyped = (values: { name: string | number }): string => msg("secrets", "deleteTyped", "Type {name} to confirm", values);
 export const deleteFailed = (values: { name: string | number; reason: string | number }): string => msg("secrets", "deleteFailed", "{name} was not deleted. {reason}", values);
 export const deleteLost = (values: { name: string | number }): string => msg("secrets", "deleteLost", "The answer did not arrive, so {name} may or may not be deleted. Look at the list before you try again.", values);
+export const deleteAbsent = (values: { name: string | number }): string => msg("secrets", "deleteAbsent", "Nothing was deleted now: {name} no longer exists, or you can no longer see it. To be sure that it is gone, ask its owner.", values);
 export const deleteChanged = (values: { name: string | number }): string => msg("secrets", "deleteChanged", "Someone else changed {name} in the meantime, so it was not deleted. The list now shows it as it is: look at it, then delete it again.", values);

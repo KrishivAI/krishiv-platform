@@ -42,6 +42,7 @@ pub mod repair;
 pub mod run_job_task;
 pub mod run_tasks;
 pub mod runs;
+pub mod sandbox_output;
 pub mod sandbox_task;
 pub mod scheduler;
 pub mod sql_task;
@@ -96,3 +97,6 @@ where
     let router = backfill::mount_backfills(router, jobs)?;
     logs::mount_logs(router, logs)
 }
+
+#[cfg(test)]
+mod tests;
