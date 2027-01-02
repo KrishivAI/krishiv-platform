@@ -460,15 +460,18 @@ async fn workspace_catalogs(
     Ok((name, catalogs))
 }
 
-/// Whether the platform holds open work on the member: an open statement, or one whose result was read in the last five
-/// minutes and has more pages; a task's open session; a pipeline's update or check; a client's session. A client that
+/// Whether the platform holds open work on the member: an open statement; one that ended in the last five minutes and
+/// whose result nobody has read yet (a read moves `updated_at` past `finished_at`; the calls left out read theirs before
+/// they end); one whose result was read in the last five minutes and has more pages; a task's open session; a pipeline's update or check; a client's session. A client that
 /// connects to the compute itself counts by its session's grant, and by a query of its own in the last ten minutes (its
 /// session keeps temporary views and settings between queries, and an engine may not ask for grants). A member of a
 /// run's own compute is always at work.
 const OPEN_WORK: &str = concat!(
     "SELECT EXISTS (SELECT 1 FROM console_statements WHERE member_id = $1 AND workspace_id = $2 AND ((",
     open_statement!(),
-    ") OR (state = 'succeeded' AND page_cursor IS NOT NULL AND updated_at > now() - interval '5 minutes'))) \
+    ") OR (state = 'succeeded' AND updated_at > now() - interval '5 minutes' \
+           AND (page_cursor IS NOT NULL \
+                OR (updated_at = finished_at AND origin NOT IN ('mcp', 'lineage', 'check', 'load')))))) \
      OR EXISTS (SELECT 1 FROM task_attempts WHERE engine_member_id = $1 AND workspace_id = $2 \
                 AND state = 'running' AND session_closed_at IS NULL) \
      OR EXISTS (SELECT 1 FROM updates u JOIN runs r \
