@@ -129,8 +129,11 @@ place where the client secret is stored; the console never asks for the secret i
 
 The platform refuses a change that would leave no admin able to sign in.
 
-After a change, people who are still setting up their sign-in start again with their link, or with a new one from an
-administrator. People who are fully signed in stay signed in.
+After a change, people who are still setting up their sign-in start again. People who are fully signed in stay signed in.
+
+- **Password and a second step**, or **Passkey only**: they use their link again, or a new one from an administrator when
+  the link is already used.
+- **Single sign-on only**: they sign in with the provider. Reset links do not work with this choice.
 
 ### Sessions and tokens
 
