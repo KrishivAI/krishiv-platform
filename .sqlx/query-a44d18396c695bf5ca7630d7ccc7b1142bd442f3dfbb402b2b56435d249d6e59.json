@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE console_statements SET page_cursor = $5, updated_at = to_timestamp($6::bigint / 1000000.0), result_read_at = to_timestamp($6::bigint / 1000000.0), expires_at = greatest(expires_at, to_timestamp($7::bigint / 1000000.0)), result_types = coalesce($8, result_types) WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND owner_principal = $4",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Int8",
+        "Int8",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a44d18396c695bf5ca7630d7ccc7b1142bd442f3dfbb402b2b56435d249d6e59"
+}

@@ -1037,8 +1037,8 @@ pub(crate) async fn reading(
 }
 
 /// A page was read: the next page's cursor (`None` after the last page), the result's types when this page read
-/// them (`None` keeps the stored ones), and the row lives [`RESULT_LIFE`] past `at` at least. `false` when the row
-/// is not the owner's.
+/// them (`None` keeps the stored ones), the time of the read, and the row lives [`RESULT_LIFE`] past `at` at least.
+/// `false` when the row is not the owner's.
 ///
 /// # Errors
 /// The database.
@@ -1054,6 +1054,7 @@ pub async fn page_read(
     let mut tx = store.workspace(owner.org_id, owner.workspace_id).await?;
     let done = sqlx::query!(
         "UPDATE console_statements SET page_cursor = $5, updated_at = to_timestamp($6::bigint / 1000000.0), \
+             result_read_at = to_timestamp($6::bigint / 1000000.0), \
              expires_at = greatest(expires_at, to_timestamp($7::bigint / 1000000.0)), \
              result_types = coalesce($8, result_types) \
          WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND owner_principal = $4",

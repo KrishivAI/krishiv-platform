@@ -858,27 +858,44 @@ mod tests {
         assert!(open(member).await?, "a running statement");
         assert!(!open(Uuid::new_v4()).await?, "another member");
         for (begin, end) in [
-            // The statement ends and nobody has read its result yet; then its only page is read.
+            // The statement ends and nobody has read its result yet, and the housekeeping asks about it; then its only
+            // page is read.
             (
-                "UPDATE console_statements SET state = 'succeeded', finished_at = now(), updated_at = now() \
-                 WHERE member_id = $1 AND org_id = $2 AND workspace_id = $3 AND owner_principal = $4",
-                "UPDATE console_statements SET updated_at = finished_at + interval '1 second' WHERE member_id = $1 \
+                "UPDATE console_statements SET state = 'succeeded', finished_at = now(), \
+                 updated_at = now() + interval '1 second' \
+                 WHERE member_id = $1 \
+                 AND org_id = $2 AND workspace_id = $3 AND owner_principal = $4",
+                "UPDATE console_statements SET result_read_at = now() \
+                 WHERE member_id = $1 \
                  AND org_id = $2 AND workspace_id = $3 AND owner_principal = $4",
             ),
-            // The same, and nobody reads it for more than five minutes.
+            // The same, and nobody reads it for more than five minutes, while the housekeeping goes on.
             (
-                "UPDATE console_statements SET finished_at = now(), updated_at = now() \
-                 WHERE member_id = $1 AND org_id = $2 AND workspace_id = $3 AND owner_principal = $4",
-                "UPDATE console_statements SET finished_at = now() - interval '6 minutes', \
-                 updated_at = now() - interval '6 minutes' \
-                 WHERE member_id = $1 AND org_id = $2 AND workspace_id = $3 AND owner_principal = $4",
+                "UPDATE console_statements SET finished_at = now(), result_read_at = NULL \
+                 WHERE member_id = $1 \
+                 AND org_id = $2 AND workspace_id = $3 AND owner_principal = $4",
+                "UPDATE console_statements SET finished_at = now() - interval '6 minutes', updated_at = now() \
+                 WHERE member_id = $1 \
+                 AND org_id = $2 AND workspace_id = $3 AND owner_principal = $4",
             ),
-            // The statement ends with pages left to read, then nobody reads them.
+            // A page was read long before the statement ended and more are left; then nobody reads them.
             (
-                "UPDATE console_statements SET state = 'succeeded', finished_at = now(), page_cursor = 'p', \
-                 updated_at = now() WHERE member_id = $1 AND org_id = $2 AND workspace_id = $3 \
-                 AND owner_principal = $4",
-                "UPDATE console_statements SET updated_at = now() - interval '6 minutes' WHERE member_id = $1 \
+                "UPDATE console_statements SET page_cursor = 'p', finished_at = now(), \
+                 result_read_at = now() - interval '6 minutes' \
+                 WHERE member_id = $1 \
+                 AND org_id = $2 AND workspace_id = $3 AND owner_principal = $4",
+                "UPDATE console_statements SET finished_at = now() - interval '6 minutes', updated_at = now() \
+                 WHERE member_id = $1 \
+                 AND org_id = $2 AND workspace_id = $3 AND owner_principal = $4",
+            ),
+            // A load's preview that nobody has read yet; an append has no rows to read.
+            (
+                "UPDATE console_statements SET origin = 'load', writes = false, page_cursor = NULL, \
+                 finished_at = now(), result_read_at = NULL \
+                 WHERE member_id = $1 \
+                 AND org_id = $2 AND workspace_id = $3 AND owner_principal = $4",
+                "UPDATE console_statements SET writes = true \
+                 WHERE member_id = $1 \
                  AND org_id = $2 AND workspace_id = $3 AND owner_principal = $4",
             ),
             (
@@ -898,6 +915,37 @@ mod tests {
             assert!(open(member).await?, "{begin}");
             set(end).await?;
             assert!(!open(member).await?, "{end}");
+        }
+        // The read of a page marks the row: with pages left it stays open work, after the last one it does not.
+        set("UPDATE console_statements SET origin = 'console', writes = false, finished_at = now(), \
+             result_read_at = NULL \
+             WHERE member_id = $1 AND org_id = $2 AND workspace_id = $3 AND owner_principal = $4")
+        .await?;
+        let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+        let id: Uuid = sqlx::query_scalar("SELECT id FROM console_statements WHERE member_id = $1")
+            .bind(member)
+            .fetch_one(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        let owner = krishiv_platform_computes::statements::Owner {
+            org_id: w.org,
+            workspace_id: w.ws,
+            principal: w.asha,
+        };
+        assert!(open(member).await?, "unread");
+        for (cursor, held) in [(Some("p"), true), (None, false)] {
+            let now = jiff::Timestamp::now();
+            let read = krishiv_platform_computes::statements::page_read(
+                &w.db.store,
+                &owner,
+                id,
+                cursor,
+                None,
+                now,
+            )
+            .await?;
+            assert!(read, "the owner's row");
+            assert_eq!(open(member).await?, held, "next page: {cursor:?}");
         }
         // A query of the console's own session is over with its statement; a direct client's session is not.
         set("INSERT INTO query_history (org_id, workspace_id, compute_id, session_id, query_id, ended_at, member_id, \
