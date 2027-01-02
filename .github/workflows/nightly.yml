@@ -75,9 +75,9 @@ jobs:
       - name: Build
         run: cargo nextest run --workspace --all-features --locked --run-ignored only --no-run
       - name: The tests of a real engine
-        # `NEEDS_NEWER` holds the tests of what the pinned engine cannot do yet: writes need 0.4.0. The pull request
-        # that raises the pin sets it to `none()`: an empty one is no filter. One test at a time: a test picks its
-        # engine's ports before the engine binds them. The counts keep both complete: a new or renamed test that they
+        # `NEEDS_NEWER` holds the tests of what the pinned engine cannot do yet: writes, job runs and the member id setting need
+        # 0.4.0. The pull request that raises the pin sets it to `none()`: an empty one is no filter. One test at a
+        # time: a test picks its engine's ports before the engine binds them. The counts keep both complete: a new or renamed test that they
         # do not name fails the job.
         env:
           REAL: >-
@@ -95,6 +95,10 @@ jobs:
             | test(/real_engine_tests::(history|job_loops|load_route|loads|metric_views|pipeline_checks|task_sessions|writes)::/)
             | test(/::only_the_writes_group_writes_and_only_through_the_workspace_s_catalog$/)
             | test(/::a_statement_that_may_write_writes_what_its_owner_s_grants_allow$/)
+            | test(=a_member_is_known_with_and_without_the_member_id_setting)
+            | test(/::s04_a_manual_run_succeeds_and_its_history_and_logs_are_readable$/)
+            | test(/::s05_a_failing_task_retries_then_a_repair_run_fixes_it$/)
+            | test(/::s06_a_job_that_keeps_failing_pauses_itself$/)
         run: |
           # A list that fails ends the step: behind a pipe it would count as no tests.
           list() {

@@ -307,7 +307,7 @@ async fn probed(
 }
 
 #[tokio::test]
-#[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE) and openssl"]
+#[ignore = "needs a krishiv binary of 0.4.0 or later (KRISHIV_PLATFORM_TEST_ENGINE) and openssl"]
 async fn a_member_is_known_with_and_without_the_member_id_setting() -> TestResult {
     let member = MemberId(Uuid::now_v7());
     let probe_of = |server: &Server| {

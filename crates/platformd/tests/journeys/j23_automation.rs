@@ -231,10 +231,9 @@ async fn s03_a_sql_job_with_a_cron_schedule_is_created_through_the_sdk() -> Step
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE)"]
+#[ignore = "needs a krishiv binary of 0.4.0 or later (KRISHIV_PLATFORM_TEST_ENGINE)"]
 async fn s04_a_manual_run_succeeds_and_its_history_and_logs_are_readable() -> Step {
     let install = Install::start_with_engine(21_530..=21_539).await?;
-    install.hidden_volumes().await?;
     let robot = Robot::new(&install).await?;
     let job = robot
         .create(&json!({ "tasks": [sql_task("load", "SELECT 40 + 2 AS answer", &[])] }))
@@ -286,7 +285,7 @@ async fn s04_a_manual_run_succeeds_and_its_history_and_logs_are_readable() -> St
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE)"]
+#[ignore = "needs a krishiv binary of 0.4.0 or later (KRISHIV_PLATFORM_TEST_ENGINE)"]
 async fn s05_a_failing_task_retries_then_a_repair_run_fixes_it() -> Step {
     let install = Install::start_with_engine(21_540..=21_549).await?;
     let robot = Robot::new(&install).await?;
@@ -335,7 +334,7 @@ async fn s05_a_failing_task_retries_then_a_repair_run_fixes_it() -> Step {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE)"]
+#[ignore = "needs a krishiv binary of 0.4.0 or later (KRISHIV_PLATFORM_TEST_ENGINE)"]
 async fn s06_a_job_that_keeps_failing_pauses_itself() -> Step {
     let install = Install::start_with_engine(21_550..=21_559).await?;
     let robot = Robot::new(&install).await?;
