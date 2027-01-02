@@ -1,0 +1,1 @@
+- Internal: `minimatch` 11.0.25 in the console's lint tools; the dated scanner exception for it is removed.
