@@ -18,6 +18,7 @@ use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteTable}
 use krishiv_platform_catalog::api::browse::{self, mount_browse};
 use krishiv_platform_catalog::connections::Connections;
 use krishiv_platform_catalog::connections::listing::Listings;
+use krishiv_platform_catalog::connections::rotation::RotatedSecrets;
 use krishiv_platform_catalog::connections::routes::{entries, mount_connections};
 use krishiv_platform_catalog::iceberg::commit::route::{CommitFacts, Commits, TableFiles};
 use krishiv_platform_catalog::iceberg::commit::swap::{Committer, Recheck, TxFuture};
@@ -57,6 +58,8 @@ struct World {
     secret: Uuid,
     /// Shared by every [`World::app`], as by all requests of one process.
     listings: Listings,
+    /// Without them no new password can be stored.
+    rotated: Option<Arc<dyn RotatedSecrets>>,
 }
 
 /// No table of this suite has a metadata file, so the browse routes ask for none.
@@ -169,6 +172,7 @@ async fn world() -> Result<World, Box<dyn Error>> {
         catalog,
         schema,
         secret: Uuid::nil(),
+        rotated: None,
     };
     w.secret = w.new_secret("pg").await?;
     Ok(w)
@@ -201,8 +205,11 @@ impl World {
         let objects = with_connections(with_catalog_objects(GrantRoutes::new(store.clone())));
         let browse =
             browse_routes(store.clone(), Arc::new(NoFiles)).with_listings(self.listings.clone());
-        let connections = Connections::new(store, Arc::new(ConnectionGrants));
         let router = mount_browse(router, &browse)?;
+        let mut connections = Connections::new(store, Arc::new(ConnectionGrants));
+        if let Some(secrets) = &self.rotated {
+            connections = connections.with_secrets(Arc::clone(secrets));
+        }
         Ok(
             mount_connections(mount_grants(router, &objects)?, &connections)?
                 .finish((), FrameConfig::default())?,
@@ -211,21 +218,26 @@ impl World {
 
     /// Returns once a transaction of this test's database waits for a lock another one holds.
     async fn until_one_waits(&self) -> TestResult {
+        self.until_waiting(1).await
+    }
+
+    /// Waits until this many transactions wait for a lock.
+    async fn until_waiting(&self, transactions: i64) -> TestResult {
         for _ in 0..3_000 {
             let mut tx = self.db.store.workspace(self.org, self.ws).await?;
-            let waits: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid \
-                                WHERE NOT l.granted AND a.datname = current_database())",
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT count(DISTINCT l.pid) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid \
+                                WHERE NOT l.granted AND a.datname = current_database()",
             )
             .fetch_one(&mut *tx)
             .await?;
             tx.rollback().await?;
-            if waits {
+            if waiting >= transactions {
                 return Ok(());
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        Err("no transaction waited for a lock".into())
+        Err("too few transactions waited for a lock".into())
     }
 
     async fn send(

@@ -306,9 +306,32 @@
       "AuthorizeNotebookFile": {
         "description": "`POST /internal/v1/notebook-files:authorize`.",
         "properties": {
+          "base_version": {
+            "description": "With `write`: the version token of the notebook the save changes.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "checksum_sha256": {
+            "description": "With `write`: the SHA-256 of those bytes, in base64.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "file_id": {
             "description": "The notebook's file.",
             "type": "string"
+          },
+          "size": {
+            "description": "With `write`: the bytes to be uploaded.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "ticket": {
             "description": "The person's ticket for the notebook, as the relay was given it.",
@@ -363,6 +386,29 @@
         "required": [
           "compute_id",
           "session_id"
+        ],
+        "type": "object"
+      },
+      "CommitNotebookFile": {
+        "description": "`POST /internal/v1/notebook-files:commit`.",
+        "properties": {
+          "file_id": {
+            "description": "The notebook's file.",
+            "type": "string"
+          },
+          "handle_id": {
+            "description": "The `handle_id` of the save.",
+            "type": "string"
+          },
+          "ticket": {
+            "description": "The person's `edit` ticket for the notebook.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_id",
+          "handle_id",
+          "ticket"
         ],
         "type": "object"
       },
@@ -494,6 +540,13 @@
           "instance": {
             "description": "The instance that has the task.",
             "type": "string"
+          },
+          "receipt": {
+            "description": "The `receipt` that came with the password. A test cannot pass without it; a failure needs none.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -528,6 +581,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "receipt": {
+            "description": "What the report of a test that passed, or of a listing with schemas, has to repeat: it shows that the task was\ndone with this answer.",
+            "type": "string"
+          },
           "statement_timeout_seconds": {
             "description": "The most seconds that one statement may take.",
             "format": "int64",
@@ -551,7 +608,8 @@
           "password",
           "tls",
           "statement_timeout_seconds",
-          "expires_in_seconds"
+          "expires_in_seconds",
+          "receipt"
         ],
         "type": "object"
       },
@@ -809,6 +867,13 @@
               "null"
             ]
           },
+          "receipt": {
+            "description": "The `receipt` that came with the password. A listing cannot have schemas without it; a failure needs none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "schemas": {
             "description": "The schemas. Exactly one of this and `reason` is there.",
             "items": {
@@ -829,6 +894,32 @@
         },
         "required": [
           "instance"
+        ],
+        "type": "object"
+      },
+      "NotebookFileAnswer": {
+        "description": "What `notebook-files:authorize` answers: by the verb asked.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/NotebookFileRead",
+            "description": "For `read`."
+          },
+          {
+            "$ref": "#/components/schemas/NotebookFileWrite",
+            "description": "For `write`."
+          }
+        ]
+      },
+      "NotebookFileCommitted": {
+        "description": "The saved notebook's new version.",
+        "properties": {
+          "version": {
+            "description": "The token the next save names as its base.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version"
         ],
         "type": "object"
       },
@@ -901,10 +992,46 @@
         "description": "What the relay asks to do with a notebook's bytes.",
         "enum": [
           "read",
+          "write",
           "check"
         ],
         "type": "string",
         "x-krishiv-open": true
+      },
+      "NotebookFileWrite": {
+        "description": "Where a save's bytes are uploaded.",
+        "properties": {
+          "handle_id": {
+            "description": "Names this save to `notebook-files:commit`.",
+            "type": "string"
+          },
+          "headers": {
+            "description": "The headers the `PUT` must carry, as name and value.",
+            "items": {
+              "items": false,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "url": {
+            "description": "`PUT` the bytes to it with no credentials, once. Anyone who has it can use it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "headers",
+          "handle_id"
+        ],
+        "type": "object"
       },
       "NotebookTicketKeys": {
         "description": "The keys notebook tickets verify against (RFC 7517).",
@@ -1975,7 +2102,7 @@
                 }
               }
             },
-            "description": "The test passed, but its secret was never given out.",
+            "description": "The test passed, but the report does not have the receipt that came with its secret.",
             "headers": {
               "X-Request-Id": {
                 "description": "The request's support id.",
@@ -2078,7 +2205,7 @@
             }
           },
           "409": {
-            "description": "The listing has schemas, but its secret was never given out.",
+            "description": "The listing has schemas, but the report does not have the receipt that came with its secret.",
             "headers": {
               "X-Request-Id": {
                 "description": "The request's support id.",
@@ -2650,11 +2777,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/NotebookFileRead"
+                  "$ref": "#/components/schemas/NotebookFileAnswer"
                 }
               }
             },
-            "description": "Where to read the notebook, for 5 minutes.",
+            "description": "Where to read the notebook (`read`), or where to upload it (`write`).",
             "headers": {
               "X-Request-Id": {
                 "description": "The request's support id.",
@@ -2685,7 +2812,70 @@
             }
           }
         },
-        "summary": "A short-lived URL of one notebook's bytes, for the person whose ticket the relay holds.",
+        "summary": "A short-lived URL to read one notebook's bytes, or to upload a save of it, for the person whose ticket the relay holds.",
+        "x-krishiv-callers": {
+          "kinds": [
+            "program:krishiv-dataplane:relay",
+            "program:platformd:platform-mcp"
+          ],
+          "object": "checked by the handler: the notebook of the ticket, for the ticket's person"
+        }
+      }
+    },
+    "/internal/v1/notebook-files:commit": {
+      "post": {
+        "operationId": "commit_notebook_file",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommitNotebookFile"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotebookFileCommitted"
+                }
+              }
+            },
+            "description": "The new version.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Makes an uploaded save the notebook's current version.",
         "x-krishiv-callers": {
           "kinds": [
             "program:krishiv-dataplane:relay",

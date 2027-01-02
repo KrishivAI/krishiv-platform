@@ -2859,6 +2859,8 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
         return FAILURE_CAUSES;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/home":
         return HOME;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/alert-events":
+        return { items: [] };
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries":
         return queryList(url.searchParams);
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_wait1":

@@ -269,6 +269,7 @@ impl Connections {
             slot,
             secret,
             secret_version,
+            rotates: false,
             by: caller.principal_id,
         };
         tasks::insert(tx, tenant, &task).await.map_err(db_failed)?;

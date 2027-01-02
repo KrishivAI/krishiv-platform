@@ -1219,7 +1219,7 @@ mod tests {
                     foreign.map(|all| all.into_iter().map(str::to_owned).collect::<Vec<_>>())
                 ),
                 (Err(ServeError::Config(e)), Err(name)) => assert!(e.contains(name), "{e}"),
-                (_, foreign) => return Err(format!("another outcome than {foreign:?}").into()),
+                (_, foreign) => return Err(format!("another outcome than {foreign:?}")),
             }
         }
         on.push((LOCAL_ENGINE_PIPELINES, "1"));

@@ -6,7 +6,7 @@
   import { dataBytes } from "#lib/format.ts";
   import * as m from "#lib/i18n/gen/pipelines-slots.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
-  import { slotKey, type PlannedSlot } from "./slots.ts";
+  import { publicationText, slotKey, type PlannedSlot } from "./slots.ts";
 
   let {
     slots,
@@ -23,14 +23,13 @@
     return more > 0 ? m.tablesMore({ tables: named, count: more }) : m.tables({ tables: named });
   }
   function lines(s: PlannedSlot): string[] {
-    const { publication } = s;
-    const managed = s.publication_mode === "managed";
-    if (s.action === "drop") return [...(managed ? [m.managedDrop({ publication })] : []), m.dropLoses()];
+    const publication = publicationText(s) ?? [];
+    if (s.action === "drop") return [publication, m.dropLoses()].flat();
     return [
       ...(s.tables.length > 0 ? [tablesText(s)] : []),
-      managed ? m.managed({ publication }) : m.provided({ publication }),
+      publication,
       s.wal_limit_bytes == null ? m.noLimit() : m.limit({ bytes: dataBytes(s.wal_limit_bytes, locale()) }),
-    ];
+    ].flat();
   }
 </script>
 

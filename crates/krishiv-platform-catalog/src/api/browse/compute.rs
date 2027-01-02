@@ -32,7 +32,7 @@ use super::super::refusal::Refusal;
 use super::super::wire::SecurableKind;
 use super::database::{ByName, Database, READ_TABLE};
 use super::foreign::Stored;
-use super::{BrowseRoutes, Need, PageQuery, Stop, unrecorded};
+use super::{BrowseRoutes, Denial, Need, PageQuery, Stop, unrecorded};
 use crate::Name;
 use crate::connections::external::ConnectionSecrets;
 use crate::connections::listing::{ListedKind, ListedSchema};
@@ -314,7 +314,7 @@ impl ForeignReads {
             return Ok(());
         }
         let (id, kind) = database.rights.party();
-        Err(Stop::Denied {
+        Err(Stop::Denied(Box::new(Denial {
             message: "A row filter or a column mask applies to your reads of this catalog, and a table that is read \
                       in place cannot apply it.",
             action: READ_TABLE,
@@ -323,28 +323,20 @@ impl ForeignReads {
             party: (id.to_owned(), kind),
             kind: SecurableKind::Table.word(),
             on: None,
-        })
+        })))
     }
 
     /// The answer to `stop`, whose refusal on `object` is in the audit log first.
     async fn refused(&self, who: &Who, recorder: &Recorder, object: &str, stop: Stop) -> Refused {
-        if let Stop::Denied {
-            action,
-            privilege,
-            policies,
-            party,
-            kind,
-            ..
-        } = &stop
-        {
+        if let Stop::Denied(denial) = &stop {
             let recorded = Refusal {
                 org: who.caller.org_id,
                 workspace: who.reader.workspace,
-                action,
-                privilege: Some(privilege),
-                policies,
-                party,
-                kind,
+                action: denial.action,
+                privilege: Some(denial.privilege),
+                policies: &denial.policies,
+                party: &denial.party,
+                kind: denial.kind,
                 id: object,
                 recorder,
             }

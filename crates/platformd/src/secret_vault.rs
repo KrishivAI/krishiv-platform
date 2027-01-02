@@ -97,7 +97,7 @@ fn bound(asked: &Asked) -> Result<Binding, VaultError> {
     }
 }
 
-fn failed(error: SecretError) -> VaultError {
+pub(crate) fn failed(error: SecretError) -> VaultError {
     match error {
         SecretError::KeyUnavailable(_) => {
             VaultError::Unavailable(Cause::new("the organization's root key is unavailable"))

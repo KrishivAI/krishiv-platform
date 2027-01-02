@@ -99,6 +99,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("refresh_catalog", [404, 400, 404, 400]),
     ("rename_object", [404, 404, 404, 412]),
     ("restore_file", [404, 404, 404, 404]),
+    ("rotate_connection", [404, 404, 404, 404]),
     // This install has no root key, so no secret gets a value here.
     ("rotate_secret", [404, 404, 404, 503]),
     ("search_names", [200, 200, 404, 200]),
@@ -270,6 +271,7 @@ fn body(w: &World, operation: &str) -> Option<Value> {
             "options": {"host": "db.example.com", "database": "shop", "user": "reader"},
             "secret_refs": {"password": "main.sales.pg"},
         }),
+        "rotate_connection" => json!({"value": "walked"}),
         "update_connection" | "update_storage_credential" | "update_external_location" => {
             json!({"name": "renamed"})
         }

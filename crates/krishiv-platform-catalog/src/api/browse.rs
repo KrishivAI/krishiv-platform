@@ -442,18 +442,21 @@ struct ListRequest {
 /// Why a request stopped: an answer, or a refusal of a caller who sees the object, which is recorded.
 pub(super) enum Stop {
     Answer(HttpError),
-    Denied {
-        message: &'static str,
-        action: &'static str,
-        privilege: &'static str,
-        /// The policies that made it, when the caller has the right.
-        policies: Vec<Uuid>,
-        party: (String, PrincipalKind),
-        /// The refused object's kind word ([`Refusal::kind`]).
-        kind: &'static str,
-        /// The refused object, when it is not the one the request names.
-        on: Option<Uuid>,
-    },
+    Denied(Box<Denial>),
+}
+
+/// A refusal that is recorded, and what its answer says.
+pub(super) struct Denial {
+    message: &'static str,
+    action: &'static str,
+    privilege: &'static str,
+    /// The policies that made it, when the caller has the right.
+    policies: Vec<Uuid>,
+    party: (String, PrincipalKind),
+    /// The refused object's kind word ([`Refusal::kind`]).
+    kind: &'static str,
+    /// The refused object, when it is not the one the request names.
+    on: Option<Uuid>,
 }
 
 impl Stop {
@@ -465,7 +468,7 @@ impl Stop {
         message: &'static str,
     ) -> Self {
         let (id, principal) = rights.party();
-        Self::Denied {
+        Self::Denied(Box::new(Denial {
             message,
             action,
             privilege,
@@ -473,7 +476,7 @@ impl Stop {
             party: (id.to_owned(), principal),
             kind: kind.word(),
             on: None,
-        }
+        }))
     }
 
     /// The refusal of a caller who may read the object, but not past the row filters and column masks `policies`.
@@ -485,7 +488,7 @@ impl Stop {
         policies: Vec<Uuid>,
     ) -> Self {
         let (id, principal) = rights.party();
-        Self::Denied {
+        Self::Denied(Box::new(Denial {
             message: "A row filter or a column mask applies to your reads of this table, so its statistics are not shown.",
             action,
             privilege,
@@ -493,7 +496,7 @@ impl Stop {
             party: (id.to_owned(), principal),
             kind: kind.word(),
             on: None,
-        }
+        }))
     }
 }
 
@@ -980,15 +983,16 @@ impl BrowseRoutes {
         match result {
             Ok(answer) => Ok(answer),
             Err(Stop::Answer(e)) => Err(e),
-            Err(Stop::Denied {
-                message,
-                action,
-                privilege,
-                policies,
-                party,
-                kind,
-                on,
-            }) => {
+            Err(Stop::Denied(denial)) => {
+                let Denial {
+                    message,
+                    action,
+                    privilege,
+                    policies,
+                    party,
+                    kind,
+                    on,
+                } = *denial;
                 Refusal {
                     org: caller.org_id,
                     workspace,
@@ -1470,8 +1474,8 @@ async fn listed<T>(
 pub(super) fn unrecorded(stop: Stop) -> HttpError {
     match stop {
         Stop::Answer(e) => e,
-        Stop::Denied { message, .. } => {
-            HttpError(ApiError::new(ErrorCode::PermissionDenied, message))
+        Stop::Denied(denial) => {
+            HttpError(ApiError::new(ErrorCode::PermissionDenied, denial.message))
         }
     }
 }

@@ -57,7 +57,19 @@ impl Bench {
         Err("no listing waits".into())
     }
 
-    async fn report(&self, task: Uuid, body: Value) -> Result<StatusCode, Box<dyn Error>> {
+    /// Reports `body` with the receipt of the task, if its password was given out by now.
+    async fn report(&self, task: Uuid, mut body: Value) -> Result<StatusCode, Box<dyn Error>> {
+        let receipt = {
+            let receipts = self.receipts.lock().map_err(|e| e.to_string())?;
+            receipts.get(&task).cloned()
+        };
+        if let Some(receipt) = receipt {
+            body["receipt"] = receipt;
+        }
+        self.report_as_is(task, body).await
+    }
+
+    async fn report_as_is(&self, task: Uuid, body: Value) -> Result<StatusCode, Box<dyn Error>> {
         let path = format!("tasks/{}:listing", OperationId::from_uuid(task));
         Ok(self.call(&path, &body).await?.0)
     }
@@ -332,9 +344,9 @@ async fn a_connection_and_a_workspace_have_so_many_listings() -> TestResult {
     Ok(())
 }
 
-/// A listing that ends between a request's look in memory and its look for an open one answers that request.
-#[tokio::test]
-async fn a_listing_that_ends_meanwhile_is_not_read_again() -> TestResult {
+/// The answer of a request whose look for an open listing comes after the one it saw has ended with `report`. The
+/// workspace may begin no other then, and has none but the first.
+async fn meanwhile(report: Value) -> Result<Answer, Box<dyn Error>> {
     let b = bench().await?;
     let path = b.foreign(json!({})).await?;
     let (id, schemas) = (catalog_id(&path)?, format!("{path}/schemas"));
@@ -365,20 +377,33 @@ async fn a_listing_that_ends_meanwhile_is_not_read_again() -> TestResult {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         assert!(waiting, "the late request does not wait for the lock");
-        let told = b.report(task, json!({"instance": ONE, "schemas": database()}));
-        assert_eq!(told.await?, StatusCode::NO_CONTENT);
-        // The workspace may begin no other now.
+        assert_eq!(b.report(task, report).await?, StatusCode::NO_CONTENT);
         b.more_listings(id, "done", 19).await?;
         sqlx::query("COMMIT").execute(&mut held).await?;
         Ok::<_, Box<dyn Error>>(())
     };
     let (first, late, worked) = tokio::join!(b.w.get(b.w.maker, &schemas), late, work);
     worked?;
-    assert_eq!(first?.status, 200);
     let late = late?;
+    assert_eq!(first?.status, late.status, "{}", late.body);
+    assert_eq!(b.listings().await?, 20);
+    Ok(late)
+}
+
+/// A listing that ends between a request's look in memory and its look for an open one answers that request.
+#[tokio::test]
+async fn a_listing_that_ends_meanwhile_is_not_read_again() -> TestResult {
+    let late = meanwhile(json!({"instance": ONE, "schemas": database()})).await?;
     assert_eq!(late.status, 200, "{}", late.body);
     assert_eq!(names(&late).len(), 4);
-    assert_eq!(b.listings().await?, 20);
+    Ok(())
+}
+
+/// So does one that fails: the database is not signed in to again at once.
+#[tokio::test]
+async fn a_listing_that_fails_meanwhile_is_not_read_again() -> TestResult {
+    let late = meanwhile(json!({"instance": ONE, "reason": "auth_failed"})).await?;
+    assert_eq!(code(&late), (503, "unavailable"), "{}", late.body);
     Ok(())
 }
 
@@ -604,12 +629,66 @@ async fn a_failure_from_before_the_last_change_is_not_told() -> TestResult {
     let read = read?;
     assert_eq!(read.status, 409, "{}", read.body);
 
-    // The listing of what is there now waits already, and answers whoever asks again.
+    // No listing was begun that nobody waits for. Whoever asks again gets what is there now.
+    assert_eq!(b.listings().await?, 2);
     let after = b.serve(json!([{"name": "after", "tables": []}]));
     let (read, served) = tokio::join!(b.w.get(b.w.maker, &schemas), after);
     served?;
     let read = read?;
     assert_eq!(names(&read), ["after"], "{}", read.body);
     assert_eq!(b.listings().await?, 3);
+    Ok(())
+}
+
+/// Schemas are taken only with the receipt that came with the password, also from the instance that has the listing.
+#[tokio::test]
+async fn schemas_need_the_receipt_that_came_with_the_password() -> TestResult {
+    let b = bench().await?;
+    let path = b.foreign(json!({})).await?;
+    let schemas = format!("{path}/schemas");
+    let schema = |name: &str| json!([{"name": name, "tables": []}]);
+    let work = async {
+        let task = b.listing(ONE).await?;
+        let wrong = json!(Uuid::nil().to_string());
+        for resolved in [false, true] {
+            if resolved {
+                assert_eq!(b.resolve(task, ONE).await?.0, StatusCode::OK);
+            }
+            for receipt in [
+                None,
+                Some(Value::Null),
+                Some(json!("")),
+                Some(wrong.clone()),
+            ] {
+                let mut body = json!({"instance": ONE, "schemas": schema("guessed")});
+                if let Some(receipt) = receipt {
+                    body["receipt"] = receipt;
+                }
+                assert_eq!(b.report_as_is(task, body).await?, StatusCode::CONFLICT);
+            }
+        }
+        let told = b.report(task, json!({"instance": ONE, "schemas": schema("read")}));
+        assert_eq!(told.await?, StatusCode::NO_CONTENT);
+        Ok::<_, Box<dyn Error>>(())
+    };
+    let (read, worked) = tokio::join!(b.w.get(b.w.maker, &schemas), work);
+    worked?;
+    let read = read?;
+    assert_eq!(names(&read), ["read"], "{}", read.body);
+    assert_eq!(b.listings().await?, 1);
+
+    // A failure needs none.
+    let refresh = format!("{path}:refresh");
+    let refreshed = b.w.send(b.w.maker, "POST", &refresh, None, None).await?;
+    assert_eq!(refreshed.status, 200, "{}", refreshed.body);
+    let work = async {
+        let task = b.listing(ONE).await?;
+        let body = json!({"instance": ONE, "reason": "auth_failed"});
+        assert_eq!(b.report_as_is(task, body).await?, StatusCode::NO_CONTENT);
+        Ok::<_, Box<dyn Error>>(())
+    };
+    let (read, worked) = tokio::join!(b.w.get(b.w.maker, &schemas), work);
+    worked?;
+    assert_ne!(read?.status, 200);
     Ok(())
 }

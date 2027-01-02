@@ -316,6 +316,7 @@ class AuditEntry(TypedDict):
     client: NotRequired[Union[str, None]]
     client_ip: NotRequired[Union[str, None]]
     compute_id: NotRequired[Union[str, None]]
+    compute_name: NotRequired[Union[str, None]]
     details: Required[Any]
     id: Required[str]
     object: NotRequired[Union["AuditObject", None]]
@@ -4079,6 +4080,18 @@ class Roles(TypedDict):
     roles: Required[list[Literal["viewer", "operator", "admin", "org_admin"]]]
 
 
+class RotateConnection(TypedDict):
+    """The new password."""
+
+    value: Required["Secret"]
+
+
+class RotationStarted(Operation):
+    """A rotation that began."""
+
+    shared_with: Required[list[str]]
+
+
 class RuleCoverage(TypedDict):
     """How many failures the rules explained, by week."""
 
@@ -6036,6 +6049,8 @@ __all__ = [
     "Role",
     "RoleBinding",
     "Roles",
+    "RotateConnection",
+    "RotationStarted",
     "RuleCoverage",
     "Run",
     "RunBrief",
@@ -6583,6 +6598,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "revoke_compute_report_token": ("DELETE", "/api/v1/w/{ws}/computes/{compute}/report-tokens/{token}"),
     "revoke_my_sessions": ("POST", "/api/v1/me/sessions:revoke-all"),
     "revoke_person_sessions": ("POST", "/api/v1/org/people/{person}/sessions:revoke-all"),
+    "rotate_connection": ("POST", "/api/v1/w/{ws}/connections/{con}:rotate"),
     "rotate_secret": ("POST", "/api/v1/w/{ws}/secrets/{id}:rotate"),
     "run_dashboard": ("POST", "/api/v1/w/{ws}/dashboards/{dashboard}:run"),
     "run_job": ("POST", "/api/v1/w/{ws}/jobs/{job}:run"),

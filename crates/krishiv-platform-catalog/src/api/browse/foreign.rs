@@ -27,7 +27,9 @@ use super::super::wire::{
 };
 use super::super::{routes, trash_routes::id_of};
 use super::writes::{SYSTEM, Traced, Write, checked, stored, trace, version_of};
-use super::{BrowseRoutes, Level, Rights, Row, Stop, Who, apart, internal, refused, tagged};
+use super::{
+    BrowseRoutes, Denial, Level, Rights, Row, Stop, Who, apart, internal, refused, tagged,
+};
 use crate::connections::Right;
 use crate::connections::check::Manifest;
 use crate::connections::foreign::ForeignOptions;
@@ -128,7 +130,7 @@ fn not_over(
     message: &'static str,
 ) -> Stop {
     let (id, principal) = rights.party();
-    Stop::Denied {
+    Stop::Denied(Box::new(Denial {
         message,
         action: write.action(),
         privilege: "CREATE FOREIGN CATALOG",
@@ -136,7 +138,7 @@ fn not_over(
         party: (id.to_owned(), principal),
         kind: CONNECTION,
         on: Some(connection),
-    }
+    }))
 }
 
 /// Whether `next` shows a schema that `now` does not. `None` shows them all.

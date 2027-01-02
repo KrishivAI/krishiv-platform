@@ -28,7 +28,8 @@ use super::super::wire::{
     VolumeCreate,
 };
 use super::{
-    BrowseRoutes, LOCK_WAIT, Level, MAX_COMMENT, Rights, Row, Stop, foreign, internal, refused,
+    BrowseRoutes, Denial, LOCK_WAIT, Level, MAX_COMMENT, Rights, Row, Stop, foreign, internal,
+    refused,
 };
 use crate::iceberg::error::IcebergError;
 use crate::iceberg::store::{
@@ -232,7 +233,7 @@ impl BrowseRoutes {
         let (mut tx, rights) = self.locked(write).await?;
         if !rights.admin() && !rights.may_create(&[], SecurableKind::Catalog) {
             let (id, principal) = rights.party();
-            return Err(Stop::Denied {
+            return Err(Stop::Denied(Box::new(Denial {
                 message: "You may not create a catalog in this workspace.",
                 action: write.action(),
                 privilege: "CREATE CATALOG",
@@ -240,7 +241,7 @@ impl BrowseRoutes {
                 party: (id.to_owned(), principal),
                 kind: "workspace",
                 on: None,
-            });
+            })));
         }
         let writer = Writer {
             org_id: write.caller.org_id,

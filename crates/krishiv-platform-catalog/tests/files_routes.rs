@@ -426,8 +426,15 @@ async fn another_modules_read_gets_the_recorded_etag_and_a_look_gets_the_writer(
 
     let (mut parts, ()) = Request::builder().extension(caller).body(())?.into_parts();
     let recorder = Recorder::from_request_parts(&mut parts, &()).await?;
+    // Another file has the path than the one asked for: nothing is recorded.
+    let other = Some(uuid::Uuid::from_u128(1));
+    let refused = files
+        .download(caller, v.ws, v.volume, "raw/a.csv", 60, other, &recorder)
+        .await;
+    assert!(refused.is_err());
+    assert!(records(&v).await?.is_empty());
     let (_, etag) = files
-        .download(caller, v.ws, v.volume, "raw/a.csv", 60, &recorder)
+        .download(caller, v.ws, v.volume, "raw/a.csv", 60, None, &recorder)
         .await?;
     assert_eq!(etag.as_deref(), Some("\"e1\""));
     Ok(())
@@ -454,7 +461,7 @@ async fn a_read_of_a_staged_object_gets_that_objects_etag() -> TestResult {
     let (mut parts, ()) = Request::builder().extension(caller).body(())?.into_parts();
     let recorder = Recorder::from_request_parts(&mut parts, &()).await?;
     let (read, etag) = files
-        .download(caller, v.ws, v.volume, "raw/a.csv", 60, &recorder)
+        .download(caller, v.ws, v.volume, "raw/a.csv", 60, None, &recorder)
         .await?;
     assert!(read.url.contains("/.staging/"), "{}", read.url);
     assert_eq!(etag.as_deref(), Some("e1"));
@@ -463,7 +470,7 @@ async fn a_read_of_a_staged_object_gets_that_objects_etag() -> TestResult {
     soon(&v, "DELETE FROM file_write_handles WHERE file_id IN (SELECT id FROM volume_files WHERE volume_id = $1)")
         .await?;
     let refused = files
-        .download(caller, v.ws, v.volume, "raw/a.csv", 60, &recorder)
+        .download(caller, v.ws, v.volume, "raw/a.csv", 60, None, &recorder)
         .await;
     assert!(refused.is_err(), "a staged object with no ETag was read");
     Ok(())

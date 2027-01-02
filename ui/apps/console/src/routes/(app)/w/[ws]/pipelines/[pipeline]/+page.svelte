@@ -98,7 +98,7 @@
   const failed = createQuery(() => ({ ...stoppedQuery(ws, by ?? ""), enabled: by !== undefined }));
   const read = $derived(streams.data?.pages.flatMap((s) => s.items) ?? []);
   const fromList = $derived(listAnswers(streams.data?.pages));
-  const stopped = $derived(stoppedIn(...fromList, failed.data));
+  const stopped = $derived(stoppedIn(...fromList, ...(failed.data ?? [])));
   const all = $derived(allKnown(fromList, streams.isError, failed.data, failed.isError));
   const unchecked = $derived(!all && !failed.isPending && !streams.isPending);
   const stream = $derived(page.url.searchParams.get("stream"));

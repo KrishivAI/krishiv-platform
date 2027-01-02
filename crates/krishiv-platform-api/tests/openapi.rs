@@ -125,6 +125,22 @@ static NEEDS_VERSION: RouteEntry = RouteEntry::new(
     answers: &[Answer::json(200, "The plan.", schema::<VersionInfo>)],
 });
 
+/// An action on a resource that needs its version and answers with an operation.
+static ACTION_NEEDS_VERSION: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/plan:run",
+    Credential::Public,
+    Audit::Action("job.update"),
+)
+.versioned(VersionField::Version)
+.needs_version()
+.doc(Doc {
+    operation_id: "run_plan",
+    summary: "Runs the plan.",
+    request: None,
+    answers: &[Answer::json(202, "The operation.", schema::<VersionInfo>)],
+});
+
 static UNDOCUMENTED: RouteEntry = RouteEntry::new(
     Method::Get,
     "/api/v1/w/{ws}/teams",
@@ -306,7 +322,8 @@ fn compatibility_marks_and_version_headers_come_from_the_entry() -> Result<(), S
 
 #[test]
 fn if_match_is_required_where_the_entry_needs_it() -> Result<(), String> {
-    let table = RouteTable::new(vec![&PATCH, &NEEDS_VERSION]).map_err(|p| format!("{p:?}"))?;
+    let table = RouteTable::new(vec![&PATCH, &NEEDS_VERSION, &ACTION_NEEDS_VERSION])
+        .map_err(|p| format!("{p:?}"))?;
     let doc = document(&table, Surface::Public).map_err(|p| format!("{p:?}"))?;
     for (path, method, required, says) in [
         (
@@ -316,6 +333,12 @@ fn if_match_is_required_where_the_entry_needs_it() -> Result<(), String> {
             "the last write wins",
         ),
         ("/api/v1/w/{ws}/plan", "put", true, "the change is refused"),
+        (
+            "/api/v1/w/{ws}/plan:run",
+            "post",
+            true,
+            "the change is refused",
+        ),
     ] {
         let parameters = &doc["paths"][path][method]["parameters"];
         let if_match = parameters
@@ -326,6 +349,12 @@ fn if_match_is_required_where_the_entry_needs_it() -> Result<(), String> {
         let text = if_match["description"].as_str().unwrap_or_default();
         assert!(text.contains(says), "{text}");
     }
+    let answered = &doc["paths"]["/api/v1/w/{ws}/plan:run"]["post"]["responses"]["202"];
+    assert!(answered["headers"]["X-Request-Id"].is_object());
+    assert!(
+        answered["headers"]["ETag"].is_null(),
+        "an operation's answer"
+    );
     Ok(())
 }
 

@@ -4,6 +4,7 @@
 //! many, that one instance has it and gets the password once, how each one ends, and that the password is written
 //! nowhere.
 
+use std::collections::HashMap;
 use std::fmt::{Debug, Write as _};
 use std::sync::{Mutex, PoisonError};
 
@@ -30,6 +31,8 @@ use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
 
 #[path = "test_route/listing.rs"]
 mod listing;
+#[path = "rotate_route.rs"]
+mod rotate_route;
 
 #[path = "test_route/reads.rs"]
 mod reads;
@@ -69,11 +72,13 @@ struct Bench {
     external: External,
     path: String,
     secret: Uuid,
+    /// The receipt of each task whose password was given out.
+    receipts: Mutex<HashMap<Uuid, Value>>,
     _root: tempfile::TempDir,
 }
 
 async fn bench() -> Result<Bench, Box<dyn Error>> {
-    let w = world().await?;
+    let mut w = world().await?;
     let root = tempfile::tempdir()?;
     let current = root.path().join("root");
     create_root_key_file(&current)?;
@@ -86,6 +91,9 @@ async fn bench() -> Result<Bench, Box<dyn Error>> {
         files,
         Arc::new(Metrics::new()),
     ));
+    w.rotated = Some(Arc::new(RootConnectionSecrets::new(Some(Arc::clone(
+        &keys,
+    )))));
     let secrets = RootConnectionSecrets::new(Some(Arc::clone(&keys)));
     let external = External::new(w.db.store.clone(), Arc::new(secrets))
         .with_wait(Duration::ZERO)
@@ -96,6 +104,7 @@ async fn bench() -> Result<Bench, Box<dyn Error>> {
         external,
         path: String::new(),
         secret: Uuid::nil(),
+        receipts: Mutex::default(),
         _root: root,
     };
     bench.secret = bench.live_secret("live", MARK).await?;
@@ -292,17 +301,42 @@ impl Bench {
         instance: &str,
     ) -> Result<(StatusCode, Value), Box<dyn Error>> {
         let path = format!("tasks/{}:resolve", OperationId::from_uuid(task));
-        self.call(&path, &json!({"instance": instance})).await
+        let (status, body) = self.call(&path, &json!({"instance": instance})).await?;
+        if status == StatusCode::OK {
+            let receipt = body["receipt"].clone();
+            assert!(receipt.is_string(), "no receipt");
+            let mut receipts = self.receipts.lock().map_err(|e| e.to_string())?;
+            receipts.insert(task, receipt);
+        }
+        Ok((status, body))
     }
 
+    /// Reports `checks` with the receipt of the task, if its password was given out by now.
     async fn finish(
         &self,
         task: Uuid,
         instance: &str,
         checks: Value,
     ) -> Result<StatusCode, Box<dyn Error>> {
+        let receipt = {
+            let receipts = self.receipts.lock().map_err(|e| e.to_string())?;
+            receipts.get(&task).cloned()
+        };
+        self.finish_with(task, instance, checks, receipt).await
+    }
+
+    async fn finish_with(
+        &self,
+        task: Uuid,
+        instance: &str,
+        checks: Value,
+        receipt: Option<Value>,
+    ) -> Result<StatusCode, Box<dyn Error>> {
         let path = format!("tasks/{}:finish", OperationId::from_uuid(task));
-        let body = json!({"instance": instance, "checks": checks});
+        let mut body = json!({"instance": instance, "checks": checks});
+        if let Some(receipt) = receipt {
+            body["receipt"] = receipt;
+        }
         Ok(self.call(&path, &body).await?.0)
     }
 
@@ -443,6 +477,42 @@ async fn a_test_that_waited_behind_another_says_so_after_that_one_ended() -> Tes
     b.edit(END_NOW, alone).await?;
     b.keep_house().await?;
     b.assert_failed(alone, "KRISHIV_CONNECTION_NO_WORKER").await
+}
+
+#[tokio::test]
+async fn a_pass_needs_the_receipt_that_came_with_the_password() -> TestResult {
+    let b = bench().await?;
+    let id = b.begun().await?;
+    assert_eq!(b.claim(ONE).await?, Some(id));
+    assert_eq!(b.resolve(id, ONE).await?.0, StatusCode::OK);
+    for receipt in [
+        None,
+        Some(Value::Null),
+        Some(json!("")),
+        Some(json!(Uuid::nil().to_string())),
+    ] {
+        assert_eq!(
+            b.finish_with(id, ONE, all_passed(), receipt).await?,
+            StatusCode::CONFLICT
+        );
+    }
+    assert_eq!(b.operation(id).await?.0, "running");
+    assert_eq!(
+        b.finish(id, ONE, all_passed()).await?,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(b.operation(id).await?.0, "succeeded");
+    // A failure needs none.
+    let id = b.begun().await?;
+    assert_eq!(b.claim(ONE).await?, Some(id));
+    assert_eq!(b.resolve(id, ONE).await?.0, StatusCode::OK);
+    let failed = json!([{"name": "reach", "result": "failed", "reason": "tcp_timeout"}]);
+    assert_eq!(
+        b.finish_with(id, ONE, failed, None).await?,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(b.operation(id).await?.0, "failed");
+    Ok(())
 }
 
 #[tokio::test]
@@ -1500,6 +1570,13 @@ async fn a_waiting_claim_ends_with_the_server() -> TestResult {
 #[derive(Clone, Default)]
 struct Log(Arc<Mutex<String>>);
 
+impl Log {
+    fn text(&self) -> String {
+        let text = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        text.clone()
+    }
+}
+
 impl Visit for Log {
     fn record_debug(&mut self, field: &Field, value: &dyn Debug) {
         let mut text = self.0.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1551,10 +1628,15 @@ async fn the_password_is_written_nowhere() -> TestResult {
     b.assert_failed(id, "KRISHIV_CONNECTION_SECRET_UNAVAILABLE")
         .await?;
 
-    let logged = log.0.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    let logged = log.text();
     assert!(logged.contains("KRISHIV_SECRET_UNREADABLE"), "caught");
-    let bytes = format!("{:?}", MARK.as_bytes());
-    assert!(!logged.contains(MARK), "{logged}");
+    assert_not_written(&b, &logged, MARK).await
+}
+
+/// `password` is in no log line and in no row of any table.
+async fn assert_not_written(b: &Bench, logged: &str, password: &str) -> TestResult {
+    let bytes = format!("{:?}", password.as_bytes());
+    assert!(!logged.contains(password), "{logged}");
     assert!(!logged.contains(bytes.trim_matches(['[', ']'])), "{logged}");
 
     let mut admin = b.w.db.connect_admin().await?;
@@ -1564,7 +1646,7 @@ async fn the_password_is_written_nowhere() -> TestResult {
     .fetch_all(&mut admin)
     .await?;
     assert!(tables.iter().any(|t| t == "connection_tasks"));
-    let hex = MARK.bytes().fold(String::new(), |mut text, byte| {
+    let hex = password.bytes().fold(String::new(), |mut text, byte| {
         let _written = write!(text, "{byte:02x}");
         text
     });
@@ -1573,7 +1655,7 @@ async fn the_password_is_written_nowhere() -> TestResult {
             "SELECT count(*) FROM {table} t WHERE strpos(t::text, $1) > 0 OR strpos(t::text, $2) > 0"
         );
         let found: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
-            .bind(MARK)
+            .bind(password)
             .bind(&hex)
             .fetch_one(&mut admin)
             .await?;
